@@ -1,37 +1,28 @@
 # JWT bearer authentication
 
-Send an access JWT in the `Authorization: Bearer <access_token>` header. The access JWT has an RS256 signature, stable user UUID in `sub`, Auth Service `iss`, API `aud`, expiration, scopes, roles and permissions. Resource Servers validate the signature, issuer, audience, expiry, optional `nbf` and the access-token marker before mapping authorities. The ID token authenticates the user to the OIDC client.
+Send an access JWT in the `Authorization: Bearer <access_token>` header to the Gateway. The Gateway verifies the RS256 signature from the Auth Service JWKS, issuer, API audience, expiration, optional `nbf` and the access-token marker. It checks the route's scope, permission and role before proxying the request.
 
 ```mermaid
 sequenceDiagram
     participant C as Client
     participant A as Auth Service
-    C->>A: GET /api/v1/users/me with bearer access JWT
-    A->>A: Validate signature, claims and identity:read authorization
-    A->>A: Load active account by subject
-    A-->>C: Current user profile
-```
-
-```mermaid
-sequenceDiagram
-    participant C as Client
     participant G as Gateway
     participant B as Backend
-    participant A as Auth Service JWKS
+    C->>A: OIDC login and Authorization Code exchange
+    A-->>C: Access JWT
     C->>G: GET /api/v1/projects with bearer access JWT
-    opt Gateway key cache miss
+    opt Signing key cache miss
         G->>A: Fetch public signing keys
     end
     G->>G: Validate JWT and route permission
-    G->>B: Forward bearer access JWT
-    opt Backend key cache miss
-        B->>A: Fetch public signing keys
-    end
-    B->>B: Validate JWT and route permission
+    G->>B: Forward the request with the destination's Gateway credential
+    B->>B: Verify the Gateway credential
     B-->>G: Project response
     G-->>C: Project response
 ```
 
-Set each consumer's public `AUTH_ISSUER` and `AUTH_AUDIENCE` to the exact issuance values. `AUTH_JWKS_URI` can point to an internal HTTPS or otherwise trusted JWKS endpoint. Spring caches the keys and refreshes when needed. Unauthenticated or invalid tokens receive 401. Valid tokens without the operation's scope, role or permission receive 403.
+The business services expose HTTP on the Compose network. The Gateway removes the incoming bearer token, browser cookies and client-supplied internal identity or credentials. It also strips upstream `Set-Cookie` from API responses. For the two current-user routes it passes the verified user subject to Auth Service. The OIDC `/userinfo` endpoint accepts an access token at the issuer as part of the protocol.
 
-The offline checks deliberately use a five-minute default access lifetime. Revocation and introspection affect central token state immediately. Previously issued JWTs presented to offline validators can still be accepted until expiration and allowed clock skew.
+Set `AUTH_ISSUER`, `AUTH_AUDIENCE` and `AUTH_JWKS_URI` on the Gateway. Outside the development profile the issuer and JWKS URLs must use HTTPS. The Auth Service and Gateway use the same issuer and audience. The Gateway returns 401 for missing or invalid JWTs and 403 for insufficient scopes, roles or permissions.
+
+Central revocation and introspection update token state immediately. Access JWTs already issued can pass the Gateway's local checks through expiration and allowed clock skew.

@@ -73,7 +73,18 @@ class OAuthPersistence {
                 || client.scopes() == null || client.scopes().isEmpty() || !SCOPES.containsAll(client.scopes())) {
             throw new IllegalArgumentException("Invalid OAuth client configuration");
         }
-        client.redirectUris().forEach(uri -> validateRedirect(uri, development));
+        client.redirectUris().forEach(value -> {
+            validateRedirect(value, development);
+            String query = URI.create(value).getRawQuery();
+            if (query != null) {
+                for (String field : query.split("&")) {
+                    String name = java.net.URLDecoder.decode(field.split("=", 2)[0], java.nio.charset.StandardCharsets.UTF_8);
+                    if (Set.of("iss", "code", "state", "error", "error_uri", "error_description").contains(name)) {
+                        throw new IllegalArgumentException("OAuth callback contains a reserved response parameter");
+                    }
+                }
+            }
+        });
         var logoutUris = client.postLogoutRedirectUris() == null ? Set.<String>of() : client.postLogoutRedirectUris();
         logoutUris.forEach(uri -> validateRedirect(uri, development));
 
@@ -99,14 +110,21 @@ class OAuthPersistence {
             }
             builder.clientSecret(client.secretHash())
                     .clientAuthenticationMethod(ClientAuthenticationMethod.CLIENT_SECRET_BASIC)
+                    .clientAuthenticationMethod(ClientAuthenticationMethod.CLIENT_SECRET_POST)
                     .authorizationGrantType(AuthorizationGrantType.REFRESH_TOKEN);
         }
         RegisteredClient configured = builder.build();
         if (!configured.equals(existing)) {
             if (existing != null) {
                 TokenTransactions.lockClient(jdbc, existing.getId());
-                jdbc.update("DELETE FROM oauth2_authorization WHERE registered_client_id = ?", existing.getId());
-                jdbc.update("DELETE FROM oauth2_authorization_consent WHERE registered_client_id = ?", existing.getId());
+                // Adding the form encoding for the same secret preserves existing grants.
+                boolean addedFormAuth = existing.getClientAuthenticationMethods().equals(Set.of(ClientAuthenticationMethod.CLIENT_SECRET_BASIC))
+                        && configured.equals(RegisteredClient.from(existing)
+                                .clientAuthenticationMethod(ClientAuthenticationMethod.CLIENT_SECRET_POST).build());
+                if (!addedFormAuth) {
+                    jdbc.update("DELETE FROM oauth2_authorization WHERE registered_client_id = ?", existing.getId());
+                    jdbc.update("DELETE FROM oauth2_authorization_consent WHERE registered_client_id = ?", existing.getId());
+                }
             }
             repository.save(configured);
         }

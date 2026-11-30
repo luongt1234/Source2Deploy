@@ -1,6 +1,6 @@
 # Architecture
 
-The Java 21 Maven parent manages Spring Boot 3.3.5, Spring Cloud 2023.0.3 and their dependency versions. The existing Gateway uses reactive Spring Cloud Gateway. The eight business services use Spring MVC and separate PostgreSQL databases initialized by Flyway. Kafka and the existing `shared/event-contracts` module carry business events. The business APIs previously used permissive Spring Security chains. The Gateway now uses a reactive JWT decoder and each business service uses its own servlet JWT decoder.
+The Java 21 Maven parent manages Spring Boot 3.3.5, Spring Cloud 2023.0.3 and their dependency versions. The existing Gateway uses reactive Spring Cloud Gateway. The eight business services use Spring MVC and separate PostgreSQL databases initialized by Flyway. Kafka and the existing `shared/event-contracts` module carry business events. The Gateway uses a reactive JWT decoder and enforces API permissions. Backend HTTP accepts requests from the Gateway over an internal hop with a credential scoped to each service.
 
 | Layer | Auth Service ownership |
 | --- | --- |
@@ -9,7 +9,7 @@ The Java 21 Maven parent manages Spring Boot 3.3.5, Spring Cloud 2023.0.3 and th
 | Infrastructure | JPA adapters, OAuth JDBC repositories, security filters, RSA signing, PostgreSQL rate limits and SMTP. |
 | Presentation | JSON request validation, safe response DTOs and account error mapping. |
 
-`shared/resource-security` holds JWT validation, authority mapping, and reusable API permission rules. It contains no account models or authorization-server storage classes.
+`shared/resource-security` holds the Gateway JWT validation, authority mapping, API permission rules and the internal HTTP policy. Business services exchange events over Kafka. It contains no account models or authorization-server storage classes.
 
 `V1__identity.sql` installs the account, RBAC, attempt and recovery tables. `V2__oauth.sql` adapts Spring Authorization Server's JDBC schema for PostgreSQL, adds token lookup indexes and records spent refresh-token hashes. The Auth Service uses its own database in Compose. Registration assigns the default role in the same transaction as account creation. Token mutations use a PostgreSQL transaction and serialize exchanges, rotations and revocations per OAuth client across replicas.
 

@@ -11,7 +11,6 @@ import org.springframework.security.oauth2.core.OAuth2TokenValidator;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtClaimValidator;
 import org.springframework.security.oauth2.jwt.JwtValidators;
-import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.security.oauth2.jwt.NimbusReactiveJwtDecoder;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.security.oauth2.server.resource.authentication.JwtGrantedAuthoritiesConverter;
@@ -24,13 +23,9 @@ public final class AccessTokens {
                 JwtValidators.createDefaultWithIssuer(issuer),
                 new JwtClaimValidator<List<String>>("aud", values -> values != null && values.contains(audience)),
                 new JwtClaimValidator<>("exp", value -> value != null),
+                new JwtClaimValidator<String>("sub", value -> value != null && !value.isBlank()),
+                new JwtClaimValidator<>("cnf", value -> value == null),
                 new JwtClaimValidator<String>("token_use", "access"::equals));
-    }
-
-    public static NimbusJwtDecoder servletDecoder(String issuer, String audience, String jwksUri) {
-        NimbusJwtDecoder decoder = NimbusJwtDecoder.withJwkSetUri(jwksUri).build();
-        decoder.setJwtValidator(validator(issuer, audience));
-        return decoder;
     }
 
     public static NimbusReactiveJwtDecoder reactiveDecoder(String issuer, String audience, String jwksUri) {

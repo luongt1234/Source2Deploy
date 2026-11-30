@@ -15,6 +15,7 @@ spring:
           enabled: false # Use explicit routing definitions below
           lower-case-service-id: true
       default-filters:
+        - RemoveResponseHeader=Set-Cookie
         - name: Retry
           args:
             retries: 3
@@ -31,8 +32,6 @@ spring:
           uri: ${AUTH_SERVICE_URL:http://localhost:8089}
           predicates:
             - Path=/api/v1/users/me,/api/v1/users/me/permissions
-          filters:
-            - RemoveRequestHeader=Origin
 
         # 1. Project Service
         - id: project-service
@@ -130,6 +129,8 @@ logging:
     reactor.netty: INFO
 
 security:
+  gateway:
+    key-directory: ${GATEWAY_KEY_DIRECTORY:}
   jwt:
     issuer: ${AUTH_ISSUER:http://localhost:8089}
     audience: ${AUTH_AUDIENCE:source2deploy-api}

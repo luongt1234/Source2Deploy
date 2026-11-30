@@ -132,3 +132,4 @@ $RECYCLE.BIN/
 
 # Local auth signing material
 /auth-secrets/
+/gateway-secrets/

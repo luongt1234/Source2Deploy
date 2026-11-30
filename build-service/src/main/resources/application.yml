@@ -66,7 +66,6 @@ springdoc:
     path: /swagger-ui.html
 
 security:
-  jwt:
-    issuer: ${AUTH_ISSUER:http://localhost:8089}
-    audience: ${AUTH_AUDIENCE:source2deploy-api}
-    jwks-uri: ${AUTH_JWKS_URI:${security.jwt.issuer}/oauth2/jwks}
+  gateway:
+    key-file: ${GATEWAY_KEY_FILE:}
+    origin: ${GATEWAY_ORIGIN:http://localhost:8080}

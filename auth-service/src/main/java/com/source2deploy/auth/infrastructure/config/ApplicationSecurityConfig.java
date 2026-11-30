@@ -1,8 +1,12 @@
 package com.source2deploy.auth.infrastructure.config;
 
+import java.util.Collections;
 import java.util.List;
 
-import com.source2deploy.security.AccessTokens;
+import com.source2deploy.security.BackendResourceSecurity;
+import com.source2deploy.security.GatewayHop;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.security.authorization.AuthorizationDecision;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.annotation.Order;
@@ -21,17 +25,18 @@ import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 class ApplicationSecurityConfig {
     @Bean
     @Order(2)
-    SecurityFilterChain userApis(HttpSecurity http) throws Exception {
+    SecurityFilterChain userApis(HttpSecurity http, @Value("${security.gateway.key-file}") String keyFile) throws Exception {
+        var gateway = GatewayHop.load(keyFile);
         return http.securityMatcher("/api/v1/users/**")
                 .authorizeHttpRequests(authorize -> authorize
                         .requestMatchers(HttpMethod.GET, "/api/v1/users/me", "/api/v1/users/me/permissions")
-                        .access((authentication, context) -> new org.springframework.security.authorization.AuthorizationDecision(
-                                AccessTokens.permits(authentication.get(), "identity:read")))
+                        .access((authentication, context) -> new AuthorizationDecision(gateway.permits(
+                                Collections.list(context.getRequest().getHeaders(GatewayHop.KEY_HEADER)))))
                         .anyRequest().denyAll())
                 .cors(Customizer.withDefaults())
                 .csrf(AbstractHttpConfigurer::disable)
+                .requestCache(AbstractHttpConfigurer::disable)
                 .sessionManagement(sessions -> sessions.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
-                .oauth2ResourceServer(resource -> resource.jwt(jwt -> jwt.jwtAuthenticationConverter(AccessTokens.authentication())))
                 .build();
     }
 
@@ -53,7 +58,7 @@ class ApplicationSecurityConfig {
     }
 
     @Bean
-    UrlBasedCorsConfigurationSource corsConfigurationSource(AuthSettings settings) {
+    UrlBasedCorsConfigurationSource corsConfigurationSource(AuthSettings settings, @Value("${security.gateway.origin}") String gatewayOrigin) {
         var config = new CorsConfiguration();
         if (settings.corsOrigins() != null) {
             for (String origin : settings.corsOrigins()) {
@@ -71,7 +76,8 @@ class ApplicationSecurityConfig {
         config.setAllowCredentials(false);
         config.setMaxAge(3600L);
         var source = new UrlBasedCorsConfigurationSource();
-        for (String path : List.of("/api/v1/**", "/oauth2/token", "/oauth2/jwks", "/userinfo",
+        source.registerCorsConfiguration("/api/v1/users/**", BackendResourceSecurity.gatewayCors(gatewayOrigin));
+        for (String path : List.of("/api/v1/auth/**", "/oauth2/token", "/oauth2/jwks", "/userinfo",
                 "/.well-known/**")) {
             source.registerCorsConfiguration(path, config);
         }

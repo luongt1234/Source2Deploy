@@ -282,7 +282,7 @@ mvn clean test
 3. Verify that the services and health checks are up:
    - **API Gateway**: `http://localhost:8080/actuator/health`
    - **Auth Service**: `http://localhost:8089/actuator/health`
-   - **Swagger / OpenAPI**: `http://localhost:8081/swagger-ui.html` (Project Service), `http://localhost:8082/swagger-ui.html` (Deployment Service), etc.
+   - **Backend APIs** are routed through the Gateway. Service-to-service events use Kafka.
 
 For in-depth details on domain models, event choreography, and Clean Architecture layering, refer to the [Architecture Documentation](docs/architecture.md).
 

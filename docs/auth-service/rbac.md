@@ -12,7 +12,7 @@ Accounts have many roles and roles have many permissions. Registration assigns t
 | Read deployment, build, infrastructure, registry, release or monitoring data | `deployment:read` |
 | Create or cancel a deployment | `deployment:create` or `deployment:cancel` |
 
-The Gateway and backend require a recognized user role, the matching signed permission and the matching OAuth scope. The scope comes from the client's registered configuration and the user's authorization. The permission comes from the user's database roles at issuance. The current-user endpoint looks up the account by the JWT subject and responds with the account's current state.
+The Gateway requires a recognized user role, the matching signed permission and the matching OAuth scope. The scope comes from the client's registered configuration and the user's authorization. The permission comes from the user's database roles at issuance. The current-user endpoint looks up the account using the validated subject forwarded by the Gateway and returns its current state.
 
 These permissions are platform-wide operation grants. Project and deployment records currently have no tenant or owner identity field. Per-object ownership rules belong in those business services if tenant boundaries are introduced.
 

@@ -1,5 +1,6 @@
 package com.source2deploy.gateway.configuration;
 
+import java.net.URI;
 import java.util.List;
 
 import com.source2deploy.security.AccessTokens;
@@ -7,6 +8,8 @@ import com.source2deploy.security.ApiPermissions;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.env.Environment;
+import org.springframework.core.env.Profiles;
 import org.springframework.http.HttpMethod;
 import org.springframework.security.authorization.AuthorizationDecision;
 import org.springframework.security.config.annotation.web.reactive.EnableWebFluxSecurity;
@@ -46,8 +49,19 @@ class GatewaySecurity {
     @Bean
     ReactiveJwtDecoder reactiveJwtDecoder(@Value("${security.jwt.issuer}") String issuer,
                                           @Value("${security.jwt.audience}") String audience,
-                                          @Value("${security.jwt.jwks-uri}") String jwks) {
+                                          @Value("${security.jwt.jwks-uri}") String jwks, Environment environment) {
+        boolean development = environment.acceptsProfiles(Profiles.of("dev & !prod"));
+        requireTrustedEndpoint(issuer, development);
+        requireTrustedEndpoint(jwks, development);
         return AccessTokens.reactiveDecoder(issuer, audience, jwks);
+    }
+
+    private static void requireTrustedEndpoint(String value, boolean development) {
+        URI uri = URI.create(value);
+        if (uri.getHost() == null || uri.getUserInfo() != null || uri.getQuery() != null || uri.getFragment() != null
+                || !("https".equals(uri.getScheme()) || development && "http".equals(uri.getScheme()))) {
+            throw new IllegalArgumentException("Configure HTTPS issuer and JWKS endpoints, or use the local dev profile");
+        }
     }
 
     @Bean

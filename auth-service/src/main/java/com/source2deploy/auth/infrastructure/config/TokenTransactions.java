@@ -8,13 +8,19 @@ import org.springframework.security.authentication.AuthenticationProvider;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.oauth2.core.OAuth2AuthenticationException;
 import org.springframework.security.oauth2.core.OAuth2ErrorCodes;
+import org.springframework.security.oauth2.core.endpoint.OAuth2AuthorizationRequest;
+import org.springframework.security.oauth2.core.oidc.OidcScopes;
+import org.springframework.security.oauth2.server.authorization.OAuth2Authorization;
 import org.springframework.security.oauth2.server.authorization.OAuth2AuthorizationService;
+import org.springframework.security.oauth2.server.authorization.OAuth2TokenIntrospection;
 import org.springframework.security.oauth2.server.authorization.OAuth2TokenType;
+import org.springframework.security.oauth2.server.authorization.authentication.OAuth2AuthorizationCodeAuthenticationToken;
 import org.springframework.security.oauth2.server.authorization.authentication.OAuth2AuthorizationCodeAuthenticationProvider;
 import org.springframework.security.oauth2.server.authorization.authentication.OAuth2ClientAuthenticationToken;
 import org.springframework.security.oauth2.server.authorization.authentication.OAuth2RefreshTokenAuthenticationProvider;
 import org.springframework.security.oauth2.server.authorization.authentication.OAuth2RefreshTokenAuthenticationToken;
 import org.springframework.security.oauth2.server.authorization.authentication.OAuth2TokenRevocationAuthenticationProvider;
+import org.springframework.security.oauth2.server.authorization.authentication.OAuth2TokenIntrospectionAuthenticationToken;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -62,9 +68,13 @@ class TokenTransactions {
         Object result = transaction.execute(status -> {
             lockClient(jdbc, clientId);
             try {
-                lockAccount(request);
-                return request instanceof OAuth2RefreshTokenAuthenticationToken refresh
-                        ? rotate(provider, refresh, clientId) : provider.authenticate(request);
+                if (request instanceof OAuth2AuthorizationCodeAuthenticationToken code) {
+                    return exchange(provider, code, client);
+                }
+                if (request instanceof OAuth2RefreshTokenAuthenticationToken refresh) {
+                    return rotate(provider, refresh, clientId);
+                }
+                return provider.authenticate(request);
             } catch (OAuth2AuthenticationException ex) {
                 // Spring may persist invalidation before reporting a reused code.
                 return ex;
@@ -80,23 +90,61 @@ class TokenTransactions {
         jdbc.query("SELECT pg_advisory_xact_lock(hashtextextended(?, 71647))", rs -> { }, clientId);
     }
 
-    private void lockAccount(Authentication request) {
-        String token;
-        OAuth2TokenType type;
-        if (request instanceof OAuth2RefreshTokenAuthenticationToken refresh) {
-            token = refresh.getRefreshToken();
-            type = OAuth2TokenType.REFRESH_TOKEN;
-        } else if (request instanceof org.springframework.security.oauth2.server.authorization.authentication.OAuth2AuthorizationCodeAuthenticationToken code) {
-            token = code.getCode();
-            type = new OAuth2TokenType("code");
-        } else {
-            return;
-        }
-        var authorization = authorizations.findByToken(token, type);
+    private void lockAccount(OAuth2Authorization authorization) {
         if (authorization != null) {
             jdbc.query("SELECT id FROM auth_user WHERE id = ? FOR SHARE",
                     rs -> { }, java.util.UUID.fromString(authorization.getPrincipalName()));
         }
+    }
+
+    private Authentication exchange(AuthenticationProvider provider, OAuth2AuthorizationCodeAuthenticationToken code,
+                                    OAuth2ClientAuthenticationToken client) {
+        var grant = authorizations.findByToken(code.getCode(), new OAuth2TokenType("code"));
+        lockAccount(grant);
+        if (grant != null && grant.getRegisteredClientId().equals(client.getRegisteredClient().getId())) {
+            OAuth2AuthorizationRequest original = grant.getAttribute(OAuth2AuthorizationRequest.class.getName());
+            String redirect = original.getRedirectUri();
+            if (redirect == null && code.getRedirectUri() != null
+                    && !client.getRegisteredClient().getRedirectUris().contains(code.getRedirectUri())) {
+                throw new OAuth2AuthenticationException(OAuth2ErrorCodes.INVALID_GRANT);
+            }
+            // OAuth 2.1 omits redirect_uri at exchange. OIDC Core still requires it.
+            // Spring already verified the PKCE proof during client authentication.
+            if (code.getRedirectUri() == null && redirect != null && !original.getScopes().contains(OidcScopes.OPENID)
+                    && "S256".equals(original.getAdditionalParameters().get("code_challenge_method"))) {
+                code = new OAuth2AuthorizationCodeAuthenticationToken(code.getCode(), client, redirect,
+                        code.getAdditionalParameters());
+            }
+        }
+        return provider.authenticate(code);
+    }
+
+    AuthenticationProvider introspectionPolicy() {
+        return new AuthenticationProvider() {
+            @Override
+            public boolean supports(Class<?> type) {
+                return OAuth2TokenIntrospectionAuthenticationToken.class.isAssignableFrom(type);
+            }
+
+            @Override
+            public Authentication authenticate(Authentication request) {
+                var introspection = (OAuth2TokenIntrospectionAuthenticationToken) request;
+                if (!(request.getPrincipal() instanceof OAuth2ClientAuthenticationToken client)
+                        || !client.isAuthenticated() || client.getRegisteredClient() == null) {
+                    throw new OAuth2AuthenticationException(OAuth2ErrorCodes.INVALID_CLIENT);
+                }
+                boolean ownToken = Boolean.TRUE.equals(jdbc.queryForObject("""
+                        SELECT EXISTS (SELECT 1 FROM oauth2_authorization
+                          WHERE registered_client_id = ? AND (access_token_value = ? OR refresh_token_value = ?))
+                        """, Boolean.class, client.getRegisteredClient().getId(),
+                        introspection.getToken(), introspection.getToken()));
+                if (ownToken) {
+                    return null; // Spring's provider checks activity and constructs the claims.
+                }
+                return new OAuth2TokenIntrospectionAuthenticationToken(introspection.getToken(), client,
+                        OAuth2TokenIntrospection.builder(false).build());
+            }
+        };
     }
 
     private Authentication rotate(AuthenticationProvider provider, OAuth2RefreshTokenAuthenticationToken request,
@@ -111,12 +159,18 @@ class TokenTransactions {
             throw new OAuth2AuthenticationException(OAuth2ErrorCodes.INVALID_GRANT);
         }
         var authorization = authorizations.findByToken(request.getRefreshToken(), OAuth2TokenType.REFRESH_TOKEN);
+        var previous = authorization == null ? null : authorization.getRefreshToken();
+        var expiresAt = previous == null ? null : previous.getToken().getExpiresAt();
+        if (expiresAt == null) {
+            throw new OAuth2AuthenticationException(OAuth2ErrorCodes.INVALID_GRANT);
+        }
+        lockAccount(authorization);
         Authentication result = provider.authenticate(request);
-        if (authorization != null && result != null) {
+        if (result != null) {
             jdbc.update("""
                     INSERT INTO auth_rotated_refresh(token_hash, authorization_id, expires_at) VALUES (?, ?, ?)
                     """, hash, authorization.getId(),
-                    java.sql.Timestamp.from(authorization.getRefreshToken().getToken().getExpiresAt()));
+                    java.sql.Timestamp.from(expiresAt));
         }
         return result;
     }

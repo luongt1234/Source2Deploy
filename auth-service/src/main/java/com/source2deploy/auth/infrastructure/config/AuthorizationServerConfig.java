@@ -20,21 +20,19 @@ import org.springframework.core.env.Profiles;
 import org.springframework.http.MediaType;
 import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
-import org.springframework.security.oauth2.core.OAuth2Error;
 import org.springframework.security.oauth2.core.OAuth2ErrorCodes;
 import org.springframework.security.oauth2.core.OAuth2AuthenticationException;
 import org.springframework.security.oauth2.core.oidc.OidcScopes;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.DelegatingPasswordEncoder;
 import org.springframework.security.oauth2.server.authorization.authentication.ClientSecretAuthenticationProvider;
+import org.springframework.security.oauth2.server.authorization.client.RegisteredClientRepository;
+import org.springframework.security.oauth2.server.resource.web.DefaultBearerTokenResolver;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.security.oauth2.server.authorization.OAuth2TokenType;
 import org.springframework.security.oauth2.server.resource.web.BearerTokenAuthenticationEntryPoint;
-import org.springframework.security.oauth2.server.authorization.authentication.OAuth2AuthorizationCodeRequestAuthenticationException;
 import org.springframework.security.oauth2.server.authorization.authentication.OAuth2AuthorizationCodeRequestAuthenticationProvider;
-import org.springframework.security.oauth2.server.authorization.authentication.OAuth2AuthorizationCodeRequestAuthenticationToken;
-import org.springframework.security.oauth2.server.authorization.authentication.OAuth2AuthorizationCodeRequestAuthenticationValidator;
 import org.springframework.security.oauth2.server.authorization.config.annotation.web.configuration.OAuth2AuthorizationServerConfiguration;
 import org.springframework.security.oauth2.server.authorization.config.annotation.web.configurers.OAuth2AuthorizationServerConfigurer;
 import org.springframework.security.oauth2.server.authorization.settings.AuthorizationServerSettings;
@@ -56,62 +54,65 @@ import org.springframework.security.web.util.matcher.RequestMatcher;
 class AuthorizationServerConfig {
     @Bean
     @Order(1)
-    SecurityFilterChain authorizationEndpoints(HttpSecurity http, TokenTransactions tokens, AttemptLimits limits)
+    SecurityFilterChain authorizationEndpoints(HttpSecurity http, TokenTransactions tokens, AttemptLimits limits,
+            AuthSettings settings, RegisteredClientRepository clients)
             throws Exception {
-        var server = new OAuth2AuthorizationServerConfigurer();
+        var server = OAuth2AuthorizationServerConfigurer.authorizationServer();
+        var callbacks = new AuthorizationCallbacks(settings.issuer(), clients);
+        var bearer = new DefaultBearerTokenResolver();
+        var userInfo = new AntPathRequestMatcher("/userinfo");
         var unsupported = new OrRequestMatcher(new AntPathRequestMatcher("/oauth2/device_authorization"),
                 new AntPathRequestMatcher("/oauth2/device_verification"));
         var endpoints = new AndRequestMatcher(server.getEndpointsMatcher(), new NegatedRequestMatcher(unsupported));
         return http.securityMatcher(endpoints)
                 .with(server, oauth -> oauth
-                        .clientAuthentication(client -> client.authenticationProviders(providers ->
+                        .clientAuthentication(client -> client.authenticationConverter(OAuthRequests::validateTokenForm)
+                                .authenticationProviders(providers ->
                                 providers.forEach(provider -> {
                                     if (provider instanceof ClientSecretAuthenticationProvider secrets) {
                                         secrets.setPasswordEncoder(new DelegatingPasswordEncoder("bcrypt",
                                                 Map.of("bcrypt", new BCryptPasswordEncoder(12))));
                                     }
                                 })))
-                        .authorizationEndpoint(endpoint -> endpoint.authenticationProviders(providers ->
+                        .authorizationEndpoint(endpoint -> endpoint.authorizationResponseHandler(callbacks)
+                                .errorResponseHandler(callbacks).authenticationProviders(providers ->
                                 providers.forEach(provider -> {
                                     if (provider instanceof OAuth2AuthorizationCodeRequestAuthenticationProvider code) {
-                                        code.setAuthenticationValidator(context -> {
-                                            OAuth2AuthorizationCodeRequestAuthenticationToken request =
-                                                    context.getAuthentication();
-                                            if (request.getRedirectUri() == null || !context.getRegisteredClient()
-                                                    .getRedirectUris().contains(request.getRedirectUri())) {
-                                                throw new OAuth2AuthorizationCodeRequestAuthenticationException(
-                                                        new OAuth2Error(OAuth2ErrorCodes.INVALID_REQUEST,
-                                                                "Invalid redirect_uri", null), null);
-                                            }
-                                            OAuth2AuthorizationCodeRequestAuthenticationValidator
-                                                    .DEFAULT_REDIRECT_URI_VALIDATOR.accept(context);
-                                            OAuth2AuthorizationCodeRequestAuthenticationValidator
-                                                    .DEFAULT_SCOPE_VALIDATOR.accept(context);
-                                        });
+                                        code.setAuthenticationValidator(OAuthRequests::validateAuthorization);
                                     }
                                 })))
                         .authorizationServerMetadataEndpoint(metadata -> metadata
-                                .authorizationServerMetadataCustomizer(builder -> builder.claims(claims -> {
-                                    claims.remove("device_authorization_endpoint");
-                                    claims.put("grant_types_supported", List.of("authorization_code", "refresh_token"));
-                                    claims.put("token_endpoint_auth_methods_supported",
-                                            List.of("none", "client_secret_basic"));
-                                })))
+                                .authorizationServerMetadataCustomizer(builder -> builder.claims(this::metadata)))
                         .tokenEndpoint(endpoint -> endpoint.authenticationProviders(tokens::wrap))
                         .tokenRevocationEndpoint(endpoint -> endpoint.authenticationProviders(tokens::wrap))
+                        .tokenIntrospectionEndpoint(endpoint -> endpoint.authenticationProvider(tokens.introspectionPolicy()))
                         .oidc(oidc -> oidc.providerConfigurationEndpoint(endpoint -> endpoint
                                 .providerConfigurationCustomizer(builder -> builder.claims(claims -> {
-                                    claims.put("grant_types_supported", List.of("authorization_code", "refresh_token"));
-                                    claims.put("token_endpoint_auth_methods_supported",
-                                            List.of("none", "client_secret_basic"));
+                                    metadata(claims);
+                                    claims.put("request_uri_parameter_supported", false);
+                                    claims.put("request_parameter_supported", false);
                                 })))))
                 .authorizeHttpRequests(authorize -> authorize.anyRequest().authenticated())
-                .csrf(csrf -> csrf.ignoringRequestMatchers(endpoints))
                 .cors(Customizer.withDefaults())
                 .addFilterAfter(limits.forOAuth(), CsrfFilter.class)
                 .exceptionHandling(errors -> errors.authenticationEntryPoint(browserLoginEntryPoint()))
-                .oauth2ResourceServer(resource -> resource.jwt(Customizer.withDefaults()))
+                .oauth2ResourceServer(resource -> resource.bearerTokenResolver(request ->
+                        userInfo.matches(request) ? bearer.resolve(request) : null).jwt(Customizer.withDefaults()))
                 .build();
+    }
+
+    private void metadata(Map<String, Object> claims) {
+        claims.remove("device_authorization_endpoint");
+        claims.remove("dpop_signing_alg_values_supported");
+        claims.put("tls_client_certificate_bound_access_tokens", false);
+        claims.put("authorization_response_iss_parameter_supported", true);
+        claims.put("response_modes_supported", List.of("query"));
+        claims.put("grant_types_supported", List.of("authorization_code", "refresh_token"));
+        claims.put("token_endpoint_auth_methods_supported", List.of("none", "client_secret_post", "client_secret_basic"));
+        var confidentialMethods = List.of("client_secret_post", "client_secret_basic");
+        claims.put("introspection_endpoint_auth_methods_supported", confidentialMethods);
+        claims.put("revocation_endpoint_auth_methods_supported", confidentialMethods);
+        claims.put("scopes_supported", OAuthPersistence.SCOPES.stream().sorted().toList());
     }
 
     private AuthenticationEntryPoint browserLoginEntryPoint() {
@@ -133,7 +134,8 @@ class AuthorizationServerConfig {
         boolean development = environment.acceptsProfiles(Profiles.of("dev & !prod"));
         if (issuer.getHost() == null || issuer.getUserInfo() != null || issuer.getQuery() != null
                 || issuer.getFragment() != null || issuer.getPath() == null || !issuer.getPath().isEmpty()
-                || !("https".equals(issuer.getScheme()) || development && "http".equals(issuer.getScheme()))) {
+                || !("https".equals(issuer.getScheme()) || development && "http".equals(issuer.getScheme())
+                    && List.of("localhost", "127.0.0.1", "[::1]").contains(issuer.getHost()))) {
             throw new IllegalArgumentException("Configure an HTTPS issuer origin without a trailing slash");
         }
         if (settings.audience() == null || settings.audience().isBlank()) {
@@ -165,7 +167,11 @@ class AuthorizationServerConfig {
                             .claim("scope", String.join(" ", context.getAuthorizedScopes()))
                             .claim("roles", new ArrayList<>(authorities.roles()))
                             .claim("permissions", new ArrayList<>(authorities.permissions()));
-                } else {
+                } else if (org.springframework.security.oauth2.core.oidc.endpoint.OidcParameterNames.ID_TOKEN
+                        .equals(context.getTokenType().getValue())) {
+                    // Spring's session registry records the first OIDC authorization, which can
+                    // occur later than password authentication. auth_time is optional in this profile.
+                    context.getClaims().claims(claims -> claims.remove("auth_time"));
                     if (context.getAuthorizedScopes().contains(OidcScopes.PROFILE)) {
                         context.getClaims().claim("preferred_username", account.username());
                     }
