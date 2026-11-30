@@ -19,6 +19,10 @@
     <dependencies>
         <dependency>
             <groupId>com.source2deploy</groupId>
+            <artifactId>resource-security</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.source2deploy</groupId>
             <artifactId>event-contracts</artifactId>
         </dependency>
 

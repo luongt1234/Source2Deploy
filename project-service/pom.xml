@@ -17,6 +17,10 @@
     <description>Project and GitHub Repository Management Microservice</description>
 
     <dependencies>
+        <dependency>
+            <groupId>com.source2deploy</groupId>
+            <artifactId>resource-security</artifactId>
+        </dependency>
         <!-- Shared Event Contracts -->
         <dependency>
             <groupId>com.source2deploy</groupId>

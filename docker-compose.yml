@@ -68,6 +68,95 @@ services:
   # Business Microservices
   # ==========================================
 
+  gateway-key-init:
+    image: postgres:16-alpine
+    network_mode: none
+    restart: "no"
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        for directory in /run/s2d-gateway/*; do
+          if [ ! -s "$$directory/key" ]; then
+            umask 077
+            od -An -N32 -tx1 -v /dev/urandom | tr -d ' \n' > "$$directory/key.tmp"
+            chmod 0444 "$$directory/key.tmp"
+            mv "$$directory/key.tmp" "$$directory/key"
+          fi
+        done
+    volumes:
+      - gateway-key-auth-user-api:/run/s2d-gateway/auth-user-api
+      - gateway-key-project-service:/run/s2d-gateway/project-service
+      - gateway-key-deployment-service:/run/s2d-gateway/deployment-service
+      - gateway-key-analyzer-service:/run/s2d-gateway/analyzer-service
+      - gateway-key-build-service:/run/s2d-gateway/build-service
+      - gateway-key-registry-service:/run/s2d-gateway/registry-service
+      - gateway-key-infrastructure-service:/run/s2d-gateway/infrastructure-service
+      - gateway-key-deploy-service:/run/s2d-gateway/deploy-service
+      - gateway-key-monitoring-service:/run/s2d-gateway/monitoring-service
+
+  auth-postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: auth_db
+      POSTGRES_USER: ${AUTH_DB_USERNAME:-auth}
+      POSTGRES_PASSWORD: ${AUTH_DB_PASSWORD:-auth-local-only}
+    volumes:
+      - s2d_auth_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - s2d-network
+
+  auth-service:
+    build:
+      context: .
+      dockerfile: auth-service/Dockerfile
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${AUTH_PORT:-8089}:8089"
+    environment:
+      GATEWAY_KEY_FILE: /run/s2d-gateway/key
+      GATEWAY_ORIGIN: ${GATEWAY_ORIGIN:-http://localhost:8080}
+      SERVER_PORT: 8089
+      SPRING_PROFILES_ACTIVE: dev
+      AUTH_DB_URL: jdbc:postgresql://auth-postgres:5432/auth_db
+      AUTH_DB_USERNAME: ${AUTH_DB_USERNAME:-auth}
+      AUTH_DB_PASSWORD: ${AUTH_DB_PASSWORD:-auth-local-only}
+      AUTH_ISSUER: ${AUTH_ISSUER:-http://localhost:8089}
+      AUTH_AUDIENCE: ${AUTH_AUDIENCE:-source2deploy-api}
+      AUTH_SIGNING_KEY: /var/lib/source2deploy-auth/dev-signing.key
+      AUTH_CORS_ORIGINS: ${AUTH_CORS_ORIGINS:-http://localhost:3000,http://localhost:5173}
+      AUTH_DEV_CLIENT_ID: ${AUTH_DEV_CLIENT_ID:-source2deploy-web}
+      AUTH_DEV_REDIRECT_URIS: ${AUTH_DEV_REDIRECT_URIS:-http://localhost:5173/callback}
+      AUTH_DEV_POST_LOGOUT_URIS: ${AUTH_DEV_POST_LOGOUT_URIS:-http://localhost:5173/}
+      AUTH_DEV_CLIENT_CONSENT: ${AUTH_DEV_CLIENT_CONSENT:-false}
+      AUTH_ACCESS_LIFETIME: ${AUTH_ACCESS_LIFETIME:-5m}
+      AUTH_REFRESH_LIFETIME: ${AUTH_REFRESH_LIFETIME:-8h}
+      AUTH_CODE_LIFETIME: ${AUTH_CODE_LIFETIME:-2m}
+      AUTH_RECOVERY_ENABLED: ${AUTH_RECOVERY_ENABLED:-false}
+      AUTH_MAIL_FROM: ${AUTH_MAIL_FROM:-}
+      SPRING_MAIL_HOST: ${SPRING_MAIL_HOST:-}
+      SPRING_MAIL_PORT: ${SPRING_MAIL_PORT:-587}
+      SPRING_MAIL_USERNAME: ${SPRING_MAIL_USERNAME:-}
+      SPRING_MAIL_PASSWORD: ${SPRING_MAIL_PASSWORD:-}
+      SPRING_MAIL_PROPERTIES_MAIL_SMTP_AUTH: ${SPRING_MAIL_PROPERTIES_MAIL_SMTP_AUTH:-true}
+      SPRING_MAIL_PROPERTIES_MAIL_SMTP_STARTTLS_ENABLE: ${SPRING_MAIL_PROPERTIES_MAIL_SMTP_STARTTLS_ENABLE:-true}
+      SPRING_MAIL_PROPERTIES_MAIL_SMTP_STARTTLS_REQUIRED: ${SPRING_MAIL_PROPERTIES_MAIL_SMTP_STARTTLS_REQUIRED:-true}
+    volumes:
+      - gateway-key-auth-user-api:/run/s2d-gateway:ro
+      - s2d_auth_signing:/var/lib/source2deploy-auth
+    depends_on:
+      gateway-key-init:
+        condition: service_completed_successfully
+      auth-postgres:
+        condition: service_healthy
+    networks:
+      - s2d-network
+
   gateway-service:
     build:
       context: .
@@ -75,9 +164,16 @@ services:
     container_name: s2d-gateway-service
     restart: unless-stopped
     ports:
-      - "8080:8080"
+      - "127.0.0.1:8080:8080"
     environment:
+      GATEWAY_KEY_DIRECTORY: /run/s2d-gateway
       SERVER_PORT: 8080
+      SPRING_PROFILES_ACTIVE: dev
+      AUTH_ISSUER: ${AUTH_ISSUER:-http://localhost:8089}
+      AUTH_AUDIENCE: ${AUTH_AUDIENCE:-source2deploy-api}
+      AUTH_JWKS_URI: http://auth-service:8089/oauth2/jwks
+      AUTH_SERVICE_URL: http://auth-service:8089
+      GATEWAY_CORS_ORIGINS: ${GATEWAY_CORS_ORIGINS:-http://localhost:3000,http://localhost:5173,http://127.0.0.1:3000,http://127.0.0.1:5173}
       PROJECT_SERVICE_URL: http://project-service:8081
       DEPLOYMENT_SERVICE_URL: http://deployment-service:8082
       ANALYZER_SERVICE_URL: http://analyzer-service:8083
@@ -89,9 +185,25 @@ services:
       MONITORING_SERVICE_URL: http://monitoring-service:8088
       MONITORING_SERVICE_WS_URL: ws://monitoring-service:8088
       SOURCE_SERVICE_URL: http://source-service:8089
+    volumes:
+      - gateway-key-auth-user-api:/run/s2d-gateway/auth-user-api:ro
+      - gateway-key-project-service:/run/s2d-gateway/project-service:ro
+      - gateway-key-deployment-service:/run/s2d-gateway/deployment-service:ro
+      - gateway-key-analyzer-service:/run/s2d-gateway/analyzer-service:ro
+      - gateway-key-build-service:/run/s2d-gateway/build-service:ro
+      - gateway-key-registry-service:/run/s2d-gateway/registry-service:ro
+      - gateway-key-infrastructure-service:/run/s2d-gateway/infrastructure-service:ro
+      - gateway-key-deploy-service:/run/s2d-gateway/deploy-service:ro
+      - gateway-key-monitoring-service:/run/s2d-gateway/monitoring-service:ro
     depends_on:
-      - project-service
-      - deployment-service
+      gateway-key-init:
+        condition: service_completed_successfully
+      project-service:
+        condition: service_started
+      deployment-service:
+        condition: service_started
+      auth-service:
+        condition: service_started
     networks:
       - s2d-network
 
@@ -101,15 +213,19 @@ services:
       dockerfile: project-service/Dockerfile
     container_name: s2d-project-service
     restart: unless-stopped
-    ports:
-      - "8081:8081"
     environment:
+      GATEWAY_KEY_FILE: /run/s2d-gateway/key
+      GATEWAY_ORIGIN: ${GATEWAY_ORIGIN:-http://localhost:8080}
       SERVER_PORT: 8081
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/project_db
       SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-postgres}
       SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
       KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+    volumes:
+      - gateway-key-project-service:/run/s2d-gateway:ro
     depends_on:
+      gateway-key-init:
+        condition: service_completed_successfully
       postgres:
         condition: service_healthy
       kafka:
@@ -123,15 +239,19 @@ services:
       dockerfile: deployment-service/Dockerfile
     container_name: s2d-deployment-service
     restart: unless-stopped
-    ports:
-      - "8082:8082"
     environment:
+      GATEWAY_KEY_FILE: /run/s2d-gateway/key
+      GATEWAY_ORIGIN: ${GATEWAY_ORIGIN:-http://localhost:8080}
       SERVER_PORT: 8082
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/deployment_db
       SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-postgres}
       SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
       KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+    volumes:
+      - gateway-key-deployment-service:/run/s2d-gateway:ro
     depends_on:
+      gateway-key-init:
+        condition: service_completed_successfully
       postgres:
         condition: service_healthy
       kafka:
@@ -145,15 +265,19 @@ services:
       dockerfile: analyzer-service/Dockerfile
     container_name: s2d-analyzer-service
     restart: unless-stopped
-    ports:
-      - "8083:8083"
     environment:
+      GATEWAY_KEY_FILE: /run/s2d-gateway/key
+      GATEWAY_ORIGIN: ${GATEWAY_ORIGIN:-http://localhost:8080}
       SERVER_PORT: 8083
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/analyzer_db
       SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-postgres}
       SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
       KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+    volumes:
+      - gateway-key-analyzer-service:/run/s2d-gateway:ro
     depends_on:
+      gateway-key-init:
+        condition: service_completed_successfully
       postgres:
         condition: service_healthy
       kafka:
@@ -167,15 +291,19 @@ services:
       dockerfile: build-service/Dockerfile
     container_name: s2d-build-service
     restart: unless-stopped
-    ports:
-      - "8084:8084"
     environment:
+      GATEWAY_KEY_FILE: /run/s2d-gateway/key
+      GATEWAY_ORIGIN: ${GATEWAY_ORIGIN:-http://localhost:8080}
       SERVER_PORT: 8084
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/build_db
       SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-postgres}
       SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
       KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+    volumes:
+      - gateway-key-build-service:/run/s2d-gateway:ro
     depends_on:
+      gateway-key-init:
+        condition: service_completed_successfully
       postgres:
         condition: service_healthy
       kafka:
@@ -189,15 +317,19 @@ services:
       dockerfile: registry-service/Dockerfile
     container_name: s2d-registry-service
     restart: unless-stopped
-    ports:
-      - "8085:8085"
     environment:
+      GATEWAY_KEY_FILE: /run/s2d-gateway/key
+      GATEWAY_ORIGIN: ${GATEWAY_ORIGIN:-http://localhost:8080}
       SERVER_PORT: 8085
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/registry_db
       SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-postgres}
       SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
       KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+    volumes:
+      - gateway-key-registry-service:/run/s2d-gateway:ro
     depends_on:
+      gateway-key-init:
+        condition: service_completed_successfully
       postgres:
         condition: service_healthy
       kafka:
@@ -211,15 +343,19 @@ services:
       dockerfile: infrastructure-service/Dockerfile
     container_name: s2d-infrastructure-service
     restart: unless-stopped
-    ports:
-      - "8086:8086"
     environment:
+      GATEWAY_KEY_FILE: /run/s2d-gateway/key
+      GATEWAY_ORIGIN: ${GATEWAY_ORIGIN:-http://localhost:8080}
       SERVER_PORT: 8086
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/infrastructure_db
       SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-postgres}
       SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
       KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+    volumes:
+      - gateway-key-infrastructure-service:/run/s2d-gateway:ro
     depends_on:
+      gateway-key-init:
+        condition: service_completed_successfully
       postgres:
         condition: service_healthy
       kafka:
@@ -233,15 +369,19 @@ services:
       dockerfile: deploy-service/Dockerfile
     container_name: s2d-deploy-service
     restart: unless-stopped
-    ports:
-      - "8087:8087"
     environment:
+      GATEWAY_KEY_FILE: /run/s2d-gateway/key
+      GATEWAY_ORIGIN: ${GATEWAY_ORIGIN:-http://localhost:8080}
       SERVER_PORT: 8087
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/deploy_db
       SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-postgres}
       SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
       KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+    volumes:
+      - gateway-key-deploy-service:/run/s2d-gateway:ro
     depends_on:
+      gateway-key-init:
+        condition: service_completed_successfully
       postgres:
         condition: service_healthy
       kafka:
@@ -255,15 +395,19 @@ services:
       dockerfile: monitoring-service/Dockerfile
     container_name: s2d-monitoring-service
     restart: unless-stopped
-    ports:
-      - "8088:8088"
     environment:
+      GATEWAY_KEY_FILE: /run/s2d-gateway/key
+      GATEWAY_ORIGIN: ${GATEWAY_ORIGIN:-http://localhost:8080}
       SERVER_PORT: 8088
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/monitoring_db
       SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-postgres}
       SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
       KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+    volumes:
+      - gateway-key-monitoring-service:/run/s2d-gateway:ro
     depends_on:
+      gateway-key-init:
+        condition: service_completed_successfully
       postgres:
         condition: service_healthy
       kafka:
@@ -294,6 +438,17 @@ services:
       - s2d-network
 
 volumes:
+  gateway-key-auth-user-api:
+  gateway-key-project-service:
+  gateway-key-deployment-service:
+  gateway-key-analyzer-service:
+  gateway-key-build-service:
+  gateway-key-registry-service:
+  gateway-key-infrastructure-service:
+  gateway-key-deploy-service:
+  gateway-key-monitoring-service:
+  s2d_auth_postgres_data:
+  s2d_auth_signing:
   s2d_postgres_data:
     driver: local
 
