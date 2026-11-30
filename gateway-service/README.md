@@ -18,7 +18,7 @@ API Gateway Service cho nền tảng **Source2Deploy**, xây dựng bằng **Spr
   - `deploy-service` (`/api/v1/deploy/**`)
   - `monitoring-service` (`/api/v1/monitoring/**` và WebSocket `/ws/monitoring/**`)
 - **Global Logging & Distributed Tracing**: Bộ lọc `LoggingGlobalFilter` tự động cấp phát hoặc chuyển tiếp `X-Correlation-ID`, ghi log thời gian xử lý của mỗi request.
-- **Custom Auth Filter**: `AuthValidationGatewayFilterFactory` sẵn sàng kiểm tra JWT token.
+- **Xác thực API** dùng Spring Security Resource Server trong `GatewaySecurity`. Gateway kiểm tra chữ ký, issuer, audience, thời hạn và quyền của access token trước khi chuyển yêu cầu đến service.
 - **CORS Configured**: Hỗ trợ tích hợp sẵn với React/Vite frontend (`localhost:3000`, `localhost:5173`).
 - **Resilience**: Tự động Retry cho GET requests khi gặp lỗi mạng/timeout.
 - **Production-ready Dockerfile**: Multi-stage build với Alpine Linux, non-root user và ZGC tuning.
@@ -59,6 +59,8 @@ Bạn có thể tuỳ biến các URL đích thông qua biến môi trường kh
 | Biến môi trường | Mặc định | Mô tả |
 |---|---|---|
 | `SERVER_PORT` | `8080` | Cổng HTTP lắng nghe của Gateway |
+| `AUTH_ISSUER`, `AUTH_JWKS_URI` | Issuer dev và đường dẫn `/oauth2/jwks` | URL phải dùng HTTPS ngoài profile `dev`. |
+| `GATEWAY_KEY_DIRECTORY` | | Thư mục chứa khóa nội bộ theo từng service. Compose tự tạo và gắn các khóa này. |
 | `PROJECT_SERVICE_URL` | `http://localhost:8081` | Địa chỉ Project Service |
 | `DEPLOYMENT_SERVICE_URL` | `http://localhost:8082` | Địa chỉ Deployment Service |
 | `ANALYZER_SERVICE_URL` | `http://localhost:8083` | Địa chỉ Analyzer Service |
@@ -74,18 +76,10 @@ Bạn có thể tuỳ biến các URL đích thông qua biến môi trường kh
 
 ## 4. Hướng dẫn chạy
 
-### Chạy trực tiếp bằng Maven:
-```bash
-mvn clean spring-boot:run
-```
+Từ thư mục gốc của repo, chạy Gateway và các service bằng Compose.
 
-### Build và chạy với Docker:
 ```bash
-# Build image
-docker build -t source2deploy-gateway:latest .
-
-# Run container
-docker run -p 8080:8080 --name gateway-service source2deploy-gateway:latest
+docker compose up --build --wait
 ```
 
 ---
@@ -93,5 +87,4 @@ docker run -p 8080:8080 --name gateway-service source2deploy-gateway:latest
 ## 5. Endpoints hữu ích
 
 - **Actuator Health Check**: `GET http://localhost:8080/actuator/health`
-- **Actuator Routes Mapping**: `GET http://localhost:8080/actuator/gateway/routes`
 - **Gateway Quick Health Check**: `GET http://localhost:8080/fallback/health`

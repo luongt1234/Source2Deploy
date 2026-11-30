@@ -64,3 +64,8 @@ springdoc:
     path: /v3/api-docs
   swagger-ui:
     path: /swagger-ui.html
+
+security:
+  gateway:
+    key-file: ${GATEWAY_KEY_FILE:}
+    origin: ${GATEWAY_ORIGIN:http://localhost:8080}
