@@ -4,6 +4,7 @@ import com.source2deploy.sourceservice.application.command.FetchSourceCommand;
 import com.source2deploy.sourceservice.application.dto.SourceDto;
 import com.source2deploy.sourceservice.application.port.input.FetchSourceUseCase;
 import com.source2deploy.sourceservice.application.port.input.GetSourceUseCase;
+import com.source2deploy.sourceservice.domain.model.SourceProvider;
 import com.source2deploy.sourceservice.presentation.request.FetchSourceRequest;
 import com.source2deploy.sourceservice.presentation.response.ApiResponse;
 import com.source2deploy.sourceservice.presentation.response.SourceResponse;
@@ -31,20 +32,26 @@ public class SourceController {
     }
 
     @PostMapping("/fetch")
-    @Operation(summary = "Fetch source code snapshot", description = "Clones or snapshots a GitHub repository branch/commit")
+    @Operation(summary = "Fetch source code snapshot (async)",
+            description = "Queues an asynchronous clone/archive job for a repository branch or commit")
     public ResponseEntity<ApiResponse<SourceResponse>> fetchSource(
-            @Valid @RequestBody FetchSourceRequest request) {
+            @Valid @RequestBody FetchSourceRequest request,
+            @RequestHeader(value = "X-Correlation-ID", required = false) UUID correlationId) {
 
         FetchSourceCommand command = new FetchSourceCommand(
                 request.projectId(),
+                request.deploymentId(),
+                correlationId,
+                request.provider() != null ? request.provider() : SourceProvider.GITHUB,
                 request.repositoryUrl(),
                 request.branch(),
-                request.commitHash()
+                request.commitHash(),
+                request.githubConnectionId()
         );
 
-        SourceDto fetched = fetchSourceUseCase.fetchSource(command);
-        return ResponseEntity.status(HttpStatus.CREATED)
-                .body(ApiResponse.ok(SourceResponse.fromDto(fetched), "Source snapshot fetched successfully"));
+        SourceDto accepted = fetchSourceUseCase.initiateFetchAsync(command);
+        return ResponseEntity.status(HttpStatus.ACCEPTED)
+                .body(ApiResponse.ok(SourceResponse.fromDto(accepted), "Source snapshot fetch queued"));
     }
 
     @GetMapping("/{id}")

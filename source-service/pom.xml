@@ -59,6 +59,20 @@
             <artifactId>spring-kafka</artifactId>
         </dependency>
 
+        <!-- AWS S3 SDK v2 (tương thích 100% MinIO & AWS S3) -->
+        <dependency>
+            <groupId>software.amazon.awssdk</groupId>
+            <artifactId>s3</artifactId>
+            <version>2.29.29</version>
+        </dependency>
+
+        <!-- Apache Commons Compress để nén .tar.gz thuần Java -->
+        <dependency>
+            <groupId>org.apache.commons</groupId>
+            <artifactId>commons-compress</artifactId>
+            <version>1.27.1</version>
+        </dependency>
+
         <!-- PostgreSQL Driver -->
         <dependency>
             <groupId>org.postgresql</groupId>

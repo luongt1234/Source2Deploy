@@ -10,6 +10,7 @@ public final class KafkaTopics {
     }
 
     public static final String DEPLOYMENT_EVENTS = "deployment.events";
+    public static final String SOURCE_EVENTS = "source.events";
     public static final String ANALYSIS_EVENTS = "analysis.events";
     public static final String BUILD_EVENTS = "build.events";
     public static final String REGISTRY_EVENTS = "registry.events";
@@ -19,6 +20,7 @@ public final class KafkaTopics {
 
     // Dead Letter Topics
     public static final String DEPLOYMENT_EVENTS_DLT = "deployment.events.DLT";
+    public static final String SOURCE_EVENTS_DLT = "source.events.DLT";
     public static final String ANALYSIS_EVENTS_DLT = "analysis.events.DLT";
     public static final String BUILD_EVENTS_DLT = "build.events.DLT";
     public static final String REGISTRY_EVENTS_DLT = "registry.events.DLT";

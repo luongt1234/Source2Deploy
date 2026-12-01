@@ -111,7 +111,7 @@ spring:
 
         # 11. Source Service
         - id: source-service
-          uri: ${SOURCE_SERVICE_URL:http://localhost:8089}
+          uri: ${SOURCE_SERVICE_URL:http://localhost:8090}
           predicates:
             - Path=/api/v1/sources/**
           filters:

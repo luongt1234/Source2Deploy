@@ -415,6 +415,27 @@ services:
     networks:
       - s2d-network
 
+  minio:
+    image: minio/minio:latest
+    container_name: s2d-minio
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${STORAGE_S3_ACCESS_KEY:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${STORAGE_S3_SECRET_KEY:-minioadmin}
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - s2d_minio_data:/data
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - s2d-network
+
   source-service:
     build:
       context: .
@@ -422,17 +443,26 @@ services:
     container_name: s2d-source-service
     restart: unless-stopped
     ports:
-      - "8089:8089"
+      - "8090:8090"
     environment:
-      SERVER_PORT: 8089
+      SERVER_PORT: 8090
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/source_db
       SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-postgres}
       SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
       KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      STORAGE_S3_ENDPOINT: ${STORAGE_S3_ENDPOINT:-http://minio:9000}
+      STORAGE_S3_REGION: ${STORAGE_S3_REGION:-us-east-1}
+      STORAGE_S3_ACCESS_KEY: ${STORAGE_S3_ACCESS_KEY:-minioadmin}
+      STORAGE_S3_SECRET_KEY: ${STORAGE_S3_SECRET_KEY:-minioadmin}
+      STORAGE_S3_BUCKET: ${STORAGE_S3_BUCKET:-source2deploy-artifacts}
+      STORAGE_S3_PATH_STYLE: ${STORAGE_S3_PATH_STYLE:-true}
+      SOURCE_WEBHOOK_SECRET: ${SOURCE_WEBHOOK_SECRET:-}
     depends_on:
       postgres:
         condition: service_healthy
       kafka:
+        condition: service_started
+      minio:
         condition: service_started
     networks:
       - s2d-network
@@ -449,6 +479,8 @@ volumes:
   gateway-key-monitoring-service:
   s2d_auth_postgres_data:
   s2d_auth_signing:
+  s2d_minio_data:
+    driver: local
   s2d_postgres_data:
     driver: local
 

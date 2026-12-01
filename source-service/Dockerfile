@@ -15,17 +15,18 @@ RUN mvn clean package -DskipTests -f ../pom.xml -pl :source-service -am
 FROM eclipse-temurin:21-jre-alpine
 WORKDIR /app
 
-RUN addgroup -S appgroup && adduser -S appuser -G appgroup
+RUN apk add --no-cache git \
+    && addgroup -S appgroup && adduser -S appuser -G appgroup
 USER appuser
 
 COPY --from=builder /build/source-service/target/*.jar app.jar
 
-ENV SERVER_PORT=8089
+ENV SERVER_PORT=8090
 ENV JAVA_OPTS="-XX:+UseZGC -XX:+ZGenerational -XX:MaxRAMPercentage=75.0"
 
-EXPOSE 8089
+EXPOSE 8090
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
-  CMD wget --quiet --tries=1 --spider http://localhost:8089/actuator/health || exit 1
+  CMD wget --quiet --tries=1 --spider http://localhost:8090/actuator/health || exit 1
 
 ENTRYPOINT ["sh", "-c", "java $JAVA_OPTS -jar app.jar"]
