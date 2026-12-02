@@ -36,7 +36,6 @@
         <module>deployment-service</module>
         <module>analyzer-service</module>
         <module>build-service</module>
-        <module>registry-service</module>
         <module>infrastructure-service</module>
         <module>deploy-service</module>
         <module>monitoring-service</module>

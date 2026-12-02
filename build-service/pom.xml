@@ -14,7 +14,7 @@
     <artifactId>build-service</artifactId>
     <version>1.0.0-SNAPSHOT</version>
     <name>Source2Deploy :: Build Service</name>
-    <description>Container Build and Dockerfile Generation Microservice</description>
+    <description>Container Image Build and Publishing</description>
 
     <dependencies>
         <dependency>
@@ -85,6 +85,16 @@
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.testcontainers</groupId>
+            <artifactId>postgresql</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.testcontainers</groupId>
+            <artifactId>junit-jupiter</artifactId>
             <scope>test</scope>
         </dependency>
     </dependencies>

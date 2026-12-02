@@ -21,8 +21,7 @@ Source2Deploy/
 ├── project-service/                      # Project & GitHub Repository Management (Port 8081)
 ├── deployment-service/                   # Deployment Orchestration & Workflow (Port 8082)
 ├── analyzer-service/                     # Source Code Analysis & Tech Stack Detection (Port 8083)
-├── build-service/                        # Docker Image Build & Log Streaming (Port 8084)
-├── registry-service/                     # AWS ECR Integration & Image Management (Port 8085)
+├── build-service/                        # Docker Image Build, Publishing & Logs (Port 8084)
 ├── infrastructure-service/               # Terraform & AWS Cloud Provisioning (Port 8086)
 ├── deploy-service/                       # ECS Fargate Deployment & Health Checks (Port 8087)
 ├── monitoring-service/                   # Deployment Logs & System Observability (Port 8088)
@@ -146,8 +145,7 @@ To eliminate distributed coupling and avoid shared-state deadlocks, each microse
 | `project-service` | `project_db` | Projects, GitHub connections, branches |
 | `deployment-service` | `deployment_db` | Deployments, execution stages, status logs |
 | `analyzer-service` | `analyzer_db` | Analysis jobs, language/framework detection results |
-| `build-service` | `build_db` | Build worker jobs, duration, image tags |
-| `registry-service` | `registry_db` | ECR repository metadata, image digests |
+| `build-service` | `build_db` | Build jobs, tags, digests and container image metadata |
 | `infrastructure-service` | `infrastructure_db` | Terraform state references, cluster & ALB ARNs |
 | `deploy-service` | `deploy_db` | Application releases, live URLs, rollback states |
 | `monitoring-service` | `monitoring_db` | Centralized deployment progress and audit logs |
@@ -163,3 +161,14 @@ During local development, a single PostgreSQL 16 container initializes all 8 ind
 - **Traceability (`X-Correlation-ID`)**: Every incoming HTTP request is assigned a unique Correlation ID at the gateway. This ID is passed to downstream HTTP headers and serialized within the `DomainEvent` envelope across Kafka topics.
 - **Health Checks & Actuator**: Spring Boot Actuator is exposed on all services at `/actuator/health` with Kubernetes/Docker liveness and readiness probe compatibility.
 - **Virtual Threads**: Java 21 Virtual Threads (`spring.threads.virtual.enabled: true`) are enabled across all services for high-throughput, non-blocking thread scheduling.
+
+### Migrating existing image metadata
+
+The build database now owns `container_images`. For an existing installation, stop the old registry writer, apply build Flyway migration V2, and copy the image rows before directing traffic to the new build worker. Run these commands using PostgreSQL connection settings for the respective databases. Keep the export in a private directory.
+
+```sh
+pg_dump --dbname=registry_db --data-only --table=public.container_images --column-inserts --on-conflict-do-nothing --file=container-images.sql
+psql --dbname=build_db --single-transaction --set=ON_ERROR_STOP=1 --file=container-images.sql
+```
+
+This preserves image IDs for existing API clients. Historical build jobs can have a null image digest. New simulated builds return a digest prefixed with `simulated:`. The build worker also consumes legacy push requests using the original registry consumer group.

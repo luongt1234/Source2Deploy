@@ -30,6 +30,7 @@ public class KafkaBuildEventPublisher implements BuildEventPublisherPort {
                 job.getDeploymentId(),
                 job.getProjectId(),
                 job.getImageTag(),
+                job.getImageDigest(),
                 job.getBuildDurationMs() != null ? job.getBuildDurationMs() : 0L,
                 Instant.now()
         );
@@ -42,7 +43,7 @@ public class KafkaBuildEventPublisher implements BuildEventPublisherPort {
         );
 
         log.info("Publishing BuildCompletedEvent for deployment: {}", job.getDeploymentId());
-        kafkaTemplate.send(KafkaTopics.BUILD_EVENTS, job.getDeploymentId().toString(), event);
+        kafkaTemplate.send(KafkaTopics.BUILD_EVENTS, job.getDeploymentId().toString(), event).join();
     }
 
     @Override
@@ -64,6 +65,6 @@ public class KafkaBuildEventPublisher implements BuildEventPublisherPort {
         );
 
         log.info("Publishing BuildFailedEvent for deployment: {}", job.getDeploymentId());
-        kafkaTemplate.send(KafkaTopics.BUILD_EVENTS, job.getDeploymentId().toString(), event);
+        kafkaTemplate.send(KafkaTopics.BUILD_EVENTS, job.getDeploymentId().toString(), event).join();
     }
 }

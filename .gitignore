@@ -133,3 +133,6 @@ $RECYCLE.BIN/
 # Local auth signing material
 /auth-secrets/
 /gateway-secrets/
+
+# Shared build event contracts are Java sources.
+!shared/event-contracts/src/main/java/com/source2deploy/event/build/
