@@ -121,6 +121,24 @@ public class SourceRepo {
         this.updatedAt = this.lastSyncedAt;
     }
 
+    public void updateSettings(String repositoryUrl,
+                               String defaultBranch,
+                               UUID githubConnectionId,
+                               boolean autoSyncEnabled) {
+        if (repositoryUrl != null && !repositoryUrl.isBlank()) {
+            this.repositoryUrl = validateUrl(repositoryUrl);
+        }
+        if (defaultBranch != null && !defaultBranch.isBlank()) {
+            this.defaultBranch = defaultBranch.trim();
+        }
+        this.githubConnectionId = githubConnectionId;
+        this.autoSyncEnabled = autoSyncEnabled;
+        if (this.status == SourceRepositoryStatus.DISCONNECTED) {
+            this.status = SourceRepositoryStatus.ACTIVE;
+        }
+        this.updatedAt = Instant.now();
+    }
+
     public void markDisconnected() {
         this.status = SourceRepositoryStatus.DISCONNECTED;
         this.updatedAt = Instant.now();

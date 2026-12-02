@@ -8,6 +8,7 @@ import com.source2deploy.sourceservice.application.port.output.ArtifactStoragePo
 import com.source2deploy.sourceservice.application.port.output.GitCredentialPort;
 import com.source2deploy.sourceservice.application.port.output.GitFetchPort;
 import com.source2deploy.sourceservice.application.port.output.SourceEventPublisherPort;
+import com.source2deploy.sourceservice.application.port.output.TransactionPort;
 import com.source2deploy.sourceservice.domain.exception.SourceNotFoundException;
 import com.source2deploy.sourceservice.domain.model.FetchStepName;
 import com.source2deploy.sourceservice.domain.model.SourceFetchStep;
@@ -42,6 +43,7 @@ public class SourceApplicationService implements FetchSourceUseCase, GetSourceUs
     private final GitFetchPort gitFetchPort;
     private final GitCredentialPort gitCredentialPort;
     private final ArtifactStoragePort artifactStoragePort;
+    private final TransactionPort transactionPort;
     private final Executor asyncExecutor;
     private final Duration artifactTtl;
 
@@ -51,6 +53,7 @@ public class SourceApplicationService implements FetchSourceUseCase, GetSourceUs
                                     GitFetchPort gitFetchPort,
                                     GitCredentialPort gitCredentialPort,
                                     ArtifactStoragePort artifactStoragePort,
+                                    TransactionPort transactionPort,
                                     Executor asyncExecutor,
                                     Duration artifactTtl) {
         this.sourceRepository = sourceRepository;
@@ -59,6 +62,7 @@ public class SourceApplicationService implements FetchSourceUseCase, GetSourceUs
         this.gitFetchPort = gitFetchPort;
         this.gitCredentialPort = gitCredentialPort;
         this.artifactStoragePort = artifactStoragePort;
+        this.transactionPort = transactionPort;
         this.asyncExecutor = asyncExecutor;
         this.artifactTtl = artifactTtl != null ? artifactTtl : Duration.ofHours(24);
     }
@@ -142,18 +146,22 @@ public class SourceApplicationService implements FetchSourceUseCase, GetSourceUs
                     expiresAt
             );
 
-            SourceSnapshot saved = sourceRepository.save(snapshot);
-            updateSourceRepoSync(saved, resolvedCommit);
-            eventPublisherPort.publishSourceReady(saved);
-            return saved;
+            return transactionPort.executeInTransaction(() -> {
+                SourceSnapshot saved = sourceRepository.save(snapshot);
+                updateSourceRepoSync(saved, resolvedCommit);
+                eventPublisherPort.publishSourceReady(saved);
+                return saved;
+            });
         } catch (Exception ex) {
             if (currentStep != null) {
                 currentStep.fail(ex.getMessage());
             }
             snapshot.markFailed(ex.getMessage());
-            SourceSnapshot failed = sourceRepository.save(snapshot);
-            eventPublisherPort.publishSourceFailed(failed);
-            return failed;
+            return transactionPort.executeInTransaction(() -> {
+                SourceSnapshot failed = sourceRepository.save(snapshot);
+                eventPublisherPort.publishSourceFailed(failed);
+                return failed;
+            });
         } finally {
             deleteDirectoryQuietly(tempDir);
         }

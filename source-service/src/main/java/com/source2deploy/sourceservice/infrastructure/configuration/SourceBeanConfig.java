@@ -6,8 +6,10 @@ import com.source2deploy.sourceservice.application.port.output.ArtifactStoragePo
 import com.source2deploy.sourceservice.application.port.output.GitCredentialPort;
 import com.source2deploy.sourceservice.application.port.output.GitFetchPort;
 import com.source2deploy.sourceservice.application.port.output.SourceEventPublisherPort;
+import com.source2deploy.sourceservice.application.port.output.TransactionPort;
 import com.source2deploy.sourceservice.application.service.GitHubWebhookService;
 import com.source2deploy.sourceservice.application.service.SourceApplicationService;
+import com.source2deploy.sourceservice.application.service.SourceRepoApplicationService;
 import com.source2deploy.sourceservice.domain.repository.SourceRepoRepository;
 import com.source2deploy.sourceservice.domain.repository.SourceRepository;
 import com.source2deploy.sourceservice.domain.repository.SourceWebhookDeliveryRepository;
@@ -35,6 +37,7 @@ public class SourceBeanConfig {
             GitFetchPort gitFetchPort,
             GitCredentialPort gitCredentialPort,
             ArtifactStoragePort artifactStoragePort,
+            TransactionPort transactionPort,
             Executor sourceFetchExecutor,
             @Value("${source.artifact.ttl-hours:24}") long ttlHours) {
         return new SourceApplicationService(
@@ -44,9 +47,15 @@ public class SourceBeanConfig {
                 gitFetchPort,
                 gitCredentialPort,
                 artifactStoragePort,
+                transactionPort,
                 sourceFetchExecutor,
                 Duration.ofHours(ttlHours)
         );
+    }
+
+    @Bean
+    public SourceRepoApplicationService sourceRepoApplicationService(SourceRepoRepository sourceRepoRepository) {
+        return new SourceRepoApplicationService(sourceRepoRepository);
     }
 
     @Bean
