@@ -12,6 +12,6 @@ import org.springframework.context.annotation.Import;
 public class SecurityConfig {
     @Bean
     BackendResourceSecurity.Routes protectedRoutes() {
-        return new BackendResourceSecurity.Routes(List.of("/api/v1/builds", "/ws/builds/"));
+        return new BackendResourceSecurity.Routes(List.of("/api/v1/builds", "/ws/builds/", "/api/v1/registry/"));
     }
 }

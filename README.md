@@ -117,15 +117,12 @@ Each service is responsible for a specific part of the deployment lifecycle. Ser
                                   v
                             Apache Kafka
                                   |
-          +-----------------------+-----------------------+
-          |             |           |           |         |
-          v             v           v           v         v
-      Analyzer        Build      Registry Infrastructure Deploy
-      Service        Service     Service     Service    Service
-          |             |           |           |         |
-          v             v           v           v         v
-     Source Code      Docker       AWS ECR   Terraform   AWS ECS
-     Analysis         Build                  Provision  Fargate
+          +-------------+---------------+-------------+
+          |             |               |             |
+       Analyzer       Build      Infrastructure     Deploy
+          |             |               |             |
+      Source code    Image build     Terraform      AWS ECS
+       analysis      and publish     provisioning   Fargate
                                                         |
                                                         v
                                                   Application
@@ -139,8 +136,7 @@ Each service is responsible for a specific part of the deployment lifecycle. Ser
 | Project Service | Project and GitHub repository management |
 | Deployment Service | Deployment orchestration and lifecycle management |
 | Analyzer Service | Source code analysis and build configuration generation |
-| Build Service | Dockerfile generation and container image building |
-| Registry Service | AWS ECR integration and image management |
+| Build Service | Container image build, publishing and metadata |
 | Infrastructure Service | Terraform execution and AWS infrastructure provisioning |
 | Deploy Service | Application deployment to ECS Fargate |
 | Monitoring Service | Deployment logs, status and application monitoring |
@@ -167,7 +163,7 @@ Build Service builds the application into a Docker image using an isolated build
 
 **Step 5 – Image Registry**
 
-Registry Service pushes the resulting image to AWS ECR.
+Build Service owns image publishing and digest tracking. The current build and registry adapters simulate these operations.
 
 **Step 6 – Infrastructure Provisioning**
 
@@ -232,8 +228,6 @@ Source2Deploy/
 ├── analyzer-service/
 │
 ├── build-service/
-│
-├── registry-service/
 │
 ├── infrastructure-service/
 │

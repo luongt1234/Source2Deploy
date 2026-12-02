@@ -89,7 +89,6 @@ services:
       - gateway-key-deployment-service:/run/s2d-gateway/deployment-service
       - gateway-key-analyzer-service:/run/s2d-gateway/analyzer-service
       - gateway-key-build-service:/run/s2d-gateway/build-service
-      - gateway-key-registry-service:/run/s2d-gateway/registry-service
       - gateway-key-infrastructure-service:/run/s2d-gateway/infrastructure-service
       - gateway-key-deploy-service:/run/s2d-gateway/deploy-service
       - gateway-key-monitoring-service:/run/s2d-gateway/monitoring-service
@@ -179,7 +178,6 @@ services:
       ANALYZER_SERVICE_URL: http://analyzer-service:8083
       BUILD_SERVICE_URL: http://build-service:8084
       BUILD_SERVICE_WS_URL: ws://build-service:8084
-      REGISTRY_SERVICE_URL: http://registry-service:8085
       INFRASTRUCTURE_SERVICE_URL: http://infrastructure-service:8086
       DEPLOY_SERVICE_URL: http://deploy-service:8087
       MONITORING_SERVICE_URL: http://monitoring-service:8088
@@ -191,7 +189,6 @@ services:
       - gateway-key-deployment-service:/run/s2d-gateway/deployment-service:ro
       - gateway-key-analyzer-service:/run/s2d-gateway/analyzer-service:ro
       - gateway-key-build-service:/run/s2d-gateway/build-service:ro
-      - gateway-key-registry-service:/run/s2d-gateway/registry-service:ro
       - gateway-key-infrastructure-service:/run/s2d-gateway/infrastructure-service:ro
       - gateway-key-deploy-service:/run/s2d-gateway/deploy-service:ro
       - gateway-key-monitoring-service:/run/s2d-gateway/monitoring-service:ro
@@ -311,32 +308,6 @@ services:
     networks:
       - s2d-network
 
-  registry-service:
-    build:
-      context: .
-      dockerfile: registry-service/Dockerfile
-    container_name: s2d-registry-service
-    restart: unless-stopped
-    environment:
-      GATEWAY_KEY_FILE: /run/s2d-gateway/key
-      GATEWAY_ORIGIN: ${GATEWAY_ORIGIN:-http://localhost:8080}
-      SERVER_PORT: 8085
-      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/registry_db
-      SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-postgres}
-      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
-      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
-    volumes:
-      - gateway-key-registry-service:/run/s2d-gateway:ro
-    depends_on:
-      gateway-key-init:
-        condition: service_completed_successfully
-      postgres:
-        condition: service_healthy
-      kafka:
-        condition: service_started
-    networks:
-      - s2d-network
-
   infrastructure-service:
     build:
       context: .
@@ -443,7 +414,6 @@ volumes:
   gateway-key-deployment-service:
   gateway-key-analyzer-service:
   gateway-key-build-service:
-  gateway-key-registry-service:
   gateway-key-infrastructure-service:
   gateway-key-deploy-service:
   gateway-key-monitoring-service:

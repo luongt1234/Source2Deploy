@@ -61,7 +61,7 @@ spring:
         - id: build-service
           uri: ${BUILD_SERVICE_URL:http://localhost:8084}
           predicates:
-            - Path=/api/v1/builds/**
+            - Path=/api/v1/builds/**,/api/v1/registry/**
           filters:
             - StripPrefix=0
 
@@ -70,14 +70,6 @@ spring:
           uri: ${BUILD_SERVICE_WS_URL:ws://localhost:8084}
           predicates:
             - Path=/ws/builds/**
-
-        # 6. Registry Service
-        - id: registry-service
-          uri: ${REGISTRY_SERVICE_URL:http://localhost:8085}
-          predicates:
-            - Path=/api/v1/registry/**
-          filters:
-            - StripPrefix=0
 
         # 7. Infrastructure Service
         - id: infrastructure-service

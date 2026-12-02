@@ -45,6 +45,8 @@ class GatewayServiceApplicationTests {
         Path keys = Files.createTempDirectory("s2d-gateway-test-keys");
         Path accountKey = Files.createDirectory(keys.resolve("auth-user-api"));
         Files.writeString(accountKey.resolve("key"), TEST_GATEWAY_KEY);
+        Files.writeString(Files.createDirectory(keys.resolve("build-service")).resolve("key"), "b".repeat(64));
+        config.add("BUILD_SERVICE_URL", () -> "http://127.0.0.1:" + upstream.getAddress().getPort());
         config.add("security.gateway.key-directory", keys::toString);
         config.add("AUTH_SERVICE_URL", () -> "http://127.0.0.1:" + upstream.getAddress().getPort());
         config.add("AUTH_ISSUER", () -> ISSUER);
@@ -94,6 +96,14 @@ class GatewayServiceApplicationTests {
                 .expectBody(String.class).isEqualTo("null|null|gateway-integration|null|" + TEST_GATEWAY_KEY + "|local-test-user");
     }
 
+    @Test
+    void registryLookupUsesBuildServiceRouteAndGatewayKey() throws JOSEException {
+        String token = sign(claims("deployment:read", List.of("USER"), List.of("deployment:read")), SIGNING_KEY);
+        WebTestClient.bindToServer().baseUrl("http://127.0.0.1:" + port).build()
+                .get().uri("/api/v1/registry/images/42").headers(headers -> headers.setBearerAuth(token))
+                .exchange().expectStatus().isOk().expectBody(String.class).isEqualTo("b".repeat(64));
+    }
+
     private JWTClaimsSet claims(String scope, List<String> roles, List<String> permissions) {
         return new JWTClaimsSet.Builder().issuer(ISSUER).audience("source2deploy-api").subject("local-test-user")
                 .expirationTime(Date.from(Instant.now().plusSeconds(300))).claim("token_use", "access")
@@ -135,6 +145,14 @@ class GatewayServiceApplicationTests {
                             headers.getFirst(GatewayHop.KEY_HEADER), headers.getFirst(GatewayHop.SUBJECT_HEADER))
                             .getBytes(StandardCharsets.UTF_8);
                     exchange.getResponseHeaders().set("Set-Cookie", "upstream=test; HttpOnly");
+                    exchange.sendResponseHeaders(200, body.length);
+                    exchange.getResponseBody().write(body);
+                }
+            });
+            server.createContext("/api/v1/registry/images/42", exchange -> {
+                try (exchange) {
+                    String key = exchange.getRequestHeaders().getFirst(GatewayHop.KEY_HEADER);
+                    byte[] body = String.valueOf(key).getBytes(StandardCharsets.UTF_8);
                     exchange.sendResponseHeaders(200, body.length);
                     exchange.getResponseBody().write(body);
                 }

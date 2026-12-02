@@ -35,6 +35,9 @@ public class BuildJobJpaEntity {
     @Column(name = "image_tag")
     private String imageTag;
 
+    @Column(name = "image_digest", length = 128)
+    private String imageDigest;
+
     @Column(name = "build_duration_ms")
     private Long buildDurationMs;
 
@@ -52,13 +55,14 @@ public class BuildJobJpaEntity {
     private Long version;
 
     public BuildJobJpaEntity(UUID id, UUID deploymentId, UUID projectId, BuildStatus status,
-                            String imageTag, Long buildDurationMs, String buildLogs,
+                            String imageTag, String imageDigest, Long buildDurationMs, String buildLogs,
                             Instant createdAt, Instant updatedAt, Long version) {
         this.id = id;
         this.deploymentId = deploymentId;
         this.projectId = projectId;
         this.status = status;
         this.imageTag = imageTag;
+        this.imageDigest = imageDigest;
         this.buildDurationMs = buildDurationMs;
         this.buildLogs = buildLogs;
         this.createdAt = createdAt;
