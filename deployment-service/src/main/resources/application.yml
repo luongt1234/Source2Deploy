@@ -69,3 +69,13 @@ security:
   gateway:
     key-file: ${GATEWAY_KEY_FILE:}
     origin: ${GATEWAY_ORIGIN:http://localhost:8080}
+
+deployment:
+  outbox:
+    poll-interval-ms: ${DEPLOYMENT_OUTBOX_POLL_MS:1000}
+    batch-size: ${DEPLOYMENT_OUTBOX_BATCH_SIZE:50}
+    claim-lease-seconds: ${DEPLOYMENT_OUTBOX_CLAIM_LEASE_SECONDS:30}
+    max-retries: ${DEPLOYMENT_OUTBOX_MAX_RETRIES:5}
+  timeout:
+    poll-interval-ms: ${DEPLOYMENT_TIMEOUT_POLL_MS:30000}
+    stage-minutes: ${DEPLOYMENT_STAGE_TIMEOUT_MINUTES:15}

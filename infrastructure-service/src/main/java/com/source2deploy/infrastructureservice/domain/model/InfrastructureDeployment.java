@@ -35,9 +35,13 @@ public class InfrastructureDeployment {
     }
 
     public static InfrastructureDeployment create(UUID deploymentId, UUID projectId, String env) {
+        return createWithId(UUID.randomUUID(), deploymentId, projectId, env);
+    }
+
+    public static InfrastructureDeployment createWithId(UUID id, UUID deploymentId, UUID projectId, String env) {
         Instant now = Instant.now();
         return new InfrastructureDeployment(
-                UUID.randomUUID(),
+                id != null ? id : UUID.randomUUID(),
                 deploymentId,
                 projectId,
                 env,

@@ -17,20 +17,37 @@ public class DeployApplicationService {
     }
 
     public ApplicationRelease deploy(UUID deploymentId, UUID projectId, String imageUrl,
-                                    String clusterArn, String targetGroupArn, String albDns) {
-        ApplicationRelease release = ApplicationRelease.create(
-                deploymentId,
-                projectId,
-                imageUrl,
-                clusterArn,
-                targetGroupArn
-        );
+                                     String clusterArn, String targetGroupArn, String albDns) {
+        return deploy(UUID.randomUUID(), deploymentId, null, projectId, "production",
+                imageUrl, clusterArn, targetGroupArn, albDns);
+    }
 
-        String liveUrl = "https://" + (albDns != null ? albDns : "app.source2deploy.io");
-        release.activate(liveUrl);
+    public ApplicationRelease deploy(UUID commandId,
+                                     UUID deploymentId,
+                                     UUID stageExecutionId,
+                                     UUID projectId,
+                                     String environment,
+                                     String imageUrl,
+                                     String clusterArn,
+                                     String targetGroupArn,
+                                     String albDns) {
+        UUID releaseId = commandId != null ? commandId : UUID.randomUUID();
+        String safeEnv = (environment == null || environment.isBlank()) ? "production" : environment.trim();
+        ApplicationRelease saved = repository.findById(releaseId).orElseGet(() -> {
+            ApplicationRelease release = ApplicationRelease.createWithId(
+                    releaseId,
+                    deploymentId,
+                    projectId,
+                    imageUrl,
+                    clusterArn,
+                    targetGroupArn
+            );
+            String liveUrl = "https://" + (albDns != null && !albDns.isBlank() ? albDns : "app.source2deploy.io");
+            release.activate(liveUrl);
+            return repository.save(release);
+        });
 
-        ApplicationRelease saved = repository.save(release);
-        publisher.publishDeploymentCompleted(saved);
+        publisher.publishReleaseCompleted(saved, stageExecutionId, safeEnv);
         return saved;
     }
 

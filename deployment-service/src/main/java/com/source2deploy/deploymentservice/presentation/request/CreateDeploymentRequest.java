@@ -15,5 +15,6 @@ public record CreateDeploymentRequest(
 
         String branch,
         String commitHash,
+        String environment,
         Map<String, String> environmentVariables
 ) {}

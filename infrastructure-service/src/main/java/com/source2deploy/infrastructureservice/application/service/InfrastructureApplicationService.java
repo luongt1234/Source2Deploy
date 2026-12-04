@@ -18,16 +18,29 @@ public class InfrastructureApplicationService {
     }
 
     public InfrastructureDeployment provision(UUID deploymentId, UUID projectId, String env, int containerPort) {
-        InfrastructureDeployment infra = InfrastructureDeployment.create(deploymentId, projectId, env);
+        return provision(UUID.randomUUID(), deploymentId, null, projectId, env, containerPort);
+    }
 
-        // Foundation logic: provision AWS ECS Cluster & ALB via Terraform
-        String clusterArn = "arn:aws:ecs:us-east-1:123456789012:cluster/source2deploy-" + env;
-        String tgArn = "arn:aws:elasticloadbalancing:us-east-1:123456789012:targetgroup/tg-" + deploymentId.toString().substring(0, 8);
-        String albDns = "app-" + deploymentId.toString().substring(0, 8) + ".source2deploy.com";
+    public InfrastructureDeployment provision(UUID commandId,
+                                              UUID deploymentId,
+                                              UUID stageExecutionId,
+                                              UUID projectId,
+                                              String env,
+                                              int containerPort) {
+        UUID stableId = commandId != null ? commandId : UUID.randomUUID();
+        String safeEnv = (env == null || env.isBlank()) ? "production" : env.trim();
+        InfrastructureDeployment saved = repository.findById(stableId).orElseGet(() -> {
+            InfrastructureDeployment infra = InfrastructureDeployment.createWithId(
+                    stableId, deploymentId, projectId, safeEnv);
+            String clusterArn = "arn:aws:ecs:us-east-1:123456789012:cluster/source2deploy-" + safeEnv;
+            String tgArn = "arn:aws:elasticloadbalancing:us-east-1:123456789012:targetgroup/tg-"
+                    + deploymentId.toString().substring(0, 8);
+            String albDns = "app-" + safeEnv + "-" + deploymentId.toString().substring(0, 8) + ".source2deploy.com";
+            infra.ready(clusterArn, tgArn, albDns);
+            return repository.save(infra);
+        });
 
-        infra.ready(clusterArn, tgArn, albDns);
-        InfrastructureDeployment saved = repository.save(infra);
-        publisher.publishInfrastructureReady(saved);
+        publisher.publishInfrastructureReady(saved, stageExecutionId);
         return saved;
     }
 

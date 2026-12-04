@@ -14,6 +14,7 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -39,19 +40,28 @@ public class DeploymentController {
     @PostMapping
     @Operation(summary = "Create deployment", description = "Initiates a new automated deployment workflow")
     public ResponseEntity<ApiResponse<DeploymentResponse>> createDeployment(
-            @Valid @RequestBody CreateDeploymentRequest request) {
+            @Valid @RequestBody CreateDeploymentRequest request,
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
+            @RequestHeader(value = "X-User-Id", required = false) String userIdHeader,
+            Authentication authentication) {
 
+        String principal = resolvePrincipal(userIdHeader, authentication);
         CreateDeploymentCommand command = new CreateDeploymentCommand(
                 request.projectId(),
                 request.repositoryUrl(),
                 request.branch(),
                 request.commitHash(),
-                request.environmentVariables()
+                request.environment(),
+                request.environmentVariables(),
+                idempotencyKey,
+                principal
         );
 
-        DeploymentDto dto = createDeploymentUseCase.createDeployment(command);
-        return ResponseEntity.status(HttpStatus.CREATED)
-                .body(ApiResponse.ok(DeploymentResponse.fromDto(dto), "Deployment initiated"));
+        CreateDeploymentUseCase.CreateDeploymentResult result = createDeploymentUseCase.createOrReplayDeployment(command);
+        HttpStatus status = result.created() ? HttpStatus.CREATED : HttpStatus.OK;
+        String message = result.created() ? "Deployment initiated" : "Deployment replayed from Idempotency-Key";
+        return ResponseEntity.status(status)
+                .body(ApiResponse.ok(DeploymentResponse.fromDto(result.deployment()), message));
     }
 
     @GetMapping("/{id}")
@@ -76,5 +86,15 @@ public class DeploymentController {
     public ResponseEntity<ApiResponse<DeploymentResponse>> cancelDeployment(@PathVariable UUID id) {
         DeploymentDto dto = cancelDeploymentUseCase.cancelDeployment(id);
         return ResponseEntity.ok(ApiResponse.ok(DeploymentResponse.fromDto(dto), "Deployment cancelled"));
+    }
+
+    private String resolvePrincipal(String userIdHeader, Authentication authentication) {
+        if (authentication != null && authentication.getName() != null && !authentication.getName().isBlank()) {
+            return authentication.getName();
+        }
+        if (userIdHeader != null && !userIdHeader.isBlank()) {
+            return userIdHeader.trim();
+        }
+        return "anonymous";
     }
 }

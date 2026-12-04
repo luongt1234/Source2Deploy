@@ -7,6 +7,7 @@ import com.source2deploy.sourceservice.application.port.input.GetSourceUseCase;
 import com.source2deploy.sourceservice.application.port.output.SourceEventPublisherPort;
 import com.source2deploy.sourceservice.domain.exception.SourceNotFoundException;
 import com.source2deploy.sourceservice.domain.model.SourceSnapshot;
+import com.source2deploy.sourceservice.domain.model.SourceStatus;
 import com.source2deploy.sourceservice.domain.repository.SourceRepository;
 
 import java.util.List;
@@ -14,7 +15,6 @@ import java.util.UUID;
 
 /**
  * Pure Application Service - Coordinates domain operations and output ports.
- * Does not depend on Spring or external frameworks.
  */
 public class SourceApplicationService implements FetchSourceUseCase, GetSourceUseCase {
 
@@ -38,7 +38,6 @@ public class SourceApplicationService implements FetchSourceUseCase, GetSourceUs
 
         snapshot.startFetching();
 
-        // Foundation: simulate workspace snapshot path
         String resolvedCommit = (command.commitHash() != null && !command.commitHash().isBlank())
                 ? command.commitHash()
                 : UUID.randomUUID().toString().substring(0, 7);
@@ -49,6 +48,35 @@ public class SourceApplicationService implements FetchSourceUseCase, GetSourceUs
         SourceSnapshot saved = sourceRepository.save(snapshot);
         eventPublisherPort.publishSourceReady(saved);
 
+        return SourceDto.fromDomain(saved);
+    }
+
+    public SourceDto fetchForDeployment(UUID commandId,
+                                        UUID deploymentId,
+                                        UUID stageExecutionId,
+                                        UUID projectId,
+                                        String repositoryUrl,
+                                        String branch,
+                                        String commitHash) {
+        UUID snapshotId = commandId != null ? commandId : UUID.randomUUID();
+        SourceSnapshot saved = sourceRepository.findById(snapshotId).orElseGet(() -> {
+            SourceSnapshot snapshot = SourceSnapshot.createWithId(
+                    snapshotId, projectId, repositoryUrl, branch, commitHash);
+            snapshot.startFetching();
+            String resolvedCommit = (commitHash != null && !commitHash.isBlank())
+                    ? commitHash.trim()
+                    : UUID.randomUUID().toString().substring(0, 7);
+            String storagePath = "/workspaces/" + projectId + "/" + snapshot.getId();
+            snapshot.markReady(resolvedCommit, storagePath);
+            return sourceRepository.save(snapshot);
+        });
+
+        if (saved.getStatus() == SourceStatus.FAILED) {
+            eventPublisherPort.publishSourceFailed(saved.getId(), deploymentId, stageExecutionId,
+                    projectId, "SOURCE_FETCH_FAILED", "Source fetch failed");
+        } else {
+            eventPublisherPort.publishSourceReady(saved, deploymentId, stageExecutionId);
+        }
         return SourceDto.fromDomain(saved);
     }
 

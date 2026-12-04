@@ -13,6 +13,7 @@ import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.stereotype.Component;
 
 import java.time.Instant;
+import java.util.UUID;
 
 @Component
 public class KafkaAnalysisEventPublisher implements AnalysisEventPublisherPort {
@@ -26,11 +27,18 @@ public class KafkaAnalysisEventPublisher implements AnalysisEventPublisherPort {
 
     @Override
     public void publishAnalysisCompleted(AnalysisJob job) {
+        publishAnalysisCompleted(job, null, null);
+    }
+
+    @Override
+    public void publishAnalysisCompleted(AnalysisJob job, UUID stageExecutionId, UUID sourceSnapshotId) {
         AnalysisResult res = job.getResult();
         AnalysisCompletedEvent payload = new AnalysisCompletedEvent(
                 job.getId(),
                 job.getDeploymentId(),
+                stageExecutionId,
                 job.getProjectId(),
+                sourceSnapshotId,
                 res.detectedLanguage(),
                 res.detectedFramework(),
                 res.runtimeVersion(),
@@ -47,16 +55,24 @@ public class KafkaAnalysisEventPublisher implements AnalysisEventPublisherPort {
                 payload
         );
 
-        log.info("Publishing AnalysisCompletedEvent for deployment: {}", job.getDeploymentId());
+        log.info("Publishing AnalysisCompletedEvent for deployment={} executionId={}",
+                job.getDeploymentId(), stageExecutionId);
         kafkaTemplate.send(KafkaTopics.ANALYSIS_EVENTS, job.getDeploymentId().toString(), event);
     }
 
     @Override
     public void publishAnalysisFailed(AnalysisJob job, String reason) {
+        publishAnalysisFailed(job, null, "ANALYSIS_FAILED", reason);
+    }
+
+    @Override
+    public void publishAnalysisFailed(AnalysisJob job, UUID stageExecutionId, String errorCode, String reason) {
         AnalysisFailedEvent payload = new AnalysisFailedEvent(
                 job.getId(),
                 job.getDeploymentId(),
+                stageExecutionId,
                 job.getProjectId(),
+                errorCode,
                 reason,
                 Instant.now()
         );
@@ -68,7 +84,7 @@ public class KafkaAnalysisEventPublisher implements AnalysisEventPublisherPort {
                 payload
         );
 
-        log.info("Publishing AnalysisFailedEvent for deployment: {}", job.getDeploymentId());
+        log.info("Publishing AnalysisFailedEvent for deployment={}", job.getDeploymentId());
         kafkaTemplate.send(KafkaTopics.ANALYSIS_EVENTS, job.getDeploymentId().toString(), event);
     }
 }
