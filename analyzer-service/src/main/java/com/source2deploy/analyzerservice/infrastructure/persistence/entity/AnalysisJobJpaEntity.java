@@ -1,5 +1,6 @@
 package com.source2deploy.analyzerservice.infrastructure.persistence.entity;
 
+import com.source2deploy.common.persistence.BaseJpaEntity;
 import jakarta.persistence.*;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
@@ -15,11 +16,7 @@ import java.util.UUID;
 @Getter
 @Setter
 @NoArgsConstructor
-public class AnalysisJobJpaEntity {
-
-    @Id
-    @Column(name = "id", nullable = false, updatable = false)
-    private UUID id;
+public class AnalysisJobJpaEntity extends BaseJpaEntity {
 
     @Column(name = "deployment_id", nullable = false)
     private UUID deploymentId;
@@ -48,21 +45,11 @@ public class AnalysisJobJpaEntity {
     @Column(name = "dockerfile_path", length = 255)
     private String dockerfilePath;
 
-    @Column(name = "created_at", nullable = false, updatable = false)
-    private Instant createdAt;
-
-    @Column(name = "updated_at", nullable = false)
-    private Instant updatedAt;
-
-    @Version
-    @Column(name = "version", nullable = false)
-    private Long version;
-
     public AnalysisJobJpaEntity(UUID id, UUID deploymentId, UUID projectId, String status,
                                String detectedLanguage, String detectedFramework, String runtimeVersion,
                                String buildTool, Integer port, String dockerfilePath,
                                Instant createdAt, Instant updatedAt, Long version) {
-        this.id = id;
+        super(id, createdAt, updatedAt, version);
         this.deploymentId = deploymentId;
         this.projectId = projectId;
         this.status = status;
@@ -72,8 +59,5 @@ public class AnalysisJobJpaEntity {
         this.buildTool = buildTool;
         this.port = port;
         this.dockerfilePath = dockerfilePath;
-        this.createdAt = createdAt;
-        this.updatedAt = updatedAt;
-        this.version = version;
     }
 }

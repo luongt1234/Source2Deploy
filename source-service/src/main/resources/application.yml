@@ -66,3 +66,7 @@ springdoc:
     path: /v3/api-docs
   swagger-ui:
     path: /swagger-ui.html
+
+service:
+  openapi:
+    description: Source Code Fetching and Snapshot Management microservice for Source2Deploy platform

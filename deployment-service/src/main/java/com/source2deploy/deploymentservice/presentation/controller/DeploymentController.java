@@ -1,12 +1,14 @@
 package com.source2deploy.deploymentservice.presentation.controller;
 
+import com.source2deploy.common.security.CurrentUser;
+import com.source2deploy.common.security.UserPrincipal;
+import com.source2deploy.common.web.response.ApiResponse;
 import com.source2deploy.deploymentservice.application.command.CreateDeploymentCommand;
 import com.source2deploy.deploymentservice.application.dto.DeploymentDto;
 import com.source2deploy.deploymentservice.application.port.input.CancelDeploymentUseCase;
 import com.source2deploy.deploymentservice.application.port.input.CreateDeploymentUseCase;
 import com.source2deploy.deploymentservice.application.port.input.GetDeploymentUseCase;
 import com.source2deploy.deploymentservice.presentation.request.CreateDeploymentRequest;
-import com.source2deploy.deploymentservice.presentation.response.ApiResponse;
 import com.source2deploy.deploymentservice.presentation.response.DeploymentResponse;
 import com.source2deploy.deploymentservice.presentation.response.DeploymentStageResponse;
 import io.swagger.v3.oas.annotations.Operation;
@@ -14,7 +16,6 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
-import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -43,9 +44,9 @@ public class DeploymentController {
             @Valid @RequestBody CreateDeploymentRequest request,
             @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
             @RequestHeader(value = "X-User-Id", required = false) String userIdHeader,
-            Authentication authentication) {
+            @CurrentUser UserPrincipal currentUser) {
 
-        String principal = resolvePrincipal(userIdHeader, authentication);
+        String principal = resolvePrincipal(userIdHeader, currentUser);
         CreateDeploymentCommand command = new CreateDeploymentCommand(
                 request.projectId(),
                 request.repositoryUrl(),
@@ -88,9 +89,9 @@ public class DeploymentController {
         return ResponseEntity.ok(ApiResponse.ok(DeploymentResponse.fromDto(dto), "Deployment cancelled"));
     }
 
-    private String resolvePrincipal(String userIdHeader, Authentication authentication) {
-        if (authentication != null && authentication.getName() != null && !authentication.getName().isBlank()) {
-            return authentication.getName();
+    private String resolvePrincipal(String userIdHeader, UserPrincipal currentUser) {
+        if (currentUser != null && currentUser.subject() != null && !currentUser.subject().isBlank()) {
+            return currentUser.subject();
         }
         if (userIdHeader != null && !userIdHeader.isBlank()) {
             return userIdHeader.trim();

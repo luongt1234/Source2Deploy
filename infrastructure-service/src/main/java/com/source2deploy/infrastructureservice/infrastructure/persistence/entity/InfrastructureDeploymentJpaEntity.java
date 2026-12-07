@@ -1,5 +1,6 @@
 package com.source2deploy.infrastructureservice.infrastructure.persistence.entity;
 
+import com.source2deploy.common.persistence.BaseJpaEntity;
 import jakarta.persistence.*;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
@@ -15,11 +16,7 @@ import java.util.UUID;
 @Getter
 @Setter
 @NoArgsConstructor
-public class InfrastructureDeploymentJpaEntity {
-
-    @Id
-    @Column(name = "id", nullable = false, updatable = false)
-    private UUID id;
+public class InfrastructureDeploymentJpaEntity extends BaseJpaEntity {
 
     @Column(name = "deployment_id", nullable = false)
     private UUID deploymentId;
@@ -42,20 +39,10 @@ public class InfrastructureDeploymentJpaEntity {
     @Column(name = "alb_dns_name", length = 512)
     private String albDnsName;
 
-    @Column(name = "created_at", nullable = false, updatable = false)
-    private Instant createdAt;
-
-    @Column(name = "updated_at", nullable = false)
-    private Instant updatedAt;
-
-    @Version
-    @Column(name = "version", nullable = false)
-    private Long version;
-
     public InfrastructureDeploymentJpaEntity(UUID id, UUID deploymentId, UUID projectId, String environment,
                                             String status, String ecsClusterArn, String targetGroupArn,
                                             String albDnsName, Instant createdAt, Instant updatedAt, Long version) {
-        this.id = id;
+        super(id, createdAt, updatedAt, version);
         this.deploymentId = deploymentId;
         this.projectId = projectId;
         this.environment = environment;
@@ -63,8 +50,5 @@ public class InfrastructureDeploymentJpaEntity {
         this.ecsClusterArn = ecsClusterArn;
         this.targetGroupArn = targetGroupArn;
         this.albDnsName = albDnsName;
-        this.createdAt = createdAt;
-        this.updatedAt = updatedAt;
-        this.version = version;
     }
 }

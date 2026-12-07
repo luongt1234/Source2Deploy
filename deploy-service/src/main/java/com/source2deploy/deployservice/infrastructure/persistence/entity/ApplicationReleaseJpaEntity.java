@@ -1,5 +1,6 @@
 package com.source2deploy.deployservice.infrastructure.persistence.entity;
 
+import com.source2deploy.common.persistence.BaseJpaEntity;
 import com.source2deploy.deployservice.domain.model.ReleaseStatus;
 import jakarta.persistence.*;
 import lombok.Getter;
@@ -17,11 +18,7 @@ import java.util.UUID;
 @Getter
 @Setter
 @NoArgsConstructor
-public class ApplicationReleaseJpaEntity {
-
-    @Id
-    @Column(name = "id", nullable = false, updatable = false)
-    private UUID id;
+public class ApplicationReleaseJpaEntity extends BaseJpaEntity {
 
     @Column(name = "deployment_id", nullable = false)
     private UUID deploymentId;
@@ -45,20 +42,10 @@ public class ApplicationReleaseJpaEntity {
     @Column(name = "live_url", length = 512)
     private String liveUrl;
 
-    @Column(name = "created_at", nullable = false, updatable = false)
-    private Instant createdAt;
-
-    @Column(name = "updated_at", nullable = false)
-    private Instant updatedAt;
-
-    @Version
-    @Column(name = "version", nullable = false)
-    private Long version;
-
     public ApplicationReleaseJpaEntity(UUID id, UUID deploymentId, UUID projectId, String imageUrl,
                                       String ecsClusterArn, String targetGroupArn, ReleaseStatus releaseStatus,
                                       String liveUrl, Instant createdAt, Instant updatedAt, Long version) {
-        this.id = id;
+        super(id, createdAt, updatedAt, version);
         this.deploymentId = deploymentId;
         this.projectId = projectId;
         this.imageUrl = imageUrl;
@@ -66,8 +53,5 @@ public class ApplicationReleaseJpaEntity {
         this.targetGroupArn = targetGroupArn;
         this.releaseStatus = releaseStatus;
         this.liveUrl = liveUrl;
-        this.createdAt = createdAt;
-        this.updatedAt = updatedAt;
-        this.version = version;
     }
 }

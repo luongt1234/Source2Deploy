@@ -9,7 +9,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
 import org.springframework.context.annotation.Bean;
 import org.springframework.transaction.support.TransactionTemplate;
 
-@AutoConfiguration
+@AutoConfiguration(afterName = "org.springframework.boot.autoconfigure.transaction.TransactionAutoConfiguration")
 @ConditionalOnClass(TransactionTemplate.class)
 public class ServiceBasePersistenceAutoConfiguration {
 

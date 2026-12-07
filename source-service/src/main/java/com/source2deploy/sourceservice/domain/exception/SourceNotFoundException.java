@@ -1,9 +1,11 @@
 package com.source2deploy.sourceservice.domain.exception;
 
+import com.source2deploy.common.exception.ResourceNotFoundException;
+
 import java.util.UUID;
 
-public class SourceNotFoundException extends RuntimeException {
+public class SourceNotFoundException extends ResourceNotFoundException {
     public SourceNotFoundException(UUID id) {
-        super("Source snapshot not found with id: " + id);
+        super("Source snapshot", id);
     }
 }

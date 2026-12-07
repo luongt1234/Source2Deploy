@@ -1,5 +1,6 @@
 package com.source2deploy.deploymentservice.infrastructure.persistence.entity;
 
+import com.source2deploy.common.persistence.BaseJpaEntity;
 import com.source2deploy.deploymentservice.domain.model.DeploymentStatus;
 import jakarta.persistence.*;
 import lombok.Getter;
@@ -20,11 +21,7 @@ import java.util.UUID;
 @Getter
 @Setter
 @NoArgsConstructor
-public class DeploymentJpaEntity {
-
-    @Id
-    @Column(name = "id", nullable = false, updatable = false)
-    private UUID id;
+public class DeploymentJpaEntity extends BaseJpaEntity {
 
     @Column(name = "project_id", nullable = false)
     private UUID projectId;
@@ -109,16 +106,6 @@ public class DeploymentJpaEntity {
     @OrderBy("sequenceOrder ASC, attempt ASC, startedAt ASC")
     private List<DeploymentStageJpaEntity> stages = new ArrayList<>();
 
-    @Column(name = "created_at", nullable = false, updatable = false)
-    private Instant createdAt;
-
-    @Column(name = "updated_at", nullable = false)
-    private Instant updatedAt;
-
-    @Version
-    @Column(name = "version", nullable = false)
-    private Long version;
-
     public DeploymentJpaEntity(UUID id,
                                UUID projectId,
                                String repositoryUrl,
@@ -149,7 +136,7 @@ public class DeploymentJpaEntity {
                                Instant createdAt,
                                Instant updatedAt,
                                Long version) {
-        this.id = id;
+        super(id, createdAt, updatedAt, version);
         this.projectId = projectId;
         this.repositoryUrl = repositoryUrl;
         this.branch = branch;
@@ -176,8 +163,5 @@ public class DeploymentJpaEntity {
         this.errorMessage = errorMessage;
         this.completedAt = completedAt;
         this.createdBy = createdBy;
-        this.createdAt = createdAt;
-        this.updatedAt = updatedAt;
-        this.version = version;
     }
 }

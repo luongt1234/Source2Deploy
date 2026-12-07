@@ -1,11 +1,13 @@
 package com.source2deploy.projectservice.domain.exception;
 
+import com.source2deploy.common.exception.ResourceNotFoundException;
+
 import java.util.UUID;
 
-public class ProjectNotFoundException extends RuntimeException {
+public class ProjectNotFoundException extends ResourceNotFoundException {
 
     public ProjectNotFoundException(UUID id) {
-        super("Project not found with id: " + id);
+        super("Project", id);
     }
 
     public ProjectNotFoundException(String message) {

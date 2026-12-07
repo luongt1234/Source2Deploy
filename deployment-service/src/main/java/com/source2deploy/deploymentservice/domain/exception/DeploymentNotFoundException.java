@@ -1,9 +1,11 @@
 package com.source2deploy.deploymentservice.domain.exception;
 
+import com.source2deploy.common.exception.ResourceNotFoundException;
+
 import java.util.UUID;
 
-public class DeploymentNotFoundException extends RuntimeException {
+public class DeploymentNotFoundException extends ResourceNotFoundException {
     public DeploymentNotFoundException(UUID id) {
-        super("Deployment not found with id: " + id);
+        super("Deployment", id);
     }
 }

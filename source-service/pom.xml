@@ -17,10 +17,14 @@
     <description>Source Code Fetching, Snapshot &amp; Repository Sync Microservice</description>
 
     <dependencies>
-        <!-- Shared Event Contracts -->
+        <!-- Shared Event Contracts & Service Base -->
         <dependency>
             <groupId>com.source2deploy</groupId>
             <artifactId>event-contracts</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.source2deploy</groupId>
+            <artifactId>service-base</artifactId>
         </dependency>
 
         <!-- Spring Boot Web -->
