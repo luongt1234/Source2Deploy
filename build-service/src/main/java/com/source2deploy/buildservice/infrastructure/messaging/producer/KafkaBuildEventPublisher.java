@@ -12,6 +12,7 @@ import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.stereotype.Component;
 
 import java.time.Instant;
+import java.util.UUID;
 
 @Component
 public class KafkaBuildEventPublisher implements BuildEventPublisherPort {
@@ -25,11 +26,19 @@ public class KafkaBuildEventPublisher implements BuildEventPublisherPort {
 
     @Override
     public void publishBuildCompleted(BuildJob job) {
+        publishBuildCompleted(job, null, "source2deploy/" + job.getProjectId());
+    }
+
+    @Override
+    public void publishBuildCompleted(BuildJob job, UUID stageExecutionId, String imageRepository) {
         BuildCompletedEvent payload = new BuildCompletedEvent(
                 job.getId(),
                 job.getDeploymentId(),
+                stageExecutionId,
                 job.getProjectId(),
+                imageRepository,
                 job.getImageTag(),
+                job.getImageDigest(),
                 job.getBuildDurationMs() != null ? job.getBuildDurationMs() : 0L,
                 Instant.now()
         );
@@ -41,16 +50,24 @@ public class KafkaBuildEventPublisher implements BuildEventPublisherPort {
                 payload
         );
 
-        log.info("Publishing BuildCompletedEvent for deployment: {}", job.getDeploymentId());
-        kafkaTemplate.send(KafkaTopics.BUILD_EVENTS, job.getDeploymentId().toString(), event);
+        log.info("Publishing BuildCompletedEvent for deployment={} executionId={}",
+                job.getDeploymentId(), stageExecutionId);
+        kafkaTemplate.send(KafkaTopics.BUILD_EVENTS, job.getDeploymentId().toString(), event).join();
     }
 
     @Override
     public void publishBuildFailed(BuildJob job, String reason) {
+        publishBuildFailed(job, null, "BUILD_FAILED", reason);
+    }
+
+    @Override
+    public void publishBuildFailed(BuildJob job, UUID stageExecutionId, String errorCode, String reason) {
         BuildFailedEvent payload = new BuildFailedEvent(
                 job.getId(),
                 job.getDeploymentId(),
+                stageExecutionId,
                 job.getProjectId(),
+                errorCode,
                 reason,
                 job.getBuildLogs(),
                 Instant.now()
@@ -63,7 +80,7 @@ public class KafkaBuildEventPublisher implements BuildEventPublisherPort {
                 payload
         );
 
-        log.info("Publishing BuildFailedEvent for deployment: {}", job.getDeploymentId());
-        kafkaTemplate.send(KafkaTopics.BUILD_EVENTS, job.getDeploymentId().toString(), event);
+        log.info("Publishing BuildFailedEvent for deployment={}", job.getDeploymentId());
+        kafkaTemplate.send(KafkaTopics.BUILD_EVENTS, job.getDeploymentId().toString(), event).join();
     }
 }

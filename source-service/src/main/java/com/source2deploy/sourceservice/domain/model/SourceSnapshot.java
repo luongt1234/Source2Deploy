@@ -147,9 +147,23 @@ public class SourceSnapshot {
                                         String branch,
                                         String commitHash,
                                         UUID githubConnectionId) {
+        return createWithId(UUID.randomUUID(), sourceRepositoryId, projectId, deploymentId, correlationId,
+                provider, repositoryUrl, branch, commitHash, githubConnectionId);
+    }
+
+    public static SourceSnapshot createWithId(UUID id,
+                                              UUID sourceRepositoryId,
+                                              UUID projectId,
+                                              UUID deploymentId,
+                                              UUID correlationId,
+                                              SourceProvider provider,
+                                              String repositoryUrl,
+                                              String branch,
+                                              String commitHash,
+                                              UUID githubConnectionId) {
         Instant now = Instant.now();
         return new SourceSnapshot(
-                UUID.randomUUID(),
+                id != null ? id : UUID.randomUUID(),
                 sourceRepositoryId,
                 projectId,
                 deploymentId,

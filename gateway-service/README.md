@@ -12,8 +12,7 @@ API Gateway Service cho nền tảng **Source2Deploy**, xây dựng bằng **Spr
   - `project-service` (`/api/v1/projects/**`)
   - `deployment-service` (`/api/v1/deployments/**`)
   - `analyzer-service` (`/api/v1/analyzer/**`)
-  - `build-service` (`/api/v1/builds/**` và WebSocket `/ws/builds/**`)
-  - `registry-service` (`/api/v1/registry/**`)
+  - `build-service` (`/api/v1/builds/**`, `/api/v1/registry/**` và WebSocket `/ws/builds/**`)
   - `infrastructure-service` (`/api/v1/infra/**`)
   - `deploy-service` (`/api/v1/deploy/**`)
   - `monitoring-service` (`/api/v1/monitoring/**` và WebSocket `/ws/monitoring/**`)
@@ -66,7 +65,6 @@ Bạn có thể tuỳ biến các URL đích thông qua biến môi trường kh
 | `ANALYZER_SERVICE_URL` | `http://localhost:8083` | Địa chỉ Analyzer Service |
 | `BUILD_SERVICE_URL` | `http://localhost:8084` | Địa chỉ Build Service |
 | `BUILD_SERVICE_WS_URL` | `ws://localhost:8084` | WebSocket URL cho Build Logs |
-| `REGISTRY_SERVICE_URL` | `http://localhost:8085` | Địa chỉ Registry Service |
 | `INFRASTRUCTURE_SERVICE_URL` | `http://localhost:8086` | Địa chỉ Infrastructure Service |
 | `DEPLOY_SERVICE_URL` | `http://localhost:8087` | Địa chỉ Deploy Service |
 | `MONITORING_SERVICE_URL` | `http://localhost:8088` | Địa chỉ Monitoring Service |

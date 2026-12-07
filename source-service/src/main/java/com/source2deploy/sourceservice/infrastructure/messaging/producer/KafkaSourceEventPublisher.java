@@ -36,48 +36,66 @@ public class KafkaSourceEventPublisher implements SourceEventPublisherPort {
 
     @Override
     public void publishSourceReady(SourceSnapshot snapshot) {
+        publishSourceReady(snapshot, snapshot.getDeploymentId(), null);
+    }
+
+    @Override
+    public void publishSourceReady(SourceSnapshot snapshot, UUID deploymentId, UUID stageExecutionId) {
+        UUID effectiveDeploymentId = deploymentId != null ? deploymentId : snapshot.getDeploymentId();
         SourceFetchedEvent payload = new SourceFetchedEvent(
                 snapshot.getId(),
-                snapshot.getDeploymentId(),
+                effectiveDeploymentId,
+                stageExecutionId,
                 snapshot.getProjectId(),
                 snapshot.getRepositoryUrl(),
                 snapshot.getBranch(),
-                snapshot.getCommitHash(),
+                snapshot.getCommitHash() != null ? snapshot.getCommitHash() : "",
                 snapshot.getStorageType() != null ? snapshot.getStorageType().name() : null,
-                snapshot.getStoragePath(),
+                snapshot.getStoragePath() != null ? snapshot.getStoragePath() : "",
                 snapshot.getArchiveChecksum(),
                 snapshot.getSizeBytes(),
-                snapshot.getFetchedAt()
+                snapshot.getFetchedAt() != null ? snapshot.getFetchedAt() : Instant.now()
         );
-        UUID correlationId = snapshot.getCorrelationId() != null ? snapshot.getCorrelationId() : snapshot.getProjectId();
+        UUID aggregateId = effectiveDeploymentId != null ? effectiveDeploymentId : snapshot.getId();
+        UUID correlationId = snapshot.getCorrelationId() != null ? snapshot.getCorrelationId() : aggregateId;
         DomainEvent<SourceFetchedEvent> event = DomainEvent.of(
                 "SourceFetchedEvent",
-                snapshot.getId(),
+                aggregateId,
                 correlationId,
                 payload
         );
-        saveOutbox(snapshot.getId(), "SourceFetchedEvent", event);
+        saveOutbox(aggregateId, "SourceFetchedEvent", event);
     }
 
     @Override
     public void publishSourceFailed(SourceSnapshot snapshot) {
+        publishSourceFailed(snapshot, snapshot.getDeploymentId(), null, "SOURCE_FETCH_FAILED");
+    }
+
+    @Override
+    public void publishSourceFailed(SourceSnapshot snapshot, UUID deploymentId,
+                                    UUID stageExecutionId, String errorCode) {
+        UUID effectiveDeploymentId = deploymentId != null ? deploymentId : snapshot.getDeploymentId();
         SourceFetchFailedEvent payload = new SourceFetchFailedEvent(
                 snapshot.getId(),
-                snapshot.getDeploymentId(),
+                effectiveDeploymentId,
+                stageExecutionId,
                 snapshot.getProjectId(),
                 snapshot.getRepositoryUrl(),
                 snapshot.getBranch(),
-                snapshot.getErrorMessage(),
+                errorCode != null ? errorCode : "SOURCE_FETCH_FAILED",
+                snapshot.getErrorMessage() != null ? snapshot.getErrorMessage() : "Source fetch failed",
                 Instant.now()
         );
-        UUID correlationId = snapshot.getCorrelationId() != null ? snapshot.getCorrelationId() : snapshot.getProjectId();
+        UUID aggregateId = effectiveDeploymentId != null ? effectiveDeploymentId : snapshot.getId();
+        UUID correlationId = snapshot.getCorrelationId() != null ? snapshot.getCorrelationId() : aggregateId;
         DomainEvent<SourceFetchFailedEvent> event = DomainEvent.of(
                 "SourceFetchFailedEvent",
-                snapshot.getId(),
+                aggregateId,
                 correlationId,
                 payload
         );
-        saveOutbox(snapshot.getId(), "SourceFetchFailedEvent", event);
+        saveOutbox(aggregateId, "SourceFetchFailedEvent", event);
     }
 
     private void saveOutbox(UUID aggregateId, String eventType, DomainEvent<?> event) {

@@ -128,7 +128,7 @@ class SourcePersistenceIntegrationTest {
         assertEquals(FetchStepName.GIT_CLONE, loaded.getSteps().get(0).getStepName());
 
         var pendingOutbox = outboxRepository.findTop50ByStatusOrderByCreatedAtAsc(OutboxStatus.PENDING);
-        assertTrue(pendingOutbox.stream().anyMatch(e -> e.getAggregateId().equals(saved.getId())));
+        assertTrue(pendingOutbox.stream().anyMatch(e -> e.getAggregateId().equals(deploymentId)));
 
         SourceWebhookDelivery delivery = new SourceWebhookDelivery(
                 UUID.randomUUID(),

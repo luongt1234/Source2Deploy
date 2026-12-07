@@ -15,6 +15,7 @@ import com.source2deploy.sourceservice.domain.model.SourceFetchStep;
 import com.source2deploy.sourceservice.domain.model.SourceProvider;
 import com.source2deploy.sourceservice.domain.model.SourceRepo;
 import com.source2deploy.sourceservice.domain.model.SourceSnapshot;
+import com.source2deploy.sourceservice.domain.model.SourceStatus;
 import com.source2deploy.sourceservice.domain.repository.SourceRepoRepository;
 import com.source2deploy.sourceservice.domain.repository.SourceRepository;
 
@@ -75,9 +76,9 @@ public class SourceApplicationService implements FetchSourceUseCase, GetSourceUs
                 return SourceDto.fromDomain(existing.get());
             }
         }
-        SourceSnapshot snapshot = createInitialSnapshot(command);
+        SourceSnapshot snapshot = createInitialSnapshot(UUID.randomUUID(), command);
         SourceSnapshot saved = sourceRepository.save(snapshot);
-        SourceSnapshot completed = executeFetch(saved);
+        SourceSnapshot completed = executeFetch(saved, null);
         return SourceDto.fromDomain(completed);
     }
 
@@ -89,13 +90,44 @@ public class SourceApplicationService implements FetchSourceUseCase, GetSourceUs
                 return SourceDto.fromDomain(existing.get());
             }
         }
-        SourceSnapshot snapshot = createInitialSnapshot(command);
+        SourceSnapshot snapshot = createInitialSnapshot(UUID.randomUUID(), command);
         SourceSnapshot saved = sourceRepository.save(snapshot);
-        CompletableFuture.runAsync(() -> executeFetch(saved), asyncExecutor);
+        CompletableFuture.runAsync(() -> executeFetch(saved, null), asyncExecutor);
         return SourceDto.fromDomain(saved);
     }
 
-    public SourceSnapshot executeFetch(SourceSnapshot snapshot) {
+    public SourceDto fetchForDeployment(UUID commandId,
+                                        UUID deploymentId,
+                                        UUID stageExecutionId,
+                                        UUID projectId,
+                                        String repositoryUrl,
+                                        String branch,
+                                        String commitHash) {
+        UUID snapshotId = commandId != null ? commandId : UUID.randomUUID();
+        Optional<SourceSnapshot> existing = sourceRepository.findById(snapshotId);
+        if (existing.isPresent()) {
+            SourceSnapshot committed = existing.get();
+            transactionPort.executeInTransaction(() -> {
+                if (committed.getStatus() == SourceStatus.FAILED) {
+                    eventPublisherPort.publishSourceFailed(committed, deploymentId, stageExecutionId, "SOURCE_FETCH_FAILED");
+                } else {
+                    eventPublisherPort.publishSourceReady(committed, deploymentId, stageExecutionId);
+                }
+            });
+            return SourceDto.fromDomain(committed);
+        }
+
+        FetchSourceCommand command = new FetchSourceCommand(
+                projectId, deploymentId, deploymentId, SourceProvider.GITHUB,
+                repositoryUrl, branch, commitHash, null
+        );
+        SourceSnapshot snapshot = createInitialSnapshot(snapshotId, command);
+        SourceSnapshot saved = sourceRepository.save(snapshot);
+        SourceSnapshot completed = executeFetch(saved, stageExecutionId);
+        return SourceDto.fromDomain(completed);
+    }
+
+    public SourceSnapshot executeFetch(SourceSnapshot snapshot, UUID stageExecutionId) {
         Path tempDir = null;
         SourceFetchStep currentStep = null;
         try {
@@ -149,7 +181,11 @@ public class SourceApplicationService implements FetchSourceUseCase, GetSourceUs
             return transactionPort.executeInTransaction(() -> {
                 SourceSnapshot saved = sourceRepository.save(snapshot);
                 updateSourceRepoSync(saved, resolvedCommit);
-                eventPublisherPort.publishSourceReady(saved);
+                if (stageExecutionId != null) {
+                    eventPublisherPort.publishSourceReady(saved, saved.getDeploymentId(), stageExecutionId);
+                } else {
+                    eventPublisherPort.publishSourceReady(saved);
+                }
                 return saved;
             });
         } catch (Exception ex) {
@@ -159,7 +195,11 @@ public class SourceApplicationService implements FetchSourceUseCase, GetSourceUs
             snapshot.markFailed(ex.getMessage());
             return transactionPort.executeInTransaction(() -> {
                 SourceSnapshot failed = sourceRepository.save(snapshot);
-                eventPublisherPort.publishSourceFailed(failed);
+                if (stageExecutionId != null) {
+                    eventPublisherPort.publishSourceFailed(failed, failed.getDeploymentId(), stageExecutionId, "SOURCE_FETCH_FAILED");
+                } else {
+                    eventPublisherPort.publishSourceFailed(failed);
+                }
                 return failed;
             });
         } finally {
@@ -182,7 +222,7 @@ public class SourceApplicationService implements FetchSourceUseCase, GetSourceUs
                 .toList();
     }
 
-    private SourceSnapshot createInitialSnapshot(FetchSourceCommand command) {
+    private SourceSnapshot createInitialSnapshot(UUID snapshotId, FetchSourceCommand command) {
         SourceProvider provider = command.provider() != null ? command.provider() : SourceProvider.GITHUB;
         SourceRepo repo = sourceRepoRepository.findByProjectId(command.projectId())
                 .orElseGet(() -> sourceRepoRepository.save(SourceRepo.register(
@@ -198,7 +238,8 @@ public class SourceApplicationService implements FetchSourceUseCase, GetSourceUs
                 ? command.githubConnectionId()
                 : repo.getGithubConnectionId();
 
-        return SourceSnapshot.create(
+        return SourceSnapshot.createWithId(
+                snapshotId,
                 repo.getId(),
                 command.projectId(),
                 command.deploymentId(),

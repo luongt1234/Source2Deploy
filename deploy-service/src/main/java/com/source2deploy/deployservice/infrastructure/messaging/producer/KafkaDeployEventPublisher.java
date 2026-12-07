@@ -4,14 +4,15 @@ import com.source2deploy.deployservice.application.port.output.DeployEventPublis
 import com.source2deploy.deployservice.domain.model.ApplicationRelease;
 import com.source2deploy.event.DomainEvent;
 import com.source2deploy.event.KafkaTopics;
-import com.source2deploy.event.deployment.DeploymentCompletedEvent;
-import com.source2deploy.event.deployment.DeploymentFailedEvent;
+import com.source2deploy.event.deploy.ReleaseCompletedEvent;
+import com.source2deploy.event.deploy.ReleaseFailedEvent;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.stereotype.Component;
 
 import java.time.Instant;
+import java.util.UUID;
 
 @Component
 public class KafkaDeployEventPublisher implements DeployEventPublisherPort {
@@ -25,42 +26,60 @@ public class KafkaDeployEventPublisher implements DeployEventPublisherPort {
 
     @Override
     public void publishDeploymentCompleted(ApplicationRelease release) {
-        DeploymentCompletedEvent payload = new DeploymentCompletedEvent(
+        publishReleaseCompleted(release, null, "production");
+    }
+
+    @Override
+    public void publishReleaseCompleted(ApplicationRelease release, UUID stageExecutionId, String environment) {
+        ReleaseCompletedEvent payload = new ReleaseCompletedEvent(
+                release.getId(),
                 release.getDeploymentId(),
+                stageExecutionId,
                 release.getProjectId(),
+                environment != null ? environment : "production",
+                release.getImageUrl(),
                 release.getLiveUrl(),
                 Instant.now()
         );
 
-        DomainEvent<DeploymentCompletedEvent> event = DomainEvent.of(
-                "DeploymentCompletedEvent",
+        DomainEvent<ReleaseCompletedEvent> event = DomainEvent.of(
+                "ReleaseCompletedEvent",
                 release.getDeploymentId(),
                 release.getDeploymentId(),
                 payload
         );
 
-        log.info("Publishing DeploymentCompletedEvent for deployment: {}", release.getDeploymentId());
-        kafkaTemplate.send(KafkaTopics.DEPLOYMENT_EVENTS, release.getDeploymentId().toString(), event);
+        log.info("Publishing ReleaseCompletedEvent releaseId={} deployment={} executionId={}",
+                release.getId(), release.getDeploymentId(), stageExecutionId);
+        kafkaTemplate.send(KafkaTopics.DEPLOY_EVENTS, release.getDeploymentId().toString(), event);
     }
 
     @Override
     public void publishDeploymentFailed(ApplicationRelease release, String reason) {
-        DeploymentFailedEvent payload = new DeploymentFailedEvent(
+        publishReleaseFailed(release, null, "RELEASE_FAILED", reason);
+    }
+
+    @Override
+    public void publishReleaseFailed(ApplicationRelease release, UUID stageExecutionId,
+                                     String errorCode, String reason) {
+        ReleaseFailedEvent payload = new ReleaseFailedEvent(
+                release.getId(),
                 release.getDeploymentId(),
+                stageExecutionId,
                 release.getProjectId(),
-                "APPLICATION_DEPLOYMENT",
+                errorCode,
                 reason,
                 Instant.now()
         );
 
-        DomainEvent<DeploymentFailedEvent> event = DomainEvent.of(
-                "DeploymentFailedEvent",
+        DomainEvent<ReleaseFailedEvent> event = DomainEvent.of(
+                "ReleaseFailedEvent",
                 release.getDeploymentId(),
                 release.getDeploymentId(),
                 payload
         );
 
-        log.info("Publishing DeploymentFailedEvent for deployment: {}", release.getDeploymentId());
-        kafkaTemplate.send(KafkaTopics.DEPLOYMENT_EVENTS, release.getDeploymentId().toString(), event);
+        log.info("Publishing ReleaseFailedEvent releaseId={} deployment={}", release.getId(), release.getDeploymentId());
+        kafkaTemplate.send(KafkaTopics.DEPLOY_EVENTS, release.getDeploymentId().toString(), event);
     }
 }

@@ -1,8 +1,11 @@
 package com.source2deploy.buildservice.application.service;
 
 import com.source2deploy.buildservice.application.port.output.BuildEventPublisherPort;
+import com.source2deploy.buildservice.application.port.output.RegistryEventPublisherPort;
 import com.source2deploy.buildservice.domain.model.BuildJob;
+import com.source2deploy.buildservice.domain.model.ContainerImage;
 import com.source2deploy.buildservice.domain.repository.BuildJobRepository;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.UUID;
 
@@ -11,23 +14,49 @@ public class BuildApplicationService {
     private final BuildJobRepository repository;
     private final BuildEventPublisherPort publisher;
 
-    public BuildApplicationService(BuildJobRepository repository, BuildEventPublisherPort publisher) {
+    private final RegistryApplicationService registry;
+    private final RegistryEventPublisherPort imageEvents;
+    private final TransactionTemplate transactions;
+
+    public BuildApplicationService(BuildJobRepository repository, BuildEventPublisherPort publisher,
+                                   RegistryApplicationService registry, RegistryEventPublisherPort imageEvents,
+                                   TransactionTemplate transactions) {
         this.repository = repository;
         this.publisher = publisher;
+        this.registry = registry;
+        this.imageEvents = imageEvents;
+        this.transactions = transactions;
     }
 
-    public BuildJob triggerBuild(UUID deploymentId, UUID projectId, String repositoryUrl, String commitHash) {
-        BuildJob job = BuildJob.create(deploymentId, projectId);
-        job.startBuilding();
+    public BuildJob triggerBuild(UUID buildId, UUID deploymentId, UUID projectId, String commitHash) {
+        return triggerBuild(buildId, deploymentId, null, projectId, commitHash, "Dockerfile", "maven");
+    }
 
-        // In foundation layer: generate image tag
-        String shortCommit = (commitHash != null && commitHash.length() >= 7) ? commitHash.substring(0, 7) : "latest";
-        String imageTag = "source2deploy/" + projectId + ":" + shortCommit;
+    public BuildJob triggerBuild(UUID buildId,
+                                 UUID deploymentId,
+                                 UUID stageExecutionId,
+                                 UUID projectId,
+                                 String commitHash,
+                                 String dockerfilePath,
+                                 String buildTool) {
+        UUID stableId = buildId != null ? buildId : UUID.randomUUID();
+        String repoName = "source2deploy/" + projectId;
+        BuildJob saved = transactions.execute(status -> repository.findById(stableId).orElseGet(() -> {
+            BuildJob job = BuildJob.create(stableId, deploymentId, projectId);
+            job.startBuilding();
+            String tag = commitHash != null && commitHash.length() >= 7 ? commitHash.substring(0, 7) : "latest";
+            ContainerImage image = registry.recordImage(stableId, deploymentId, projectId, repoName, tag);
+            String msg = "Simulated build (" + buildTool + ", " + dockerfilePath + ")";
+            job.succeed(repoName + ":" + tag, image.getImageDigest(), 12500L, msg);
+            return repository.save(job);
+        }));
 
-        job.succeed(imageTag, 12500L, "Successfully built image " + imageTag);
-        BuildJob saved = repository.save(job);
-        publisher.publishBuildCompleted(saved);
-
+        imageEvents.publishImagePushed(registry.getImageById(stableId));
+        if (stageExecutionId == null) {
+            publisher.publishBuildCompleted(saved);
+        } else {
+            publisher.publishBuildCompleted(saved, stageExecutionId, repoName);
+        }
         return saved;
     }
 

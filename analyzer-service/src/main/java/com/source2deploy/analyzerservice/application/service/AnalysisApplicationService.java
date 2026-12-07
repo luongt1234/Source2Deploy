@@ -18,23 +18,31 @@ public class AnalysisApplicationService {
     }
 
     public AnalysisJob analyze(UUID deploymentId, UUID projectId, String repositoryUrl) {
-        AnalysisJob job = AnalysisJob.create(deploymentId, projectId);
+        return analyze(UUID.randomUUID(), deploymentId, null, projectId, null, repositoryUrl);
+    }
 
-        // Core logic: detect runtime, framework, build tool and generate configuration
-        // In this clean foundation, default to Java 21 / Spring Boot detection
-        AnalysisResult detected = new AnalysisResult(
-                "Java",
-                "Spring Boot",
-                "21",
-                "maven",
-                8080,
-                "Dockerfile"
-        );
+    public AnalysisJob analyze(UUID commandId,
+                               UUID deploymentId,
+                               UUID stageExecutionId,
+                               UUID projectId,
+                               UUID sourceSnapshotId,
+                               String repositoryUrl) {
+        UUID jobId = commandId != null ? commandId : UUID.randomUUID();
+        AnalysisJob saved = repository.findById(jobId).orElseGet(() -> {
+            AnalysisJob job = AnalysisJob.createWithId(jobId, deploymentId, projectId);
+            AnalysisResult detected = new AnalysisResult(
+                    "Java",
+                    "Spring Boot",
+                    "21",
+                    "maven",
+                    8080,
+                    "Dockerfile"
+            );
+            job.complete(detected);
+            return repository.save(job);
+        });
 
-        job.complete(detected);
-        AnalysisJob saved = repository.save(job);
-        publisher.publishAnalysisCompleted(saved);
-
+        publisher.publishAnalysisCompleted(saved, stageExecutionId, sourceSnapshotId);
         return saved;
     }
 

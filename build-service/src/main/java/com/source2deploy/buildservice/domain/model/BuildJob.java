@@ -11,6 +11,7 @@ public class BuildJob {
     private final UUID projectId;
     private BuildStatus status;
     private String imageTag;
+    private String imageDigest;
     private Long buildDurationMs;
     private String buildLogs;
     private final Instant createdAt;
@@ -18,13 +19,14 @@ public class BuildJob {
     private Long version;
 
     public BuildJob(UUID id, UUID deploymentId, UUID projectId, BuildStatus status,
-                    String imageTag, Long buildDurationMs, String buildLogs,
+                    String imageTag, String imageDigest, Long buildDurationMs, String buildLogs,
                     Instant createdAt, Instant updatedAt, Long version) {
         this.id = Objects.requireNonNull(id, "BuildJob ID must not be null");
         this.deploymentId = Objects.requireNonNull(deploymentId, "Deployment ID must not be null");
         this.projectId = Objects.requireNonNull(projectId, "Project ID must not be null");
         this.status = status != null ? status : BuildStatus.QUEUED;
         this.imageTag = imageTag;
+        this.imageDigest = imageDigest;
         this.buildDurationMs = buildDurationMs;
         this.buildLogs = buildLogs;
         this.createdAt = createdAt != null ? createdAt : Instant.now();
@@ -32,13 +34,14 @@ public class BuildJob {
         this.version = version != null ? version : 0L;
     }
 
-    public static BuildJob create(UUID deploymentId, UUID projectId) {
+    public static BuildJob create(UUID id, UUID deploymentId, UUID projectId) {
         Instant now = Instant.now();
         return new BuildJob(
-                UUID.randomUUID(),
+                id,
                 deploymentId,
                 projectId,
                 BuildStatus.QUEUED,
+                null,
                 null,
                 null,
                 null,
@@ -53,9 +56,10 @@ public class BuildJob {
         this.updatedAt = Instant.now();
     }
 
-    public void succeed(String imageTag, long durationMs, String logs) {
+    public void succeed(String imageTag, String imageDigest, long durationMs, String logs) {
         this.status = BuildStatus.SUCCESS;
         this.imageTag = imageTag;
+        this.imageDigest = imageDigest;
         this.buildDurationMs = durationMs;
         this.buildLogs = logs;
         this.updatedAt = Instant.now();
@@ -72,6 +76,7 @@ public class BuildJob {
     public UUID getProjectId() { return projectId; }
     public BuildStatus getStatus() { return status; }
     public String getImageTag() { return imageTag; }
+    public String getImageDigest() { return imageDigest; }
     public Long getBuildDurationMs() { return buildDurationMs; }
     public String getBuildLogs() { return buildLogs; }
     public Instant getCreatedAt() { return createdAt; }
