@@ -1,51 +1,47 @@
 package com.source2deploy.deploymentservice.infrastructure.messaging.producer;
 
 import com.source2deploy.deploymentservice.application.port.output.DeploymentEventPublisherPort;
+import com.source2deploy.deploymentservice.application.port.output.DeploymentOutboxPort;
 import com.source2deploy.deploymentservice.domain.model.Deployment;
-import com.source2deploy.event.DomainEvent;
 import com.source2deploy.event.KafkaTopics;
 import com.source2deploy.event.deployment.DeploymentCompletedEvent;
 import com.source2deploy.event.deployment.DeploymentFailedEvent;
 import com.source2deploy.event.deployment.DeploymentStartedEvent;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.stereotype.Component;
 
 import java.time.Instant;
 import java.util.Map;
+import java.util.UUID;
 
 @Component
 public class KafkaDeploymentEventPublisher implements DeploymentEventPublisherPort {
 
-    private static final Logger log = LoggerFactory.getLogger(KafkaDeploymentEventPublisher.class);
-    private final KafkaTemplate<String, Object> kafkaTemplate;
+    private final DeploymentOutboxPort outboxPort;
 
-    public KafkaDeploymentEventPublisher(KafkaTemplate<String, Object> kafkaTemplate) {
-        this.kafkaTemplate = kafkaTemplate;
+    public KafkaDeploymentEventPublisher(DeploymentOutboxPort outboxPort) {
+        this.outboxPort = outboxPort;
     }
 
     @Override
-    public void publishDeploymentStarted(Deployment deployment, Map<String, String> envVars) {
+    public void publishDeploymentStarted(Deployment deployment, Map<String, String> redactedEnvVars) {
         DeploymentStartedEvent payload = new DeploymentStartedEvent(
                 deployment.getId(),
                 deployment.getProjectId(),
                 deployment.getRepositoryUrl(),
                 deployment.getBranch(),
                 deployment.getCommitHash(),
-                envVars,
+                redactedEnvVars,
                 Instant.now()
         );
-
-        DomainEvent<DeploymentStartedEvent> event = DomainEvent.of(
+        outboxPort.enqueue(
+                UUID.randomUUID(),
+                deployment.getId(),
+                null,
+                KafkaTopics.DEPLOYMENT_EVENTS,
+                deployment.getId().toString(),
                 "DeploymentStartedEvent",
-                deployment.getId(),
-                deployment.getId(),
                 payload
         );
-
-        log.info("Publishing DeploymentStartedEvent for deployment: {}", deployment.getId());
-        kafkaTemplate.send(KafkaTopics.DEPLOYMENT_EVENTS, deployment.getId().toString(), event);
     }
 
     @Override
@@ -56,16 +52,15 @@ public class KafkaDeploymentEventPublisher implements DeploymentEventPublisherPo
                 deployment.getLiveUrl(),
                 Instant.now()
         );
-
-        DomainEvent<DeploymentCompletedEvent> event = DomainEvent.of(
+        outboxPort.enqueue(
+                UUID.randomUUID(),
+                deployment.getId(),
+                null,
+                KafkaTopics.DEPLOYMENT_EVENTS,
+                deployment.getId().toString(),
                 "DeploymentCompletedEvent",
-                deployment.getId(),
-                deployment.getId(),
                 payload
         );
-
-        log.info("Publishing DeploymentCompletedEvent for deployment: {}", deployment.getId());
-        kafkaTemplate.send(KafkaTopics.DEPLOYMENT_EVENTS, deployment.getId().toString(), event);
     }
 
     @Override
@@ -77,15 +72,14 @@ public class KafkaDeploymentEventPublisher implements DeploymentEventPublisherPo
                 reason,
                 Instant.now()
         );
-
-        DomainEvent<DeploymentFailedEvent> event = DomainEvent.of(
+        outboxPort.enqueue(
+                UUID.randomUUID(),
+                deployment.getId(),
+                null,
+                KafkaTopics.DEPLOYMENT_EVENTS,
+                deployment.getId().toString(),
                 "DeploymentFailedEvent",
-                deployment.getId(),
-                deployment.getId(),
                 payload
         );
-
-        log.info("Publishing DeploymentFailedEvent for deployment: {}", deployment.getId());
-        kafkaTemplate.send(KafkaTopics.DEPLOYMENT_EVENTS, deployment.getId().toString(), event);
     }
 }

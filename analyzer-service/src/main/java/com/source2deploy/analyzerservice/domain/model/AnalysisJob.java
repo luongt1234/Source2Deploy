@@ -31,9 +31,13 @@ public class AnalysisJob {
     }
 
     public static AnalysisJob create(UUID deploymentId, UUID projectId) {
+        return createWithId(UUID.randomUUID(), deploymentId, projectId);
+    }
+
+    public static AnalysisJob createWithId(UUID id, UUID deploymentId, UUID projectId) {
         Instant now = Instant.now();
         return new AnalysisJob(
-                UUID.randomUUID(),
+                id != null ? id : UUID.randomUUID(),
                 deploymentId,
                 projectId,
                 "ANALYZING",

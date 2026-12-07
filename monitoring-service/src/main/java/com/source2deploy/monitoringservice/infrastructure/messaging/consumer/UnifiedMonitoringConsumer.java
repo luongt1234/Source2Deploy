@@ -20,6 +20,7 @@ public class UnifiedMonitoringConsumer {
 
     @KafkaListener(topics = {
             KafkaTopics.DEPLOYMENT_EVENTS,
+            KafkaTopics.SOURCE_EVENTS,
             KafkaTopics.ANALYSIS_EVENTS,
             KafkaTopics.BUILD_EVENTS,
             KafkaTopics.REGISTRY_EVENTS,

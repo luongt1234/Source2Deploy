@@ -36,9 +36,14 @@ public class ApplicationRelease {
 
     public static ApplicationRelease create(UUID deploymentId, UUID projectId, String imageUrl,
                                            String clusterArn, String tgArn) {
+        return createWithId(UUID.randomUUID(), deploymentId, projectId, imageUrl, clusterArn, tgArn);
+    }
+
+    public static ApplicationRelease createWithId(UUID id, UUID deploymentId, UUID projectId, String imageUrl,
+                                                  String clusterArn, String tgArn) {
         Instant now = Instant.now();
         return new ApplicationRelease(
-                UUID.randomUUID(),
+                id != null ? id : UUID.randomUUID(),
                 deploymentId,
                 projectId,
                 imageUrl,
