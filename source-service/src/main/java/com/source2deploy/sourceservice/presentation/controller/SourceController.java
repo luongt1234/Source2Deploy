@@ -5,7 +5,7 @@ import com.source2deploy.sourceservice.application.dto.SourceDto;
 import com.source2deploy.sourceservice.application.port.input.FetchSourceUseCase;
 import com.source2deploy.sourceservice.application.port.input.GetSourceUseCase;
 import com.source2deploy.sourceservice.presentation.request.FetchSourceRequest;
-import com.source2deploy.sourceservice.presentation.response.ApiResponse;
+import com.source2deploy.common.web.response.ApiResponse;
 import com.source2deploy.sourceservice.presentation.response.SourceResponse;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;

@@ -1,5 +1,6 @@
 package com.source2deploy.sourceservice.infrastructure.persistence.entity;
 
+import com.source2deploy.common.persistence.BaseJpaEntity;
 import com.source2deploy.sourceservice.domain.model.SourceStatus;
 import jakarta.persistence.*;
 import lombok.Getter;
@@ -17,11 +18,7 @@ import java.util.UUID;
 @Getter
 @Setter
 @NoArgsConstructor
-public class SourceJpaEntity {
-
-    @Id
-    @Column(name = "id", nullable = false, updatable = false)
-    private UUID id;
+public class SourceJpaEntity extends BaseJpaEntity {
 
     @Column(name = "project_id", nullable = false)
     private UUID projectId;
@@ -42,28 +39,15 @@ public class SourceJpaEntity {
     @Column(name = "storage_path", length = 512)
     private String storagePath;
 
-    @Column(name = "created_at", nullable = false, updatable = false)
-    private Instant createdAt;
-
-    @Column(name = "updated_at", nullable = false)
-    private Instant updatedAt;
-
-    @Version
-    @Column(name = "version", nullable = false)
-    private Long version;
-
     public SourceJpaEntity(UUID id, UUID projectId, String repositoryUrl, String branch,
                            String commitHash, SourceStatus status, String storagePath,
                            Instant createdAt, Instant updatedAt, Long version) {
-        this.id = id;
+        super(id, createdAt, updatedAt, version);
         this.projectId = projectId;
         this.repositoryUrl = repositoryUrl;
         this.branch = branch;
         this.commitHash = commitHash;
         this.status = status;
         this.storagePath = storagePath;
-        this.createdAt = createdAt;
-        this.updatedAt = updatedAt;
-        this.version = version;
     }
 }

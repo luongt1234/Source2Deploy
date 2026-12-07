@@ -21,6 +21,10 @@
             <groupId>com.source2deploy</groupId>
             <artifactId>resource-security</artifactId>
         </dependency>
+        <dependency>
+            <groupId>com.source2deploy</groupId>
+            <artifactId>service-base</artifactId>
+        </dependency>
         <!-- Shared Event Contracts -->
         <dependency>
             <groupId>com.source2deploy</groupId>

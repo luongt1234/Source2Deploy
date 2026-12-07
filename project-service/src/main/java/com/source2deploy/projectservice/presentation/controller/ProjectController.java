@@ -5,7 +5,7 @@ import com.source2deploy.projectservice.application.dto.ProjectDto;
 import com.source2deploy.projectservice.application.port.input.CreateProjectUseCase;
 import com.source2deploy.projectservice.application.port.input.GetProjectUseCase;
 import com.source2deploy.projectservice.presentation.request.CreateProjectRequest;
-import com.source2deploy.projectservice.presentation.response.ApiResponse;
+import com.source2deploy.common.web.response.ApiResponse;
 import com.source2deploy.projectservice.presentation.response.ProjectResponse;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;

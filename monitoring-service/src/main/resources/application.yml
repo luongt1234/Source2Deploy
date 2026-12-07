@@ -62,3 +62,7 @@ security:
   gateway:
     key-file: ${GATEWAY_KEY_FILE:}
     origin: ${GATEWAY_ORIGIN:http://localhost:8080}
+
+service:
+  openapi:
+    description: Deployment Logs and Observability Metrics Microservice

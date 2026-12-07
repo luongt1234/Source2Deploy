@@ -15,7 +15,9 @@ Source2Deploy/
 ├── .env.example                          # Environment configuration template
 │
 ├── shared/
-│   └── event-contracts/                  # Stable domain event contracts & envelopes
+│   ├── event-contracts/                  # Stable domain event contracts & envelopes
+│   ├── resource-security/                # OAuth2.1 JWT validation, GatewayHop & API permissions
+│   └── service-base/                     # Shared ApiResponse, ErrorResponse, BaseJpaEntity, @CurrentUser, CorrelationId
 │
 ├── gateway-service/                      # Spring Cloud Gateway (Port 8080)
 ├── project-service/                      # Project & GitHub Repository Management (Port 8081)
@@ -25,6 +27,8 @@ Source2Deploy/
 ├── infrastructure-service/               # Terraform & AWS Cloud Provisioning (Port 8086)
 ├── deploy-service/                       # ECS Fargate Deployment & Health Checks (Port 8087)
 ├── monitoring-service/                   # Deployment Logs & System Observability (Port 8088)
+├── auth-service/                         # OAuth2.1 / OIDC Authorization Server (Port 8089)
+├── source-service/                       # Source Code Fetching & Snapshot Management (Port 8090)
 │
 ├── infrastructure/
 │   └── docker/
@@ -100,38 +104,38 @@ public record DomainEvent<T>(
 [Developer / API Gateway]
             │
             ▼
-    [deployment-service]  ──(DeploymentStartedEvent)──► [analyzer-service]
+    [deployment-service]  ──(SourceFetchRequestedEvent)───────► [source-service]
             ▲                                                   │
-            │                                                   ▼
+            │◄──────────(SourceFetchedEvent)────────────────────┘
+            │
+            ├──(AnalysisRequestedEvent)───────────────────────► [analyzer-service]
+            ▲                                                   │
             │◄──────────(AnalysisCompletedEvent)────────────────┘
             │
             ├──(BuildRequestedEvent)──────────────────────────► [build-service]
             ▲                                                   │
-            │                                                   ▼
             │◄──────────(BuildCompletedEvent)───────────────────┘
             │
             ├──(InfrastructureRequestedEvent)─────────────────► [infrastructure-service]
             ▲                                                   │
-            │                                                   ▼
             │◄──────────(InfrastructureReadyEvent)──────────────┘
             │
-            └──(ApplicationDeployRequestedEvent)──────────────► [deploy-service]
-                                                                │
-                                                                ▼
-                                                    (DeploymentCompletedEvent)
-                                                                │
-                                                                ▼
-                                                    [monitoring-service] (Audit)
+            ├──(ApplicationDeployRequestedEvent)──────────────► [deploy-service]
+            ▲                                                   │
+            │◄──────────(ReleaseCompletedEvent)─────────────────┘
+            │
+            └──(DeploymentCompletedEvent / DeploymentFailedEvent)──► [monitoring-service] (Audit)
 ```
 
 ### Centralized Kafka Topics
 
 - `deployment.events`: Lifecycle state transitions (`DeploymentStartedEvent`, `DeploymentCompletedEvent`, `DeploymentFailedEvent`).
-- `analysis.events`: Code analysis findings (`AnalysisCompletedEvent`, `AnalysisFailedEvent`).
+- `source.events`: Source code fetch requests & snapshot results (`SourceFetchRequestedEvent`, `SourceFetchedEvent`, `SourceFetchFailedEvent`).
+- `analysis.events`: Code analysis requests & findings (`AnalysisRequestedEvent`, `AnalysisCompletedEvent`, `AnalysisFailedEvent`).
 - `build.events`: Container image build progress (`BuildRequestedEvent`, `BuildCompletedEvent`, `BuildFailedEvent`).
 - `registry.events`: Image push status (`ImagePushRequestedEvent`, `ImagePushedEvent`).
-- `infrastructure.events`: Terraform state & AWS resources (`InfrastructureRequestedEvent`, `InfrastructureReadyEvent`).
-- `deploy.events`: ECS deployments and health check outcomes.
+- `infrastructure.events`: Terraform state & AWS resources (`InfrastructureRequestedEvent`, `InfrastructureReadyEvent`, `InfrastructureFailedEvent`).
+- `deploy.events`: ECS deployments and release outcomes (`ApplicationDeployRequestedEvent`, `ReleaseCompletedEvent`, `ReleaseFailedEvent`).
 - Corresponding `.DLT` (Dead Letter Topics) for resilient error handling and reprocessing.
 
 ---
@@ -142,9 +146,11 @@ To eliminate distributed coupling and avoid shared-state deadlocks, each microse
 
 | Service | Database | Description |
 |---|---|---|
+| `auth-service` | `auth_db` | Users, roles, permissions, OAuth2.1 clients & tokens |
 | `project-service` | `project_db` | Projects, GitHub connections, branches |
-| `deployment-service` | `deployment_db` | Deployments, execution stages, status logs |
-| `analyzer-service` | `analyzer_db` | Analysis jobs, language/framework detection results |
+| `source-service` | `source_db` | Source repositories, snapshots, fetch steps, webhooks & outbox |
+| `deployment-service` | `deployment_db` | Deployments, execution stages, inbox/outbox, idempotency keys & env refs |
+| `analyzer-service` | `analyzer_db` | Analysis jobs, language/framework detection results & build configs |
 | `build-service` | `build_db` | Build jobs, tags, digests and container image metadata |
 | `infrastructure-service` | `infrastructure_db` | Terraform state references, cluster & ALB ARNs |
 | `deploy-service` | `deploy_db` | Application releases, live URLs, rollback states |
@@ -155,9 +161,10 @@ During local development, a single PostgreSQL 16 container initializes all 8 ind
 
 ---
 
-## 5. Security & Observability
+## 5. Shared Libraries, Security & Observability
 
-- **API Gateway**: Spring Cloud Gateway acts as the secure entry point handling CORS, route filtering, and JWT token authentication.
+- **Shared Service Base (`shared/service-base`)**: Provides common `ApiResponse<T>`, `PageResponse<T>`, `ErrorResponse`, `PageQuery`, `BaseDomainException` hierarchy + `BaseGlobalExceptionHandler`, `BaseJpaEntity` / `BaseAuditableEntity`, `TransactionPort`, `CorrelationIdFilter`, `UserPrincipal` + `@CurrentUser`, and default OpenAPI auto-configuration (see `shared/service-base/README.md`).
+- **API Gateway & Resource Security (`shared/resource-security`)**: Spring Cloud Gateway acts as the secure entry point handling CORS, route filtering, and OAuth2.1 JWT token authentication; backend services validate Gateway hop keys (`X-S2D-Gateway-Key`) and API permissions.
 - **Traceability (`X-Correlation-ID`)**: Every incoming HTTP request is assigned a unique Correlation ID at the gateway. This ID is passed to downstream HTTP headers and serialized within the `DomainEvent` envelope across Kafka topics.
 - **Health Checks & Actuator**: Spring Boot Actuator is exposed on all services at `/actuator/health` with Kubernetes/Docker liveness and readiness probe compatibility.
 - **Virtual Threads**: Java 21 Virtual Threads (`spring.threads.virtual.enabled: true`) are enabled across all services for high-throughput, non-blocking thread scheduling.
