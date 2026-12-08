@@ -6,6 +6,6 @@ import java.util.UUID;
 
 public class DeploymentNotFoundException extends ResourceNotFoundException {
     public DeploymentNotFoundException(UUID id) {
-        super("Deployment", id);
+        super(DeploymentMessageCode.DEPLOYMENT_NOT_FOUND, id);
     }
 }

@@ -72,8 +72,8 @@ Domain Layer (Pure Java Entities, Value Objects, Repository Interfaces)
    - **Database Migrations**: Flyway scripts (`V1__init_*.sql`) ensuring versioned, reproducible schemas.
 
 4. **Presentation Layer (`presentation/`)**:
-   - **Controllers**: Thin REST endpoints (`@RestController`) that validate incoming DTOs (`@Valid`) and delegate to use cases.
-   - **Global Exception Handling**: Centralized `@RestControllerAdvice` mapping exceptions to standard API error responses.
+   - **Controllers**: Thin REST endpoints (`@RestController`) that validate incoming DTOs (`@Valid`) and delegate to use cases, returning standardized `ApiResponse<T>` with `MessageCode` (never hardcoded text).
+   - **Global Exception Handling & Localization (i18n)**: Centralized `BaseGlobalExceptionHandler` + `ServiceBaseI18nAutoConfiguration` from `shared/service-base` translating `MessageCode` and `{validation.key}` into `en` / `vi` based on `Accept-Language`. See [i18n-and-response-standard.md](i18n-and-response-standard.md).
    - **OpenAPI / Swagger**: Auto-generated interactive API documentation at `/swagger-ui.html`.
 
 ---

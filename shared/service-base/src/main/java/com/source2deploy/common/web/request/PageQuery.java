@@ -7,8 +7,9 @@ import jakarta.validation.constraints.Min;
  * Tham số phân trang & sắp xếp chuẩn dùng chung cho các API query danh sách.
  */
 public record PageQuery(
-        @Min(0) Integer page,
-        @Min(1) @Max(100) Integer size,
+        @Min(value = 0, message = "{common.validation.page.min}") Integer page,
+        @Min(value = 1, message = "{common.validation.size.range}")
+        @Max(value = 100, message = "{common.validation.size.range}") Integer size,
         String sortBy,
         String direction
 ) {

@@ -1,3 +1,4 @@
+com.source2deploy.common.config.ServiceBaseI18nAutoConfiguration
 com.source2deploy.common.config.ServiceBaseWebAutoConfiguration
 com.source2deploy.common.config.ServiceBaseOpenApiAutoConfiguration
 com.source2deploy.common.config.ServiceBasePersistenceAutoConfiguration

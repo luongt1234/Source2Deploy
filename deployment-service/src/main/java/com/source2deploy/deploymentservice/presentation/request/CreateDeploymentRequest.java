@@ -7,10 +7,10 @@ import java.util.Map;
 import java.util.UUID;
 
 public record CreateDeploymentRequest(
-        @NotNull(message = "Project ID is required")
+        @NotNull(message = "{deployment.validation.project_id.required}")
         UUID projectId,
 
-        @NotBlank(message = "Repository URL is required")
+        @NotBlank(message = "{deployment.validation.repository_url.required}")
         String repositoryUrl,
 
         String branch,
