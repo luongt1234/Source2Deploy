@@ -1,11 +1,12 @@
 package com.source2deploy.projectservice.presentation.controller;
 
+import com.source2deploy.common.web.response.ApiResponse;
 import com.source2deploy.projectservice.application.command.CreateProjectCommand;
 import com.source2deploy.projectservice.application.dto.ProjectDto;
 import com.source2deploy.projectservice.application.port.input.CreateProjectUseCase;
 import com.source2deploy.projectservice.application.port.input.GetProjectUseCase;
+import com.source2deploy.projectservice.domain.exception.ProjectMessageCode;
 import com.source2deploy.projectservice.presentation.request.CreateProjectRequest;
-import com.source2deploy.common.web.response.ApiResponse;
 import com.source2deploy.projectservice.presentation.response.ProjectResponse;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -44,14 +45,14 @@ public class ProjectController {
 
         ProjectDto created = createProjectUseCase.createProject(command);
         return ResponseEntity.status(HttpStatus.CREATED)
-                .body(ApiResponse.ok(ProjectResponse.fromDto(created), "Project created successfully"));
+                .body(ApiResponse.ok(ProjectResponse.fromDto(created), ProjectMessageCode.PROJECT_CREATED));
     }
 
     @GetMapping("/{id}")
     @Operation(summary = "Get project by ID")
     public ResponseEntity<ApiResponse<ProjectResponse>> getProjectById(@PathVariable UUID id) {
         ProjectDto dto = getProjectUseCase.getProjectById(id);
-        return ResponseEntity.ok(ApiResponse.ok(ProjectResponse.fromDto(dto)));
+        return ResponseEntity.ok(ApiResponse.ok(ProjectResponse.fromDto(dto), ProjectMessageCode.PROJECT_FETCHED));
     }
 
     @GetMapping
@@ -61,6 +62,6 @@ public class ProjectController {
                 .stream()
                 .map(ProjectResponse::fromDto)
                 .toList();
-        return ResponseEntity.ok(ApiResponse.ok(projects));
+        return ResponseEntity.ok(ApiResponse.ok(projects, ProjectMessageCode.PROJECT_LIST_FETCHED));
     }
 }

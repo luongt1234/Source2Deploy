@@ -1,9 +1,11 @@
 package com.source2deploy.common.config;
 
 import com.source2deploy.common.exception.BaseGlobalExceptionHandler;
+import com.source2deploy.common.i18n.MessageResolver;
 import com.source2deploy.common.security.CurrentUserArgumentResolver;
 import com.source2deploy.common.security.PrincipalResolver;
 import com.source2deploy.common.web.filter.CorrelationIdFilter;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
@@ -14,7 +16,7 @@ import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 
 import java.util.List;
 
-@AutoConfiguration
+@AutoConfiguration(after = ServiceBaseI18nAutoConfiguration.class)
 @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
 public class ServiceBaseWebAutoConfiguration {
 
@@ -26,8 +28,8 @@ public class ServiceBaseWebAutoConfiguration {
 
     @Bean
     @ConditionalOnMissingBean
-    public BaseGlobalExceptionHandler baseGlobalExceptionHandler() {
-        return new BaseGlobalExceptionHandler();
+    public BaseGlobalExceptionHandler baseGlobalExceptionHandler(ObjectProvider<MessageResolver> messageResolverProvider) {
+        return new BaseGlobalExceptionHandler(messageResolverProvider.getIfAvailable());
     }
 
     @Configuration(proxyBeanMethods = false)

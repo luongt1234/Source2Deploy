@@ -7,12 +7,12 @@ import jakarta.validation.constraints.Pattern;
 import java.util.UUID;
 
 public record FetchSourceRequest(
-        @NotNull(message = "Project ID is required")
+        @NotNull(message = "{source.validation.project_id.required}")
         UUID projectId,
 
-        @NotBlank(message = "Repository URL is required")
+        @NotBlank(message = "{source.validation.repository_url.required}")
         @Pattern(regexp = "^(https://github\\.com/[^/]+/[^/]+|git@github\\.com:[^/]+/[^/]+)(\\.git)?$",
-                message = "Invalid GitHub repository URL format")
+                message = "{source.validation.repository_url.invalid}")
         String repositoryUrl,
 
         String branch,

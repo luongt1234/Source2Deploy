@@ -19,13 +19,14 @@ Các AutoConfiguration của Spring Boot sẽ tự động kích hoạt theo dep
 
 | Package | Lớp chính | Công dụng |
 |---|---|---|
-| `com.source2deploy.common.web.response` | `ApiResponse<T>`, `PageResponse<T>`, `ErrorResponse` | Chuẩn hóa JSON trả về (tự gắn `correlationId` và `timestamp`) |
+| `com.source2deploy.common.i18n` | `MessageCode`, `CommonMessageCode`, `MessageResolver`, `MessageResolverHolder` | Chuẩn hóa mã thông điệp (`code`) và dịch đa ngôn ngữ (`vi`/`en`) theo `Accept-Language` |
+| `com.source2deploy.common.web.response` | `ApiResponse<T>`, `PageResponse<T>`, `ErrorResponse` | Chuẩn hóa JSON trả về (kèm `code`, `message` đã dịch, `correlationId` và `timestamp`) |
 | `com.source2deploy.common.web.request` | `PageQuery`, `RequestMeta` | Tham số phân trang/sắp xếp & metadata request |
 | `com.source2deploy.common.web.filter` | `CorrelationIdFilter`, `CorrelationIdContext` | Đọc/sinh `X-Correlation-ID`, gắn vào SLF4J MDC & response header |
-| `com.source2deploy.common.exception` | `BaseDomainException`, `ResourceNotFoundException`, `ConflictException`, `BadRequestException`, `ForbiddenException`, `UnauthorizedException`, `BaseGlobalExceptionHandler` | Bắt lỗi tập trung (`400/401/403/404/409/500`) |
+| `com.source2deploy.common.exception` | `BaseDomainException`, `ResourceNotFoundException`, `ConflictException`, `BadRequestException`, `ForbiddenException`, `UnauthorizedException`, `BaseGlobalExceptionHandler` | Bắt lỗi tập trung (`400/401/403/404/409/500`), tự dịch lỗi từ `MessageCode` + `args` |
 | `com.source2deploy.common.persistence` | `BaseJpaEntity`, `BaseAuditableEntity`, `TransactionPort`, `SpringTransactionAdapter` | Base `@MappedSuperclass` (`id`, `createdAt`, `updatedAt`, `@Version`) & transaction boundary cho Clean Architecture |
 | `com.source2deploy.common.security` | `UserPrincipal`, `JwtClaimExtractor`, `PrincipalResolver`, `@CurrentUser`, `CurrentUserArgumentResolver` | Bóc danh tính người dùng từ OAuth2 JWT hoặc Gateway hop headers (`X-S2D-User-Subject`) |
-| `com.source2deploy.common.config` | `OpenApiFactory`, `ServiceBase*AutoConfiguration` | Tự động cấu hình OpenAPI mặc định theo `spring.application.name` |
+| `com.source2deploy.common.config` | `OpenApiFactory`, `ServiceBaseI18nAutoConfiguration`, `ServiceBase*AutoConfiguration` | Tự động cấu hình i18n (`vi`/`en`), Validation i18n, Web, Persistence, và OpenAPI mặc định |
 
 ## 3. Ví dụ sử dụng trong Controller
 
@@ -36,6 +37,8 @@ public ResponseEntity<ApiResponse<MyResponse>> create(
         @Valid @RequestBody MyRequest request) {
     MyResponse result = useCase.execute(user.subject(), request);
     return ResponseEntity.status(HttpStatus.CREATED)
-            .body(ApiResponse.ok(result, "Created"));
+            .body(ApiResponse.ok(result, MyMessageCode.MY_RESOURCE_CREATED));
 }
 ```
+
+Xem quy chuẩn chi tiết và checklist bắt buộc cho các nhánh feature tại [docs/i18n-and-response-standard.md](../../docs/i18n-and-response-standard.md).

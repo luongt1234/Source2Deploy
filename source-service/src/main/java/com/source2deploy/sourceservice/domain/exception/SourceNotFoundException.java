@@ -6,6 +6,6 @@ import java.util.UUID;
 
 public class SourceNotFoundException extends ResourceNotFoundException {
     public SourceNotFoundException(UUID id) {
-        super("Source snapshot", id);
+        super(SourceMessageCode.SOURCE_NOT_FOUND, id);
     }
 }

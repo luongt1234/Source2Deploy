@@ -1,6 +1,7 @@
 package com.source2deploy.analyzerservice.application.service;
 
 import com.source2deploy.analyzerservice.application.port.output.AnalysisEventPublisherPort;
+import com.source2deploy.analyzerservice.domain.exception.AnalysisJobNotFoundException;
 import com.source2deploy.analyzerservice.domain.model.AnalysisJob;
 import com.source2deploy.analyzerservice.domain.model.AnalysisResult;
 import com.source2deploy.analyzerservice.domain.repository.AnalysisJobRepository;
@@ -48,6 +49,6 @@ public class AnalysisApplicationService {
 
     public AnalysisJob getJobById(UUID id) {
         return repository.findById(id)
-                .orElseThrow(() -> new IllegalArgumentException("Analysis job not found: " + id));
+                .orElseThrow(() -> new AnalysisJobNotFoundException(id));
     }
 }
