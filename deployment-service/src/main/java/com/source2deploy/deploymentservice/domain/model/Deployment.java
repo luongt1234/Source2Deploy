@@ -35,6 +35,7 @@ public class Deployment {
     private String buildTool;
     private String dockerfilePath;
     private Integer containerPort;
+    private String buildPlanJson;
 
     private UUID buildJobId;
     private String imageRepository;
@@ -245,14 +246,34 @@ public class Deployment {
                                             Integer containerPort,
                                             Instant now,
                                             Instant buildDeadline) {
+        return completeAnalysis(executionId, analysisJobId, buildTool, dockerfilePath, containerPort, null, now, buildDeadline);
+    }
+
+    public DeploymentStage completeAnalysis(UUID executionId,
+                                            UUID analysisJobId,
+                                            String buildTool,
+                                            String dockerfilePath,
+                                            Integer containerPort,
+                                            String buildPlanJson,
+                                            Instant now,
+                                            Instant buildDeadline) {
         requireStatus(DeploymentStatus.ANALYZING);
         verifyExecutionId(executionId);
         Instant ts = ts(now);
 
-        closeActiveStage(s -> s.complete("Detected " + buildTool + " (" + dockerfilePath + ")", ts));
+        boolean hasBuildPlan = buildPlanJson != null && !buildPlanJson.isBlank();
+        String stageDetail = hasBuildPlan
+                ? "Detected " + buildTool + " (plan attached)"
+                : "Detected " + buildTool + " (" + dockerfilePath + ")";
+        closeActiveStage(s -> s.complete(stageDetail, ts));
         this.analysisJobId = analysisJobId;
         this.buildTool = (buildTool != null && !buildTool.isBlank()) ? buildTool : "maven";
-        this.dockerfilePath = (dockerfilePath != null && !dockerfilePath.isBlank()) ? dockerfilePath : "Dockerfile";
+        if (hasBuildPlan) {
+            this.buildPlanJson = buildPlanJson;
+            this.dockerfilePath = (dockerfilePath != null && !dockerfilePath.isBlank()) ? dockerfilePath : null;
+        } else {
+            this.dockerfilePath = (dockerfilePath != null && !dockerfilePath.isBlank()) ? dockerfilePath : "Dockerfile";
+        }
         this.containerPort = (containerPort != null && containerPort > 0) ? containerPort : 8080;
         this.status = DeploymentStatus.BUILDING;
 
@@ -480,6 +501,8 @@ public class Deployment {
     public String getBuildTool() { return buildTool; }
     public String getDockerfilePath() { return dockerfilePath; }
     public Integer getContainerPort() { return containerPort; }
+    public String getBuildPlanJson() { return buildPlanJson; }
+    public void restoreBuildPlanJson(String buildPlanJson) { this.buildPlanJson = buildPlanJson; }
     public UUID getBuildJobId() { return buildJobId; }
     public String getImageRepository() { return imageRepository; }
     public String getImageTag() { return imageTag; }

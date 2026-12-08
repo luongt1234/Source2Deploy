@@ -66,6 +66,9 @@ public class DeploymentJpaEntity extends BaseJpaEntity {
     @Column(name = "container_port")
     private Integer containerPort;
 
+    @Column(name = "build_plan_json", columnDefinition = "TEXT")
+    private String buildPlanJson;
+
     @Column(name = "build_job_id")
     private UUID buildJobId;
 

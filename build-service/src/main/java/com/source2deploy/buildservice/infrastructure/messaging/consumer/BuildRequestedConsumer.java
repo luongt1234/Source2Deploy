@@ -26,15 +26,23 @@ public class BuildRequestedConsumer {
     public void handleBuildRequested(DomainEvent<?> event) {
         if ("BuildRequestedEvent".equals(event.eventType()) && event.payload() != null) {
             BuildRequestedEvent payload = mapper.convertValue(event.payload(), BuildRequestedEvent.class);
-            log.info("Received BuildRequestedEvent deployment={} buildJobId={} tool={} dockerfile={}",
-                    payload.deploymentId(), payload.buildJobId(), payload.buildTool(), payload.dockerfilePath());
+            String effectiveDockerfile = payload.buildPlan() != null
+                    ? payload.buildPlan().dockerfilePath()
+                    : payload.dockerfilePath();
+            log.info("Received BuildRequestedEvent deployment={} buildJobId={} tool={} mode={} appRoot={} dockerfile={}",
+                    payload.deploymentId(),
+                    payload.buildJobId(),
+                    payload.buildTool(),
+                    payload.buildPlan() != null ? payload.buildPlan().mode() : "LEGACY",
+                    payload.buildPlan() != null ? payload.buildPlan().appRoot() : ".",
+                    effectiveDockerfile);
             buildService.triggerBuild(
                     payload.buildJobId(),
                     payload.deploymentId(),
                     payload.stageExecutionId(),
                     payload.projectId(),
                     payload.commitHash(),
-                    payload.dockerfilePath(),
+                    effectiveDockerfile,
                     payload.buildTool()
             );
         }
