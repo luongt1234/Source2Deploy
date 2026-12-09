@@ -73,3 +73,22 @@ security:
 service:
   openapi:
     description: Source Code Analysis and Configuration Generation Microservice
+
+analyzer:
+  worker:
+    id: ${ANALYZER_WORKER_ID:}
+    lease-seconds: ${ANALYZER_LEASE_SECONDS:300}
+    max-storage-retries: ${ANALYZER_MAX_STORAGE_RETRIES:2}
+  storage:
+    local-root: ${ANALYZER_LOCAL_STORAGE_ROOT:}
+    max-entries: ${ANALYZER_ARCHIVE_MAX_ENTRIES:10000}
+    max-file-bytes: ${ANALYZER_ARCHIVE_MAX_FILE_BYTES:20971520}
+    max-total-bytes: ${ANALYZER_ARCHIVE_MAX_TOTAL_BYTES:209715200}
+    s3:
+      endpoint: ${STORAGE_S3_ENDPOINT:http://localhost:9000}
+      region: ${STORAGE_S3_REGION:us-east-1}
+      bucket: ${STORAGE_S3_BUCKET:source2deploy-snapshots}
+      prefix: ${STORAGE_S3_PREFIX:}
+      access-key: ${STORAGE_S3_ACCESS_KEY:minioadmin}
+      secret-key: ${STORAGE_S3_SECRET_KEY:minioadmin}
+      path-style-access: ${STORAGE_S3_PATH_STYLE:true}

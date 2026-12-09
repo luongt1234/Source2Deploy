@@ -1,132 +1,65 @@
-# Kế hoạch triển khai `analyzer-service` (Source Code Analysis & Build Configuration Generator)
+# Kế hoạch triển khai analyzer-service
 
-Tài liệu này mô tả kiến trúc, các luồng xử lý, quy tắc nhận diện tech stack và lộ trình triển khai hoàn chỉnh cho **`analyzer-service`** (cổng `8083`, DB `analyzer_db`) trong nền tảng **Source2Deploy**.
+**Nhánh** `feat/analyzer-service` · **Baseline** `c7a403f` · **Service** cổng 8083, database `analyzer_db`.
 
----
+Mục tiêu nghiệm thu là build worker nhận được hướng dẫn build đúng cho **một ứng dụng trong một snapshot bất biến**. Một kết quả nhận diện lưu trong analyzer DB mới chứng minh được một phần của luồng này.
 
-## 1. Mục tiêu & Vai trò trong Pipeline
+## Phase 0 — Chốt đầu vào, đầu ra và tương thích
 
-`analyzer-service` là worker bước 2 (`SOURCE_ANALYSIS`) sau `source-service` và trước `build-service`:
+### Snapshot đầu vào
 
-- Nhận lệnh `AnalysisRequestedEvent` từ `deployment-service` trên topic `analysis.events` (chứa `commandId`, `deploymentId`, `stageExecutionId`, `sourceSnapshotId`, `storagePath`).
-- Tải và giải nén gói mã nguồn `.tar.gz` từ **MinIO / AWS S3** (hoặc thư mục local khi dev/test).
-- Phân tích cây thư mục thật để phát hiện: **ngôn ngữ**, **framework**, **runtime version**, **build tool**, **cổng ứng dụng (`port`)**, **đường dẫn `Dockerfile`** (nếu có sẵn) hoặc sinh **`BuildConfiguration`** để `build-service` tự tạo Dockerfile.
-- Lưu kết quả vào `analyzer_db` (idempotent theo `commandId`) và trả `AnalysisCompletedEvent` hoặc `AnalysisFailedEvent` kèm `stageExecutionId` về cho `deployment-service`.
+Ở baseline, [source-service](../../source-service/src/main/java/com/source2deploy/sourceservice/application/service/SourceApplicationService.java) tạo chuỗi `/workspaces/{projectId}/{snapshotId}` rồi đánh dấu snapshot sẵn sàng. Compose chưa có MinIO hay workspace dùng chung cho hai service. [AnalysisRequestedEvent](../../shared/event-contracts/src/main/java/com/source2deploy/event/analysis/AnalysisRequestedEvent.java) đã có `commandId`, `deploymentId`, `stageExecutionId`, `projectId`, `sourceSnapshotId`, `commitHash` và `storagePath`. Consumer hiện chưa truyền đủ các trường này xuống use case.
 
----
+- Source chịu trách nhiệm tạo artifact từ commit đã resolve, lưu xong mới phát sự kiện sẵn sàng. Mỗi snapshot có một vị trí bất biến. Cấu trúc đề xuất cho object storage là `s3://<bucket>/<projectId>/<snapshotId>.tar.gz`, với nội dung repo nằm ngay tại gốc archive.
+- Dev có thể dùng thư mục snapshot trên volume riêng: source ghi, analyzer mount chỉ đọc ở đường dẫn đã thống nhất. Cấu hình root/bucket, endpoint, region và quyền đọc theo môi trường khi triển khai adapter. Kiểm tra snapshot thuộc project và revision yêu cầu; kết quả phân tích ghi lại đúng cặp snapshot/commit.
+- Có thể triển khai detector từ fixture thật trên đĩa ngay. Đầu việc sản xuất snapshot thuộc source-service và phải được tích hợp hoặc bàn giao rõ trước khi nghiệm thu liên service.
 
-## 2. Sơ đồ luồng xử lý
+### Kết quả đầu ra và đường đi đến build
 
-### 2.1. Luồng giao tiếp với Orchestrator & Storage
+Bổ sung DTO có phiên bản `buildPlan` vào shared event contracts. Giữ domain model của analyzer trong module riêng. Cả hai dạng dưới đây mang `schemaVersion`, `sourceSnapshotId`, `appRoot`, `buildContext` và `targetPort`. Các đường dẫn đều tương đối so với gốc snapshot; `.` là gốc.
 
-```mermaid
-sequenceDiagram
-    autonumber
-    participant DeployOrch as "deployment-service"
-    participant Kafka as "Apache Kafka (analysis.events)"
-    participant Analyzer as "analyzer-service"
-    participant Storage as "MinIO / AWS S3"
-    participant DB as "PostgreSQL (analyzer_db)"
+| Dạng | Nội dung và hành vi của build |
+|---|---|
+| `EXISTING_DOCKERFILE` | Yêu cầu `dockerfilePath` trỏ đến file thực trong snapshot và build context đã chọn. Ví dụ app ở `api/`, Dockerfile ở `api/docker/Dockerfile`, context là `api/`. |
+| `GENERATED_CONFIG` | Yêu cầu `buildConfiguration` chứa base image, build command, run command, target port và build args. Build worker dựng Dockerfile trong workspace của job từ cấu hình này. Nếu thiếu thông tin thiết yếu để tạo cấu hình, trả lỗi có nguyên nhân. |
 
-    DeployOrch->>Kafka: "Publish AnalysisRequestedEvent (commandId, deploymentId, stageExecutionId, storagePath)"
-    Kafka->>Analyzer: "Consume AnalysisRequestedEvent"
-    Analyzer->>DB: "Kiểm tra AnalysisJob theo commandId (Idempotency)"
+Chiều dữ liệu cần sửa là **analyzer → AnalysisCompletedEvent → deployment context → BuildRequestedEvent → build worker**. Lưu nguyên plan đã chọn cùng deployment để restart vẫn gửi lại đúng nội dung. Hiện [AnalysisCompletedEvent](../../shared/event-contracts/src/main/java/com/source2deploy/event/analysis/AnalysisCompletedEvent.java) và [BuildRequestedEvent](../../shared/event-contracts/src/main/java/com/source2deploy/event/build/BuildRequestedEvent.java) chỉ có các field build rời rạc; [Deployment](../../deployment-service/src/main/java/com/source2deploy/deploymentservice/domain/model/Deployment.java) tự điền `Dockerfile` khi path trống. Loại bỏ fallback đó trên luồng có plan. Triển khai reader ở deployment và build trước khi bật writer mới; giữ đọc event cũ theo quy ước cũ. Thử deserialize cả hai phiên bản và kiểm tra payload tại consumer cuối.
 
-    alt "Đã xử lý trước đó"
-        Analyzer->>Kafka: "Phát lại kết quả đã commit (Completed / Failed)"
-    else "Lệnh mới"
-        Analyzer->>DB: "Lưu AnalysisJob (status = ANALYZING)"
-        Analyzer->>Storage: "Tải archive .tar.gz theo storagePath"
-        Analyzer->>Analyzer: "Giải nén an toàn (chống Tar Slip) & chạy StackDetectors"
+### API thủ công
 
-        alt "Phân tích thành công"
-            Analyzer->>DB: "Lưu AnalysisResult + BuildConfiguration (COMPLETED)"
-            Analyzer->>Kafka: "Publish AnalysisCompletedEvent (join ack)"
-        else "Lỗi tải / giải nén / không hỗ trợ"
-            Analyzer->>DB: "Lưu errorCode + errorMessage (FAILED)"
-            Analyzer->>Kafka: "Publish AnalysisFailedEvent (join ack)"
-        end
+[Controller hiện tại](../../analyzer-service/src/main/java/com/source2deploy/analyzerservice/presentation/controller/AnalysisJobController.java) có GET theo job ID và POST trigger với repo URL, project và deployment ID. Luồng mới nhận `projectId`, `sourceSnapshotId` và `appRoot` tùy chọn. Backend lấy vị trí artifact từ metadata tin cậy của source sau khi kiểm tra quyền trên project. Job thủ công lưu kết quả để tra cứu và không phát event chuyển stage cho orchestrator; chỉ lệnh pipeline mang execution ID mới được phát kết quả workflow.
 
-        Analyzer->>Analyzer: "Dọn dẹp thư mục tạm (finally)"
-    end
-```
+Giữ các route và hình dạng response v1 cho client hiện có. Với request cũ chỉ có repo URL, adapter yêu cầu source tạo snapshot rồi dùng luồng đọc chung; theo dõi dependency này cùng Phase 0. Nếu chuyển sang envelope `ApiResponse`, đưa vào phiên bản API mới hoặc thực hiện cutover đã thống nhất với caller. Có test riêng cho cả hai kiểu request, quyền truy cập chéo project và response GET v1.
 
-### 2.2. Luồng nhận diện Project & Tech Stack bên trong `analyzer-service`
+## Phase 1 — Domain, schema và vòng đời job
 
-Thay vì kiểm tra cứng từng file cấu hình (`if (pom.xml) ... else if (package.json) ...`), hệ thống tách thành **3 lớp độc lập**:
-1. **`RepositoryScanner`** quét cây thư mục **1 lần duy nhất** ra `RepositoryIndex` (danh sách file, thống kê đuôi mở rộng `.java`/`.ts`/`.py`..., cấu trúc thư mục, file cấu hình, Dockerfile).
-2. **Các class `ProjectTypeDetector` độc lập** (`JavaProjectDetector`, `NodeProjectDetector`, `PythonProjectDetector`,...) tự chấm điểm tin cậy (`confidenceScore` 0–100) dựa trên **nhiều nhóm tín hiệu** (file cấu hình + cấu trúc thư mục + mã nguồn/entry point).
-3. **`StackMetadataExtractor` & `BuildConfigurationGenerator`** đào sâu chi tiết (framework, runtime version, build tool, port, `BuildConfiguration`) cho loại project thắng cuộc.
+Dependency `service-base` và việc kế thừa `BaseJpaEntity` đã có trên nhánh. Tái sử dụng validation, exception handling và cấu hình OpenAPI hiện hành. Tập trung migration Flyway `V2__extend_analysis_jobs.sql` vào dữ liệu cần lưu.
 
-```mermaid
-flowchart TD
-    Start(["Thư mục mã nguồn đã giải nén"]) --> Scan["1. RepositoryScanner<br/>Quét 1 lần ra RepositoryIndex (file list, extension counts, cấu trúc)"]
-    Scan --> CheckEmpty{"Thư mục rỗng?"}
-    CheckEmpty -->|Có| FailEmpty["FAILED: EMPTY_REPOSITORY"]
-    CheckEmpty -->|Không| Docker["2. DockerfileInspector<br/>Tìm Dockerfile & parse EXPOSE port"]
+| Nhóm | Dữ liệu cần lưu và quy tắc |
+|---|---|
+| Danh tính | Dùng khóa chính job làm `commandId` của pipeline. Lưu nguồn yêu cầu, project, snapshot, commit, deployment, stage execution, storage path và appRoot được yêu cầu. Job thủ công được phép thiếu deployment/stage; cập nhật cả ràng buộc `deployment_id NOT NULL` của V1 và constructor domain tương ứng. |
+| Trạng thái | Map enum theo tên, giữ đọc các giá trị V1. Job đang chạy lưu chủ sở hữu, thời hạn lease và token lần claim. Chỉ chủ sở hữu còn hiệu lực được commit kết quả. |
+| Kết quả | Giữ các cột V1 phục vụ đọc cũ. Lưu thêm JSON có phiên bản cho buildPlan, appRoot đã chọn, confidenceScore, signals, warnings và danh sách candidate khi mơ hồ. Lưu mã lỗi, thông báo an toàn và thời điểm kết thúc. |
+| Replay | Lưu ID và nội dung kết quả terminal đủ để dựng lại cùng event, gồm stage execution gốc. Field mới nullable cho dữ liệu V1 chưa từng có metadata; bản ghi lịch sử thiếu liên kết stage chỉ phục vụ tra cứu khi không xác định được workflow. |
 
-    Docker --> Detectors["3. Chạy song song/tuần tự các ProjectTypeDetector độc lập"]
-    Detectors --> JavaD["JavaProjectDetector<br/>(pom/gradle + src/main/java + *.java + @SpringBootApplication)"]
-    Detectors --> NodeD["NodeProjectDetector<br/>(package.json/tsconfig + *.ts/*.js + entry/config)"]
-    Detectors --> PyD["PythonProjectDetector<br/>(pyproject/requirements + *.py + manage.py/FastAPI/Flask)"]
-    Detectors --> CustomD["CustomDockerDetector<br/>(chỉ có Dockerfile)"]
+**Khi nhận lệnh**, claim bằng thao tác DB nguyên tử theo command ID. Đối chiếu project, snapshot, execution và tham số yêu cầu trước khi dùng lại row. Cùng ID nhưng khác nội dung là lỗi contract. Transaction claim và transaction lưu kết quả ngắn; download, scan và gửi Kafka chạy bên ngoài.
 
-    JavaD --> Resolver["4. ProjectTypeResolver<br/>Chọn candidate có confidenceScore cao nhất & ghi nhận cảnh báo monorepo"]
-    NodeD --> Resolver
-    PyD --> Resolver
-    CustomD --> Resolver
+1. **Lệnh mới:** lưu `ANALYZING` và lease, sau đó đọc artifact và phân tích.
+2. **Đang chạy:** nếu lease còn hạn, trì hoãn giao lại có backoff. Nếu hết hạn, claim lại nguyên tử và tiếp tục trên cùng job ID. Gia hạn cho job dài và kiểm tra token khi ghi kết quả để worker cũ không ghi đè.
+3. **Đã terminal:** phát lại đúng kết quả đã commit với event ID cũ; bỏ qua download và detector.
+4. **Publish:** commit `COMPLETED` hoặc `FAILED` trước, đợi Kafka ack rồi mới xác nhận input offset. Nếu broker lỗi sau commit, retry bước giao kết quả; giữ nguyên trạng thái terminal. Lỗi storage tạm thời có retry giới hạn; archive sai định dạng hoặc stack không hỗ trợ tạo kết quả nghiệp vụ `FAILED`. Lệnh hỏng cấu trúc đi `analysis.events.DLT`; kiểm tra giao DLT thành công trước khi bỏ qua record. Bảo đảm command chưa hoàn tất còn đường xử lý lại sau khi lease hết hạn.
 
-    Resolver -->|Không đạt ngưỡng| FailUnsupported["FAILED: UNSUPPORTED_STACK"]
-    Resolver -->|Đã xác định loại project| Extractor["5. StackMetadataExtractor theo ngôn ngữ<br/>Trích xuất framework, runtime version, buildTool, port"]
-    Extractor --> GenConfig["6. BuildConfigurationGenerator<br/>Ưu tiên port: EXPOSE -> app config -> framework default"]
-    GenConfig --> Output(["Trả AnalysisResult + BuildConfiguration + confidenceScore + signals"])
-```
+## Phase 2 — Đọc artifact và quản lý workspace
 
----
+Định nghĩa `SourceArtifactReaderPort.open(snapshotRef)` trả về handle `AutoCloseable` có `root()`. Dùng try-with-resources. Adapter local trả workspace mượn, đóng handle giữ nguyên dữ liệu; adapter S3 tạo thư mục tạm riêng cho mỗi lần claim và dọn cả khi mở/giải nén thất bại.
 
-## 3. Thiết kế Schema (`V2__extend_analysis_jobs.sql`) & Domain Model
+- Với local, giới hạn đường dẫn thực trong root cấu hình, từ chối liên kết dẫn ra ngoài root và quét ở chế độ chỉ đọc. Với S3/MinIO, giới hạn bucket/prefix mà worker được phép đọc. Dùng AWS SDK S3 và Commons Compress, khai báo phiên bản dependency phù hợp với parent POM.
+- Giải nén theo stream vào thư mục mới. Chỉ nhận file thường và thư mục, từ chối đường dẫn tuyệt đối, entry thoát root, symlink, hard link và special file. Giới hạn số entry, kích thước từng file và tổng byte thực đọc sau giải nén (điểm khởi đầu đề xuất 200 MiB). Áp dụng budget đọc cho scanner local.
+- Chỉ phân tích tĩnh. Dùng parser dữ liệu với giới hạn kích thước và tắt phân giải external entity khi đọc XML. Giữ quyền thực thi build ở build worker.
 
-### 3.1. Migration Flyway `V2__extend_analysis_jobs.sql`
+## Phase 3 — Nhận diện ứng dụng và sinh cấu hình
 
-Bổ sung vào bảng `analysis_jobs` (giữ tương thích dữ liệu V1):
-
-```sql
-ALTER TABLE analysis_jobs
-    ADD COLUMN IF NOT EXISTS source_snapshot_id UUID,
-    ADD COLUMN IF NOT EXISTS stage_execution_id UUID,
-    ADD COLUMN IF NOT EXISTS storage_path VARCHAR(512),
-    ADD COLUMN IF NOT EXISTS has_existing_dockerfile BOOLEAN NOT NULL DEFAULT FALSE,
-    ADD COLUMN IF NOT EXISTS build_configuration TEXT,
-    ADD COLUMN IF NOT EXISTS error_code VARCHAR(100),
-    ADD COLUMN IF NOT EXISTS error_message TEXT;
-
-CREATE INDEX IF NOT EXISTS idx_analysis_jobs_project_id ON analysis_jobs(project_id);
-CREATE INDEX IF NOT EXISTS idx_analysis_jobs_snapshot_id ON analysis_jobs(source_snapshot_id)
-    WHERE source_snapshot_id IS NOT NULL;
-```
-
-### 3.2. Domain Model cập nhật (`domain/model/`)
-- **`AnalysisStatus` (Enum):** `PENDING`, `ANALYZING`, `COMPLETED`, `FAILED` (thay thế `String status`).
-- **`AnalysisJob` (Aggregate Root):**
-  - Bổ sung `sourceSnapshotId`, `stageExecutionId`, `storagePath`, `hasExistingDockerfile`, `buildConfiguration` (`BuildConfiguration`), `errorCode`, `errorMessage`.
-  - Cập nhật `complete(AnalysisResult result, BuildConfiguration buildConfig, boolean hasExistingDockerfile)` và `fail(String errorCode, String errorMessage)` để lưu đầy đủ nguyên nhân lỗi.
-- **`BuildConfiguration` (đã có sẵn, đưa vào sử dụng thật):**
-  - `baseImage`, `buildCommand`, `runCommand`, `targetPort`, `buildArgs` (serialize dạng JSON vào cột `build_configuration`).
-
----
-
-## 4. Thiết kế đa tín hiệu cho từng `ProjectTypeDetector`
-
-Mỗi class nhận diện cài đặt interface:
-
-```java
-public interface ProjectTypeDetector {
-    String language();
-    Optional<DetectionCandidate> detect(RepositoryIndex index);
-}
-```
-
-### Ma trận chấm điểm đa tín hiệu (không phụ thuộc duy nhất vào file cấu hình)
+`RepositoryScanner` duyệt cây một lần thành `RepositoryIndex`, bỏ qua `.git`, `node_modules`, `target`, `dist` và thư mục môi trường ảo. Tách các ứng dụng ứng viên theo root của manifest, Dockerfile hoặc entry point; detector chỉ dùng tín hiệu thuộc appRoot tương ứng. Module con có manifest riêng cần được xét riêng. Tách thư viện/module tổng hợp khỏi candidate deployable bằng dấu hiệu entry point, start command hoặc Dockerfile.
 
 | Class Detector | Tín hiệu Cấu hình (Build/Config) | Tín hiệu Cấu trúc thư mục | Tín hiệu Mã nguồn / Entry Point | Port mặc định |
 |---|---|---|---|---|
@@ -135,65 +68,32 @@ public interface ProjectTypeDetector {
 | **`PythonProjectDetector`** | `pyproject.toml`, `requirements.txt`, `Pipfile`, `setup.py`, `poetry.lock` | `app/`, `src/` | Đuôi `.py`, `manage.py`, `wsgi.py`, `asgi.py`, import `FastAPI`/`Flask`/`Django` | `8000` (Flask: `5000`) |
 | **`DockerfileInspector`** | `Dockerfile`, `docker/Dockerfile` | Bất kỳ vị trí cấu hình nào | Parse `EXPOSE <port>`, `FROM <baseImage>` | Ưu tiên port từ `EXPOSE` |
 
-> **Lợi ích:**
-> - **Mở rộng dễ (Open/Closed Principle):** Sau này thêm Go, .NET hay Rust chỉ cần viết thêm 1 class `GoProjectDetector` / `DotNetProjectDetector` mà không sửa code cũ.
-> - **Xử lý được repo thiếu file cấu hình hoặc monorepo:** Repo chỉ có file `.java`/`.py` vẫn nhận diện được (với `confidenceScore` thấp hơn và ghi cảnh báo); repo có cả backend Java + frontend Node sẽ ghi nhận cả 2 tín hiệu và chọn chính xác theo điểm số.
+Điểm khởi đầu đề xuất cho mỗi cặp appRoot/stack: manifest phù hợp +40, entry point hoặc start command +40, cấu trúc/mã nguồn phù hợp +20 (mỗi nhóm tính một lần). Ngưỡng nhận diện là 60/100. Dockerfile có sẵn tạo candidate custom ngay cả khi chưa nhận diện được ngôn ngữ. Ghi đường dẫn làm chứng cứ cho mỗi tín hiệu. Phân biệt *nhận diện được ngôn ngữ* với *đủ dữ liệu để build và chạy*.
 
-### Quy tắc an toàn khi đọc & giải nén mã nguồn
-- **Chống Tar Slip / Path Traversal:** Mọi entry trong `.tar.gz` phải kiểm tra `entryPath.normalize().startsWith(extractRoot.normalize())`, bỏ qua symlink (`entry.isSymbolicLink()`).
-- **Giới hạn tài nguyên:** Chặn giải nén vượt quá giới hạn dung lượng (VD: `maxExtractBytes = 200 MB`) và số lượng file tối đa (chống decompression bomb).
-- **Không thực thi mã người dùng:** `analyzer-service` chỉ **đọc tĩnh** (static file inspection — parse XML/JSON/text), tuyệt đối không chạy `mvn`, `npm` hay `python` trong quá trình phân tích.
+Nếu có `appRoot` trong lệnh, chỉ xét ứng dụng đã chọn; truyền field tùy chọn này từ request tạo deployment sang lệnh analyzer. Nếu chỉ một root đủ điều kiện, chọn root đó. Hai root deployable hoặc hai stack cùng điểm cao nhất trong một root thì trả `AMBIGUOUS_PROJECT` cùng candidate và tín hiệu; caller có thể gửi lệnh mới kèm lựa chọn. Với hòa stack trong cùng root, cần thêm lựa chọn stack hoặc Dockerfile rõ ràng. Dockerfile và stack đã nhận diện trong cùng root có thể dùng chung: Dockerfile quyết định build mode, detector cung cấp metadata.
 
----
+Extractor đọc runtime, framework, build tool và port từ ứng dụng đã chọn. Ưu tiên port hợp lệ trong Dockerfile của runtime stage, sau đó đến cấu hình ứng dụng và mặc định framework. Ghi warning khi phải dùng mặc định hoặc có nhiều cổng khả dĩ. Repo rỗng trả `EMPTY_REPOSITORY`; thiếu stack hỗ trợ trả `UNSUPPORTED_STACK`. Với generated config, chỉ hoàn tất nếu xác định được cách build/chạy; tránh đưa dev server thành mặc định production.
 
-## 5. Kế hoạch triển khai chi tiết theo Phase
+## Phase 4 — Tích hợp và kiểm chứng
 
-### Phase 1: Tích hợp `shared/service-base`, Domain, Schema V2 & DTO
-- [ ] Thêm dependency `com.source2deploy:service-base` vào `analyzer-service/pom.xml` để tái sử dụng `ApiResponse`, `ErrorResponse`, `BaseGlobalExceptionHandler`, `BaseJpaEntity`, `ResourceNotFoundException`, `TransactionPort`, `@CurrentUser` và default `OpenAPI` (xóa `OpenApiConfig` lặp).
-- [ ] Thêm enum `AnalysisStatus`, mở rộng `AnalysisJob` (`sourceSnapshotId`, `stageExecutionId`, `storagePath`, `hasExistingDockerfile`, `buildConfiguration`, `confidenceScore`, `errorCode`, `errorMessage`).
-- [ ] Tạo `V2__extend_analysis_jobs.sql`, cập nhật `AnalysisJobJpaEntity` (kế thừa `BaseJpaEntity`) và `AnalysisJobPersistenceAdapter` (serialize/deserialize `BuildConfiguration` bằng `ObjectMapper`).
-- [ ] Chuẩn hóa tầng Presentation: tạo `TriggerAnalysisRequest` (`@Valid`), `AnalysisJobResponse` trả về bọc trong `ApiResponse` dùng chung từ `service-base`.
+Đổi tên consumer theo lệnh `AnalysisRequestedEvent`; chuyển đủ snapshot, commit, storage path, execution và lựa chọn ứng dụng vào use case. Đưa reader, detector, persistence và publisher vào luồng Kafka và REST theo quy tắc ở trên.
 
-### Phase 2: Đọc Artifact từ MinIO / AWS S3 (`SourceArtifactReaderPort`)
-- [ ] Thêm `software.amazon.awssdk:s3` và `org.apache.commons:commons-compress` vào `analyzer-service/pom.xml`.
-- [ ] Tạo output port `SourceArtifactReaderPort` (`Path extractSource(String storagePath)`).
-- [ ] Implement `S3SourceArtifactReader` hỗ trợ:
-  - `s3://<bucket>/<key>` $\rightarrow$ tải `.tar.gz` từ MinIO/AWS S3 bằng `S3Client` (dùng chung cấu hình `storage.s3.*` như `source-service`) và giải nén an toàn chống Tar Slip.
-  - Đường dẫn local (cho dev/unit test hoặc workspace mount).
-- [ ] Cập nhật `analyzer-service/src/main/resources/application.yml` và `docker-compose.yml` với biến `STORAGE_S3_*`.
+| Bài kiểm tra | Bằng chứng nghiệm thu |
+|---|---|
+| Detector và monorepo | Fixture Maven/Spring Boot Java 21 port 9090; Gradle với `docker/Dockerfile` port 8085; Next.js với pnpm và Node 20; FastAPI; Dockerfile-only; repo rỗng. Repo Java + Node báo hai candidate, chọn appRoot trả đúng context. Thứ tự duyệt file khác nhau vẫn cho cùng kết quả. |
+| Storage | Cùng snapshot từ local fixture và object storage cho cùng kết quả. Sau thành công hoặc lỗi, fixture local vẫn còn, temp riêng được dọn. Archive thoát root, chứa link hoặc vượt quota bị từ chối. |
+| PostgreSQL | Dùng Testcontainers chạy V1 có dữ liệu rồi migrate V2, Hibernate validate; đọc lại job lịch sử và job mới. So sánh nguyên buildPlan, warnings, score, signals và execution ID sau restart. |
+| Kafka và phục hồi | Broker thật. Dừng worker sau claim, chạy hai replica nhận cùng command ID, ngắt publish sau DB commit rồi phục hồi. Đối chiếu một kết quả nghiệp vụ, cùng terminal event ID khi phát lại và một lần chuyển stage ở orchestrator. |
+| Contract và REST | Event cũ còn đọc được. POST thủ công phân tích đúng snapshot thuộc project, GET tương thích và không mở build. Pipeline event sai execution không làm deployment đi tiếp. |
+| End-to-end | Cho **source tạo hai snapshot**: một có Dockerfile, một cần generated config. Qua analyzer và deployment tới build worker, đối chiếu snapshot/commit, appRoot, context, mode, port và path/config tại **đầu nhận build**. Lưu job ID, deployment ID và kết quả đối chiếu cho từng trường hợp. |
 
-### Phase 3: Bộ Detector đa tín hiệu & Metadata Extractor
-- [ ] Tạo `RepositoryScanner` và `RepositoryIndex` (quét cây thư mục 1 lần, bỏ qua `.git`/`node_modules`/`target`/`dist`, thống kê extension & file cấu hình).
-- [ ] Tạo interface `ProjectTypeDetector` (`Optional<DetectionCandidate> detect(RepositoryIndex index)`) và `ProjectTypeResolver` (chọn candidate điểm cao nhất, phát hiện cảnh báo monorepo).
-- [ ] Implement các class nhận diện độc lập:
-  - `JavaProjectDetector` + `JavaMetadataExtractor` (Maven/Gradle, Java version, Spring Boot, `server.port`).
-  - `NodeProjectDetector` + `NodeMetadataExtractor` (`package.json`, `tsconfig.json`, lockfile, Next/Nest/Express/Vite).
-  - `PythonProjectDetector` + `PythonMetadataExtractor` (`pyproject.toml`/`requirements.txt`, `manage.py`, FastAPI/Django/Flask).
-  - `DockerfileInspector` (`Dockerfile`, `EXPOSE <port>`).
-  - `BuildConfigurationGenerator` + `CompositeCodeAnalyzer`.
-- [ ] Cập nhật `AnalysisApplicationService`: thay toàn bộ logic hardcode bằng gọi `SourceArtifactReaderPort` $\rightarrow$ `CompositeCodeAnalyzer`, bọc `try/catch/finally` để dọn thư mục tạm và gọi `fail(...)` + `publishAnalysisFailed(...)` khi lỗi.
+**Thứ tự giao PR:** PR 1 chốt Phase 0, domain/schema tối thiểu và contract test cho một fixture đi đến build. PR 2 hoàn thiện reader và các detector. PR 3 hoàn thiện claim/replay, tích hợp worker và chạy nghiệm thu xuyên service. Khi source thật còn thiếu, báo riêng kết quả fixture và dependency chưa hoàn tất.
 
-### Phase 4: Chuẩn hóa Kafka Consumer / Producer
-- [ ] Đổi tên `DeploymentStartedConsumer` $\rightarrow$ `AnalysisRequestedConsumer`, truyền đầy đủ `payload.storagePath()` vào `AnalysisApplicationService`.
-- [ ] Trong `KafkaAnalysisEventPublisher`, dùng `.join()` khi gửi `AnalysisCompletedEvent` / `AnalysisFailedEvent` để đảm bảo broker xác nhận trước khi commit offset.
-- [ ] Bổ sung `KafkaErrorHandlingConfig` (`DefaultErrorHandler` + `DeadLetterPublishingRecoverer` sang `analysis.events.DLT`).
-
-### Phase 5: Kiểm thử (Unit & Integration Tests)
-- [ ] **Unit test các Detector** (dùng `@TempDir` tạo fixture thật trên disk):
-  - Maven + Spring Boot (`java.version = 21`, `server.port = 9090`).
-  - Gradle + Spring Boot + custom `docker/Dockerfile` (`EXPOSE 8085`).
-  - Node.js + Next.js (`pnpm-lock.yaml`, `engines.node = 20`).
-  - Python + FastAPI (`requirements.txt`).
-  - Repo rỗng / không nhận diện được stack $\rightarrow$ `FAILED` + `AnalysisFailedEvent`.
-  - Archive chứa đường dẫn độc hại `../../etc/passwd` $\rightarrow$ chặn Tar Slip.
-- [ ] **Integration Test PostgreSQL:** Thêm `analyzer-service/src/test/resources/docker-java.properties` (`api.version=1.44`) + `AnalysisPersistenceIntegrationTest` kiểm tra Flyway `V1 + V2`, Hibernate `validate`, idempotency theo `commandId` và đọc/ghi `BuildConfiguration`.
-
----
-
-## 6. Lệnh kiểm chứng sau khi triển khai
+Chạy các lệnh sau từ gốc repo và ghi lại test đã chạy, test bị skip cùng nguyên nhân. Compose config chỉ xác minh cấu hình.
 
 ```powershell
 mvn -B -pl analyzer-service -am test
-mvn -B -pl shared/event-contracts,source-service,analyzer-service,build-service,deployment-service -am test
+mvn -B -pl shared/event-contracts,source-service,analyzer-service,build-service,deployment-service -am verify
 docker compose config -q
+git diff --check
 ```
