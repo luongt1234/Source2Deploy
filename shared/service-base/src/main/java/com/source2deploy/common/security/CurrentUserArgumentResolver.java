@@ -1,6 +1,7 @@
 package com.source2deploy.common.security;
 
 import com.source2deploy.common.exception.UnauthorizedException;
+import com.source2deploy.common.i18n.CommonMessageCode;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.core.MethodParameter;
 import org.springframework.web.bind.support.WebDataBinderFactory;
@@ -31,7 +32,7 @@ public class CurrentUserArgumentResolver implements HandlerMethodArgumentResolve
         UserPrincipal principal = principalResolver.resolve(request);
         CurrentUser annotation = parameter.getParameterAnnotation(CurrentUser.class);
         if (annotation != null && annotation.required() && !principal.authenticated()) {
-            throw new UnauthorizedException("Authentication is required");
+            throw new UnauthorizedException(CommonMessageCode.UNAUTHORIZED);
         }
         return principal;
     }

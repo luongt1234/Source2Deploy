@@ -8,6 +8,7 @@ import com.source2deploy.deploymentservice.application.dto.DeploymentDto;
 import com.source2deploy.deploymentservice.application.port.input.CancelDeploymentUseCase;
 import com.source2deploy.deploymentservice.application.port.input.CreateDeploymentUseCase;
 import com.source2deploy.deploymentservice.application.port.input.GetDeploymentUseCase;
+import com.source2deploy.deploymentservice.domain.exception.DeploymentMessageCode;
 import com.source2deploy.deploymentservice.presentation.request.CreateDeploymentRequest;
 import com.source2deploy.deploymentservice.presentation.response.DeploymentResponse;
 import com.source2deploy.deploymentservice.presentation.response.DeploymentStageResponse;
@@ -60,16 +61,18 @@ public class DeploymentController {
 
         CreateDeploymentUseCase.CreateDeploymentResult result = createDeploymentUseCase.createOrReplayDeployment(command);
         HttpStatus status = result.created() ? HttpStatus.CREATED : HttpStatus.OK;
-        String message = result.created() ? "Deployment initiated" : "Deployment replayed from Idempotency-Key";
+        DeploymentMessageCode messageCode = result.created()
+                ? DeploymentMessageCode.DEPLOYMENT_INITIATED
+                : DeploymentMessageCode.DEPLOYMENT_REPLAYED;
         return ResponseEntity.status(status)
-                .body(ApiResponse.ok(DeploymentResponse.fromDto(result.deployment()), message));
+                .body(ApiResponse.ok(DeploymentResponse.fromDto(result.deployment()), messageCode));
     }
 
     @GetMapping("/{id}")
     @Operation(summary = "Get deployment by ID")
     public ResponseEntity<ApiResponse<DeploymentResponse>> getDeploymentById(@PathVariable UUID id) {
         DeploymentDto dto = getDeploymentUseCase.getDeploymentById(id);
-        return ResponseEntity.ok(ApiResponse.ok(DeploymentResponse.fromDto(dto)));
+        return ResponseEntity.ok(ApiResponse.ok(DeploymentResponse.fromDto(dto), DeploymentMessageCode.DEPLOYMENT_FETCHED));
     }
 
     @GetMapping("/{id}/stages")
@@ -79,14 +82,14 @@ public class DeploymentController {
         List<DeploymentStageResponse> stages = dto.stages().stream()
                 .map(DeploymentStageResponse::fromDto)
                 .toList();
-        return ResponseEntity.ok(ApiResponse.ok(stages));
+        return ResponseEntity.ok(ApiResponse.ok(stages, DeploymentMessageCode.DEPLOYMENT_STAGES_FETCHED));
     }
 
     @PostMapping("/{id}/cancel")
     @Operation(summary = "Cancel a running deployment")
     public ResponseEntity<ApiResponse<DeploymentResponse>> cancelDeployment(@PathVariable UUID id) {
         DeploymentDto dto = cancelDeploymentUseCase.cancelDeployment(id);
-        return ResponseEntity.ok(ApiResponse.ok(DeploymentResponse.fromDto(dto), "Deployment cancelled"));
+        return ResponseEntity.ok(ApiResponse.ok(DeploymentResponse.fromDto(dto), DeploymentMessageCode.DEPLOYMENT_CANCELLED));
     }
 
     private String resolvePrincipal(String userIdHeader, UserPrincipal currentUser) {

@@ -1,11 +1,12 @@
 package com.source2deploy.sourceservice.presentation.controller;
 
+import com.source2deploy.common.web.response.ApiResponse;
 import com.source2deploy.sourceservice.application.command.FetchSourceCommand;
 import com.source2deploy.sourceservice.application.dto.SourceDto;
 import com.source2deploy.sourceservice.application.port.input.FetchSourceUseCase;
 import com.source2deploy.sourceservice.application.port.input.GetSourceUseCase;
+import com.source2deploy.sourceservice.domain.exception.SourceMessageCode;
 import com.source2deploy.sourceservice.presentation.request.FetchSourceRequest;
-import com.source2deploy.common.web.response.ApiResponse;
 import com.source2deploy.sourceservice.presentation.response.SourceResponse;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -44,14 +45,14 @@ public class SourceController {
 
         SourceDto fetched = fetchSourceUseCase.fetchSource(command);
         return ResponseEntity.status(HttpStatus.CREATED)
-                .body(ApiResponse.ok(SourceResponse.fromDto(fetched), "Source snapshot fetched successfully"));
+                .body(ApiResponse.ok(SourceResponse.fromDto(fetched), SourceMessageCode.SOURCE_FETCHED));
     }
 
     @GetMapping("/{id}")
     @Operation(summary = "Get source snapshot by ID")
     public ResponseEntity<ApiResponse<SourceResponse>> getSourceById(@PathVariable UUID id) {
         SourceDto dto = getSourceUseCase.getSourceById(id);
-        return ResponseEntity.ok(ApiResponse.ok(SourceResponse.fromDto(dto)));
+        return ResponseEntity.ok(ApiResponse.ok(SourceResponse.fromDto(dto), SourceMessageCode.SOURCE_RETRIEVED));
     }
 
     @GetMapping("/project/{projectId}")
@@ -61,6 +62,6 @@ public class SourceController {
                 .stream()
                 .map(SourceResponse::fromDto)
                 .toList();
-        return ResponseEntity.ok(ApiResponse.ok(sources));
+        return ResponseEntity.ok(ApiResponse.ok(sources, SourceMessageCode.SOURCE_LIST_RETRIEVED));
     }
 }

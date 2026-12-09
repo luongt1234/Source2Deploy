@@ -6,6 +6,6 @@ import java.util.UUID;
 
 public class AnalysisJobNotFoundException extends ResourceNotFoundException {
     public AnalysisJobNotFoundException(UUID id) {
-        super("Analysis job", id);
+        super(AnalyzerMessageCode.ANALYSIS_JOB_NOT_FOUND, id);
     }
 }
