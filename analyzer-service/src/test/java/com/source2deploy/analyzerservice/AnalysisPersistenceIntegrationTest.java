@@ -199,5 +199,25 @@ class AnalysisPersistenceIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.id").value(commandId.toString()))
                 .andExpect(jsonPath("$.status").value("COMPLETED"));
+
+        // 7. Localized error responses (en vs vi) for 404 & 400
+        UUID missingId = UUID.randomUUID();
+        mockMvc.perform(get("/api/v1/analyzer/jobs/" + missingId).header("Accept-Language", "en"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("ANALYSIS_JOB_NOT_FOUND"))
+                .andExpect(jsonPath("$.message").value("Analysis job not found with id: " + missingId));
+
+        mockMvc.perform(get("/api/v1/analyzer/jobs/" + missingId).header("Accept-Language", "vi"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("ANALYSIS_JOB_NOT_FOUND"))
+                .andExpect(jsonPath("$.message").value("Không tìm thấy tác vụ phân tích với mã: " + missingId));
+
+        mockMvc.perform(post("/api/v1/analyzer/jobs/trigger")
+                        .header("Accept-Language", "vi")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("ANALYZER_FIELD_REQUIRED"))
+                .andExpect(jsonPath("$.message").value("Trường projectId không được để trống"));
     }
 }
