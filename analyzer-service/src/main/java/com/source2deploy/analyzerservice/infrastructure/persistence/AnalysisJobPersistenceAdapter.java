@@ -206,28 +206,23 @@ public class AnalysisJobPersistenceAdapter implements AnalysisJobRepository {
 
     private void verifyContractMatch(AnalysisJobJpaEntity existing, ClaimRequest request) {
         if (!Objects.equals(existing.getProjectId(), request.projectId())) {
-            throw new AnalysisContractMismatchException(
-                    "Command " + request.jobId() + " already exists for a different projectId");
+            throw new AnalysisContractMismatchException(request.jobId(), "projectId");
         }
         if (existing.getSourceSnapshotId() != null && request.sourceSnapshotId() != null
                 && !Objects.equals(existing.getSourceSnapshotId(), request.sourceSnapshotId())) {
-            throw new AnalysisContractMismatchException(
-                    "Command " + request.jobId() + " already exists for a different sourceSnapshotId");
+            throw new AnalysisContractMismatchException(request.jobId(), "sourceSnapshotId");
         }
         if (existing.getStageExecutionId() != null && request.stageExecutionId() != null
                 && !Objects.equals(existing.getStageExecutionId(), request.stageExecutionId())) {
-            throw new AnalysisContractMismatchException(
-                    "Command " + request.jobId() + " already exists for a different stageExecutionId");
+            throw new AnalysisContractMismatchException(request.jobId(), "stageExecutionId");
         }
         if (existing.getStoragePath() != null && request.storagePath() != null
                 && !Objects.equals(existing.getStoragePath(), request.storagePath())) {
-            throw new AnalysisContractMismatchException(
-                    "Command " + request.jobId() + " already exists for a different storagePath");
+            throw new AnalysisContractMismatchException(request.jobId(), "storagePath");
         }
         if (existing.getRequestedAppRoot() != null && request.requestedAppRoot() != null
                 && !Objects.equals(existing.getRequestedAppRoot(), request.requestedAppRoot())) {
-            throw new AnalysisContractMismatchException(
-                    "Command " + request.jobId() + " already exists for a different requestedAppRoot");
+            throw new AnalysisContractMismatchException(request.jobId(), "requestedAppRoot");
         }
     }
 

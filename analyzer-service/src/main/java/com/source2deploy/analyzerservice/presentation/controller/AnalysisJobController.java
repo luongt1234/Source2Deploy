@@ -1,7 +1,9 @@
 package com.source2deploy.analyzerservice.presentation.controller;
 
 import com.source2deploy.analyzerservice.application.service.AnalysisApplicationService;
+import com.source2deploy.analyzerservice.domain.exception.AnalyzerMessageCode;
 import com.source2deploy.analyzerservice.domain.model.AnalysisJob;
+import com.source2deploy.common.exception.BadRequestException;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.http.ResponseEntity;
@@ -32,8 +34,8 @@ public class AnalysisJobController {
             description = "Analyzes an immutable snapshot for inspection without advancing deployment workflow stages")
     public ResponseEntity<AnalysisJob> triggerAnalysis(@RequestBody Map<String, String> request) {
         UUID projectId = parseRequiredUuid(request.get("projectId"), "projectId");
-        UUID deploymentId = parseOptionalUuid(request.get("deploymentId"));
-        UUID sourceSnapshotId = parseOptionalUuid(request.get("sourceSnapshotId"));
+        UUID deploymentId = parseOptionalUuid(request.get("deploymentId"), "deploymentId");
+        UUID sourceSnapshotId = parseOptionalUuid(request.get("sourceSnapshotId"), "sourceSnapshotId");
         String repositoryUrl = request.get("repositoryUrl");
         String branch = request.get("branch");
         String commitHash = request.get("commitHash");
@@ -55,15 +57,23 @@ public class AnalysisJobController {
 
     private UUID parseRequiredUuid(String value, String fieldName) {
         if (value == null || value.isBlank()) {
-            throw new IllegalArgumentException(fieldName + " is required");
+            throw new BadRequestException(AnalyzerMessageCode.FIELD_REQUIRED, fieldName);
         }
-        return UUID.fromString(value.trim());
+        return parseUuid(value, fieldName);
     }
 
-    private UUID parseOptionalUuid(String value) {
+    private UUID parseOptionalUuid(String value, String fieldName) {
         if (value == null || value.isBlank()) {
             return null;
         }
-        return UUID.fromString(value.trim());
+        return parseUuid(value, fieldName);
+    }
+
+    private UUID parseUuid(String value, String fieldName) {
+        try {
+            return UUID.fromString(value.trim());
+        } catch (IllegalArgumentException ex) {
+            throw new BadRequestException(AnalyzerMessageCode.INVALID_UUID, fieldName);
+        }
     }
 }

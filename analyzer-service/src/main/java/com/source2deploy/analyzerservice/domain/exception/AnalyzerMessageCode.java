@@ -5,6 +5,8 @@ import com.source2deploy.common.i18n.MessageCode;
 public enum AnalyzerMessageCode implements MessageCode {
     ANALYSIS_JOB_NOT_FOUND("ANALYSIS_JOB_NOT_FOUND", "analyzer.error.job_not_found"),
     ANALYSIS_CONTRACT_MISMATCH("ANALYSIS_CONTRACT_MISMATCH", "analyzer.error.contract_mismatch"),
+    FIELD_REQUIRED("ANALYZER_FIELD_REQUIRED", "analyzer.validation.field_required"),
+    INVALID_UUID("ANALYZER_INVALID_UUID", "analyzer.validation.invalid_uuid"),
     EMPTY_REPOSITORY("EMPTY_REPOSITORY", "analyzer.error.empty_repository"),
     INVALID_APP_ROOT("INVALID_APP_ROOT", "analyzer.error.invalid_app_root"),
     AMBIGUOUS_PROJECT("AMBIGUOUS_PROJECT", "analyzer.error.ambiguous_project"),
