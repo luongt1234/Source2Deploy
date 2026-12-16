@@ -1,10 +1,11 @@
 package com.source2deploy.sourceservice.presentation.controller;
 
+import com.source2deploy.common.web.response.ApiResponse;
 import com.source2deploy.sourceservice.application.dto.SourceRepoDto;
 import com.source2deploy.sourceservice.application.port.input.ManageSourceRepoUseCase;
+import com.source2deploy.sourceservice.domain.exception.SourceMessageCode;
 import com.source2deploy.sourceservice.presentation.request.RegisterSourceRepoRequest;
 import com.source2deploy.sourceservice.presentation.request.UpdateSourceRepoSyncRequest;
-import com.source2deploy.sourceservice.presentation.response.ApiResponse;
 import com.source2deploy.sourceservice.presentation.response.SourceRepoResponse;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -29,7 +30,7 @@ public class SourceRepoController {
     @Operation(summary = "Get repository configuration by project ID")
     public ResponseEntity<ApiResponse<SourceRepoResponse>> getByProject(@PathVariable UUID projectId) {
         SourceRepoDto dto = manageSourceRepoUseCase.getByProjectId(projectId);
-        return ResponseEntity.ok(ApiResponse.ok(SourceRepoResponse.fromDto(dto)));
+        return ResponseEntity.ok(ApiResponse.ok(SourceRepoResponse.fromDto(dto), SourceMessageCode.SOURCE_REPO_RETRIEVED));
     }
 
     @PutMapping("/project/{projectId}")
@@ -45,7 +46,7 @@ public class SourceRepoController {
                 request.githubConnectionId(),
                 request.autoSyncEnabled()
         );
-        return ResponseEntity.ok(ApiResponse.ok(SourceRepoResponse.fromDto(dto), "Repository configuration saved"));
+        return ResponseEntity.ok(ApiResponse.ok(SourceRepoResponse.fromDto(dto), SourceMessageCode.SOURCE_REPO_SAVED));
     }
 
     @PatchMapping("/project/{projectId}/sync")
@@ -59,6 +60,6 @@ public class SourceRepoController {
                 request.githubConnectionId(),
                 request.autoSyncEnabled()
         );
-        return ResponseEntity.ok(ApiResponse.ok(SourceRepoResponse.fromDto(dto), "Sync settings updated"));
+        return ResponseEntity.ok(ApiResponse.ok(SourceRepoResponse.fromDto(dto), SourceMessageCode.SOURCE_REPO_SYNC_UPDATED));
     }
 }

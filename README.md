@@ -225,6 +225,8 @@ Source2Deploy/
 │
 ├── deployment-service/
 │
+├── source-service/
+│
 ├── analyzer-service/
 │
 ├── build-service/
@@ -237,7 +239,8 @@ Source2Deploy/
 │
 ├── shared/
 │   ├── event-contracts/
-│   └── resource-security/
+│   ├── resource-security/
+│   └── service-base/
 │
 ├── infrastructure/
 │   ├── kafka/

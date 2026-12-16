@@ -79,3 +79,7 @@ deployment:
   timeout:
     poll-interval-ms: ${DEPLOYMENT_TIMEOUT_POLL_MS:30000}
     stage-minutes: ${DEPLOYMENT_STAGE_TIMEOUT_MINUTES:15}
+
+service:
+  openapi:
+    description: Deployment Orchestration and Workflow Management microservice for Source2Deploy

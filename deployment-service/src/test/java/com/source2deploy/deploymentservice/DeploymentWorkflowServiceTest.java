@@ -8,7 +8,7 @@ import com.source2deploy.deploymentservice.application.port.output.DeploymentInb
 import com.source2deploy.deploymentservice.application.port.output.DeploymentOutboxPort;
 import com.source2deploy.deploymentservice.application.port.output.EnvironmentVariablesPort;
 import com.source2deploy.deploymentservice.application.port.output.IdempotencyPort;
-import com.source2deploy.deploymentservice.application.port.output.TransactionPort;
+import com.source2deploy.common.persistence.TransactionPort;
 import com.source2deploy.deploymentservice.application.service.DeploymentApplicationService;
 import com.source2deploy.deploymentservice.application.service.DeploymentWorkflowService;
 import com.source2deploy.deploymentservice.domain.model.Deployment;

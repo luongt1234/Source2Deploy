@@ -23,6 +23,10 @@
         </dependency>
         <dependency>
             <groupId>com.source2deploy</groupId>
+            <artifactId>service-base</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.source2deploy</groupId>
             <artifactId>event-contracts</artifactId>
         </dependency>
 

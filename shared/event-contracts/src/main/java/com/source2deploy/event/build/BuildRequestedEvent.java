@@ -1,5 +1,7 @@
 package com.source2deploy.event.build;
 
+import com.source2deploy.event.analysis.BuildPlanDto;
+
 import java.time.Instant;
 import java.util.UUID;
 
@@ -15,8 +17,27 @@ public record BuildRequestedEvent(
         String storagePath,
         String dockerfilePath,
         String buildTool,
+        BuildPlanDto buildPlan,
         Instant requestedAt
 ) {
+    public BuildRequestedEvent(
+            UUID buildJobId,
+            UUID deploymentId,
+            UUID stageExecutionId,
+            UUID projectId,
+            UUID sourceSnapshotId,
+            String repositoryUrl,
+            String branch,
+            String commitHash,
+            String storagePath,
+            String dockerfilePath,
+            String buildTool,
+            Instant requestedAt
+    ) {
+        this(buildJobId, deploymentId, stageExecutionId, projectId, sourceSnapshotId,
+                repositoryUrl, branch, commitHash, storagePath, dockerfilePath, buildTool, null, requestedAt);
+    }
+
     public BuildRequestedEvent(
             UUID buildJobId,
             UUID deploymentId,
@@ -29,6 +50,6 @@ public record BuildRequestedEvent(
             Instant requestedAt
     ) {
         this(buildJobId, deploymentId, null, projectId, null,
-                repositoryUrl, branch, commitHash, null, dockerfilePath, buildTool, requestedAt);
+                repositoryUrl, branch, commitHash, null, dockerfilePath, buildTool, null, requestedAt);
     }
 }

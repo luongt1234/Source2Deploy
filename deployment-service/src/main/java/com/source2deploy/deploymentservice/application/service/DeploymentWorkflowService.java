@@ -1,17 +1,20 @@
 package com.source2deploy.deploymentservice.application.service;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.source2deploy.deploymentservice.application.port.input.DeploymentWorkflowUseCase;
 import com.source2deploy.deploymentservice.application.port.output.DeploymentEventPublisherPort;
 import com.source2deploy.deploymentservice.application.port.output.DeploymentInboxPort;
 import com.source2deploy.deploymentservice.application.port.output.DeploymentOutboxPort;
 import com.source2deploy.deploymentservice.application.port.output.EnvironmentVariablesPort;
-import com.source2deploy.deploymentservice.application.port.output.TransactionPort;
+import com.source2deploy.common.persistence.TransactionPort;
 import com.source2deploy.deploymentservice.domain.model.Deployment;
 import com.source2deploy.deploymentservice.domain.model.DeploymentStage;
 import com.source2deploy.deploymentservice.domain.model.DeploymentStatus;
 import com.source2deploy.deploymentservice.domain.repository.DeploymentRepository;
 import com.source2deploy.event.KafkaTopics;
 import com.source2deploy.event.analysis.AnalysisRequestedEvent;
+import com.source2deploy.event.analysis.BuildPlanDto;
 import com.source2deploy.event.build.BuildRequestedEvent;
 import com.source2deploy.event.deploy.ApplicationDeployRequestedEvent;
 import com.source2deploy.event.infrastructure.InfrastructureRequestedEvent;
@@ -99,14 +102,21 @@ public class DeploymentWorkflowService implements DeploymentWorkflowUseCase {
                 DeploymentStage.STAGE_SOURCE_FETCH, errorCode, reason);
     }
 
+    private static final ObjectMapper PLAN_MAPPER = new ObjectMapper();
+
     @Override
     public void handleAnalysisCompleted(UUID eventId, UUID deploymentId, UUID stageExecutionId,
-                                        UUID analysisJobId, String buildTool, String dockerfilePath, int port) {
+                                        UUID analysisJobId, String buildTool, String dockerfilePath, int port,
+                                        BuildPlanDto buildPlan) {
         processEvent(eventId, deploymentId, "AnalysisCompletedEvent", stageExecutionId,
                 DeploymentStatus.ANALYZING, deployment -> {
                     Instant now = clock.instant();
+                    String buildPlanJson = serializeBuildPlan(buildPlan);
+                    String effectiveDockerfilePath = buildPlan != null ? buildPlan.dockerfilePath() : dockerfilePath;
+                    int effectivePort = buildPlan != null && buildPlan.targetPort() > 0 ? buildPlan.targetPort() : port;
                     DeploymentStage next = deployment.completeAnalysis(
-                            stageExecutionId, analysisJobId, buildTool, dockerfilePath, port, now, now.plus(stageTimeout));
+                            stageExecutionId, analysisJobId, buildTool, effectiveDockerfilePath, effectivePort,
+                            buildPlanJson, now, now.plus(stageTimeout));
                     deploymentRepository.save(deployment);
 
                     UUID buildJobId = UUID.randomUUID();
@@ -122,11 +132,23 @@ public class DeploymentWorkflowService implements DeploymentWorkflowUseCase {
                             deployment.getSourceStoragePath(),
                             deployment.getDockerfilePath(),
                             deployment.getBuildTool(),
+                            buildPlan,
                             now
                     );
                     outboxPort.enqueue(buildJobId, deployment.getId(), next.stageExecutionId(),
                             KafkaTopics.BUILD_EVENTS, deployment.getId().toString(), "BuildRequestedEvent", cmd);
                 });
+    }
+
+    private String serializeBuildPlan(BuildPlanDto buildPlan) {
+        if (buildPlan == null) {
+            return null;
+        }
+        try {
+            return PLAN_MAPPER.writeValueAsString(buildPlan);
+        } catch (JsonProcessingException ex) {
+            throw new IllegalStateException("Failed to serialize BuildPlanDto", ex);
+        }
     }
 
     @Override

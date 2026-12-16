@@ -1,5 +1,6 @@
 package com.source2deploy.projectservice.infrastructure.persistence.entity;
 
+import com.source2deploy.common.persistence.BaseJpaEntity;
 import com.source2deploy.projectservice.domain.model.ProjectStatus;
 import jakarta.persistence.*;
 import lombok.Getter;
@@ -17,11 +18,7 @@ import java.util.UUID;
 @Getter
 @Setter
 @NoArgsConstructor
-public class ProjectJpaEntity {
-
-    @Id
-    @Column(name = "id", nullable = false, updatable = false)
-    private UUID id;
+public class ProjectJpaEntity extends BaseJpaEntity {
 
     @Column(name = "name", nullable = false)
     private String name;
@@ -39,27 +36,14 @@ public class ProjectJpaEntity {
     @Column(name = "github_connection_id")
     private UUID githubConnectionId;
 
-    @Column(name = "created_at", nullable = false, updatable = false)
-    private Instant createdAt;
-
-    @Column(name = "updated_at", nullable = false)
-    private Instant updatedAt;
-
-    @Version
-    @Column(name = "version", nullable = false)
-    private Long version;
-
     public ProjectJpaEntity(UUID id, String name, String repositoryUrl, String defaultBranch,
                             ProjectStatus status, UUID githubConnectionId, Instant createdAt,
                             Instant updatedAt, Long version) {
-        this.id = id;
+        super(id, createdAt, updatedAt, version);
         this.name = name;
         this.repositoryUrl = repositoryUrl;
         this.defaultBranch = defaultBranch;
         this.status = status;
         this.githubConnectionId = githubConnectionId;
-        this.createdAt = createdAt;
-        this.updatedAt = updatedAt;
-        this.version = version;
     }
 }

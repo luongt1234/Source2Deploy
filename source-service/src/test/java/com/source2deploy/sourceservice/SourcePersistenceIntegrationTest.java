@@ -1,7 +1,7 @@
 package com.source2deploy.sourceservice;
 
 import com.source2deploy.sourceservice.application.port.output.SourceEventPublisherPort;
-import com.source2deploy.sourceservice.application.port.output.TransactionPort;
+import com.source2deploy.common.persistence.TransactionPort;
 import com.source2deploy.sourceservice.domain.model.FetchStepName;
 import com.source2deploy.sourceservice.domain.model.OutboxStatus;
 import com.source2deploy.sourceservice.domain.model.SourceFetchStep;

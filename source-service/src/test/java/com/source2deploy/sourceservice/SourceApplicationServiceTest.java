@@ -6,7 +6,7 @@ import com.source2deploy.sourceservice.application.port.output.ArtifactStoragePo
 import com.source2deploy.sourceservice.application.port.output.GitCredentialPort;
 import com.source2deploy.sourceservice.application.port.output.GitFetchPort;
 import com.source2deploy.sourceservice.application.port.output.SourceEventPublisherPort;
-import com.source2deploy.sourceservice.application.port.output.TransactionPort;
+import com.source2deploy.common.persistence.TransactionPort;
 import com.source2deploy.sourceservice.application.service.SourceApplicationService;
 import com.source2deploy.sourceservice.domain.model.SourceProvider;
 import com.source2deploy.sourceservice.domain.model.SourceRepo;

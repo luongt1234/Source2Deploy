@@ -30,6 +30,7 @@
     <modules>
         <module>shared/event-contracts</module>
         <module>shared/resource-security</module>
+        <module>shared/service-base</module>
         <module>auth-service</module>
         <module>gateway-service</module>
         <module>project-service</module>
@@ -81,6 +82,12 @@
             <dependency>
                 <groupId>com.source2deploy</groupId>
                 <artifactId>resource-security</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+
+            <dependency>
+                <groupId>com.source2deploy</groupId>
+                <artifactId>service-base</artifactId>
                 <version>${project.version}</version>
             </dependency>
 

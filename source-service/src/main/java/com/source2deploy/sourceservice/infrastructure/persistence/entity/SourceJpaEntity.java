@@ -1,5 +1,6 @@
 package com.source2deploy.sourceservice.infrastructure.persistence.entity;
 
+import com.source2deploy.common.persistence.BaseJpaEntity;
 import com.source2deploy.sourceservice.domain.model.SourceProvider;
 import com.source2deploy.sourceservice.domain.model.SourceStatus;
 import com.source2deploy.sourceservice.domain.model.StorageType;
@@ -27,12 +28,7 @@ import java.util.UUID;
 @Getter
 @Setter
 @NoArgsConstructor
-public class SourceJpaEntity {
-
-    /** Khóa chính định danh phiên snapshot mã nguồn. */
-    @Id
-    @Column(name = "id", nullable = false, updatable = false)
-    private UUID id;
+public class SourceJpaEntity extends BaseJpaEntity {
 
     /** Khóa ngoại tham chiếu tới repository nguồn trong bảng source_repositories (nullable nếu fetch ad-hoc). */
     @Column(name = "source_repository_id")
@@ -109,19 +105,6 @@ public class SourceJpaEntity {
     @OneToMany(mappedBy = "source", cascade = CascadeType.ALL, orphanRemoval = true, fetch = FetchType.EAGER)
     private List<SourceFetchStepJpaEntity> steps = new ArrayList<>();
 
-    /** Thời điểm tạo bản ghi. */
-    @Column(name = "created_at", nullable = false, updatable = false)
-    private Instant createdAt;
-
-    /** Thời điểm cập nhật bản ghi gần nhất. */
-    @Column(name = "updated_at", nullable = false)
-    private Instant updatedAt;
-
-    /** Cột version phục vụ optimistic locking. */
-    @Version
-    @Column(name = "version", nullable = false)
-    private Long version;
-
     public SourceJpaEntity(UUID id,
                            UUID sourceRepositoryId,
                            UUID projectId,
@@ -143,7 +126,7 @@ public class SourceJpaEntity {
                            Instant createdAt,
                            Instant updatedAt,
                            Long version) {
-        this.id = id;
+        super(id, createdAt, updatedAt, version);
         this.sourceRepositoryId = sourceRepositoryId;
         this.projectId = projectId;
         this.deploymentId = deploymentId;
@@ -161,8 +144,5 @@ public class SourceJpaEntity {
         this.errorMessage = errorMessage;
         this.fetchedAt = fetchedAt;
         this.expiresAt = expiresAt;
-        this.createdAt = createdAt;
-        this.updatedAt = updatedAt;
-        this.version = version;
     }
 }

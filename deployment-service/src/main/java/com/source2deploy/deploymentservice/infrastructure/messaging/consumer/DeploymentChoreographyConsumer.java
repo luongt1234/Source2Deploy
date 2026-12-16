@@ -89,7 +89,8 @@ public class DeploymentChoreographyConsumer {
                     payload.analysisJobId(),
                     payload.buildTool(),
                     payload.dockerfilePath(),
-                    payload.port()
+                    payload.port(),
+                    payload.buildPlan()
             );
         } else if ("AnalysisFailedEvent".equals(event.eventType())) {
             AnalysisFailedEvent payload = objectMapper.convertValue(event.payload(), AnalysisFailedEvent.class);

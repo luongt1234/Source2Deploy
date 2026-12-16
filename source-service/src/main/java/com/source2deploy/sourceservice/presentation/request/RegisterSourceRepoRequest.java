@@ -9,9 +9,9 @@ import java.util.UUID;
 public record RegisterSourceRepoRequest(
         SourceProvider provider,
 
-        @NotBlank(message = "Repository URL is required")
+        @NotBlank(message = "{source.validation.repository_url.required}")
         @Pattern(regexp = "^(https://github\\.com/[^/]+/[^/]+|git@github\\.com:[^/]+/[^/]+)(\\.git)?$",
-                message = "Invalid GitHub repository URL format")
+                message = "{source.validation.repository_url.invalid}")
         String repositoryUrl,
 
         String defaultBranch,

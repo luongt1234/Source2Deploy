@@ -67,6 +67,10 @@ springdoc:
   swagger-ui:
     path: /swagger-ui.html
 
+service:
+  openapi:
+    description: Source Code Fetching and Snapshot Management microservice for Source2Deploy platform
+
 storage:
   s3:
     endpoint: ${STORAGE_S3_ENDPOINT:http://localhost:9000}
