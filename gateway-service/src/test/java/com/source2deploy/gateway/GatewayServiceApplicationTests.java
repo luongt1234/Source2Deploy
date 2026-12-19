@@ -46,7 +46,9 @@ class GatewayServiceApplicationTests {
         Path accountKey = Files.createDirectory(keys.resolve("auth-user-api"));
         Files.writeString(accountKey.resolve("key"), TEST_GATEWAY_KEY);
         Files.writeString(Files.createDirectory(keys.resolve("build-service")).resolve("key"), "b".repeat(64));
+        Files.writeString(Files.createDirectory(keys.resolve("source-service")).resolve("key"), "c".repeat(64));
         config.add("BUILD_SERVICE_URL", () -> "http://127.0.0.1:" + upstream.getAddress().getPort());
+        config.add("SOURCE_SERVICE_URL", () -> "http://127.0.0.1:" + upstream.getAddress().getPort());
         config.add("security.gateway.key-directory", keys::toString);
         config.add("AUTH_SERVICE_URL", () -> "http://127.0.0.1:" + upstream.getAddress().getPort());
         config.add("AUTH_ISSUER", () -> ISSUER);
@@ -104,6 +106,25 @@ class GatewayServiceApplicationTests {
                 .exchange().expectStatus().isOk().expectBody(String.class).isEqualTo("b".repeat(64));
     }
 
+    @Test
+    void sourceRoutesForwardSubjectAndAllowGitHubWebhookWithoutJwt() throws JOSEException {
+        var http = WebTestClient.bindToServer().baseUrl("http://127.0.0.1:" + port).build();
+        String token = sign(claims("source:read", List.of("USER"), List.of("source:read")), SIGNING_KEY);
+
+        http.get().uri("/api/v1/sources/project/123")
+                .headers(headers -> headers.setBearerAuth(token))
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody(String.class).isEqualTo("c".repeat(64) + "|local-test-user");
+
+        http.post().uri("/api/v1/sources/webhooks/github")
+                .header(GatewayHop.SUBJECT_HEADER, "spoofed")
+                .bodyValue("{\"ref\":\"refs/heads/main\"}")
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody(String.class).isEqualTo("c".repeat(64) + "|null");
+    }
+
     private JWTClaimsSet claims(String scope, List<String> roles, List<String> permissions) {
         return new JWTClaimsSet.Builder().issuer(ISSUER).audience("source2deploy-api").subject("local-test-user")
                 .expirationTime(Date.from(Instant.now().plusSeconds(300))).claim("token_use", "access")
@@ -153,6 +174,24 @@ class GatewayServiceApplicationTests {
                 try (exchange) {
                     String key = exchange.getRequestHeaders().getFirst(GatewayHop.KEY_HEADER);
                     byte[] body = String.valueOf(key).getBytes(StandardCharsets.UTF_8);
+                    exchange.sendResponseHeaders(200, body.length);
+                    exchange.getResponseBody().write(body);
+                }
+            });
+            server.createContext("/api/v1/sources/project/123", exchange -> {
+                try (exchange) {
+                    var h = exchange.getRequestHeaders();
+                    byte[] body = (h.getFirst(GatewayHop.KEY_HEADER) + "|" + h.getFirst(GatewayHop.SUBJECT_HEADER))
+                            .getBytes(StandardCharsets.UTF_8);
+                    exchange.sendResponseHeaders(200, body.length);
+                    exchange.getResponseBody().write(body);
+                }
+            });
+            server.createContext("/api/v1/sources/webhooks/github", exchange -> {
+                try (exchange) {
+                    var h = exchange.getRequestHeaders();
+                    byte[] body = (h.getFirst(GatewayHop.KEY_HEADER) + "|" + h.getFirst(GatewayHop.SUBJECT_HEADER))
+                            .getBytes(StandardCharsets.UTF_8);
                     exchange.sendResponseHeaders(200, body.length);
                     exchange.getResponseBody().write(body);
                 }

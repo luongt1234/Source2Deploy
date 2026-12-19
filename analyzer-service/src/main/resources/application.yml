@@ -87,7 +87,7 @@ analyzer:
     s3:
       endpoint: ${STORAGE_S3_ENDPOINT:http://localhost:9000}
       region: ${STORAGE_S3_REGION:us-east-1}
-      bucket: ${STORAGE_S3_BUCKET:source2deploy-snapshots}
+      bucket: ${STORAGE_S3_BUCKET:source2deploy-artifacts}
       prefix: ${STORAGE_S3_PREFIX:}
       access-key: ${STORAGE_S3_ACCESS_KEY:minioadmin}
       secret-key: ${STORAGE_S3_SECRET_KEY:minioadmin}

@@ -101,7 +101,15 @@ spring:
           predicates:
             - Path=/ws/monitoring/**
 
-        # 11. Source Service
+        # 11. Source Service - GitHub Webhooks (HMAC verified by source-service)
+        - id: source-service-webhooks
+          uri: ${SOURCE_SERVICE_URL:http://localhost:8090}
+          predicates:
+            - Path=/api/v1/sources/webhooks/**
+          filters:
+            - StripPrefix=0
+
+        # 12. Source Service
         - id: source-service
           uri: ${SOURCE_SERVICE_URL:http://localhost:8090}
           predicates:

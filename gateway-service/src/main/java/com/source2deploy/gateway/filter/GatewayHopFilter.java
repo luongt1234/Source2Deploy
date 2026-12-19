@@ -42,24 +42,36 @@ class GatewayHopFilter implements GlobalFilter, Ordered {
 
     @Override
     public Mono<Void> filter(ServerWebExchange exchange, GatewayFilterChain chain) {
+        Route route = exchange.getRequiredAttribute(GATEWAY_ROUTE_ATTR);
+        String routeId = route.getId();
+        String serviceKeyName = routeId.replaceFirst("-(ws|webhooks)$", "");
+        String key = keys.get(serviceKeyName);
+        if (key == null) {
+            return Mono.error(new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE));
+        }
+
+        if ("source-service-webhooks".equals(routeId)) {
+            var request = exchange.getRequest().mutate().headers(headers -> {
+                headers.remove(HttpHeaders.AUTHORIZATION);
+                headers.remove(HttpHeaders.COOKIE);
+                headers.remove(HttpHeaders.ORIGIN);
+                headers.remove(GatewayHop.SUBJECT_HEADER);
+                headers.set(GatewayHop.KEY_HEADER, key);
+            }).build();
+            return chain.filter(exchange.mutate().request(request).build());
+        }
+
         return exchange.getPrincipal()
                 .ofType(JwtAuthenticationToken.class)
                 .switchIfEmpty(Mono.error(new ResponseStatusException(HttpStatus.UNAUTHORIZED)))
                 .flatMap(token -> {
-                    Route route = exchange.getRequiredAttribute(GATEWAY_ROUTE_ATTR);
-                    String key = keys.get(route.getId().replaceFirst("-ws$", ""));
-                    if (key == null) {
-                        return Mono.error(new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE));
-                    }
                     var request = exchange.getRequest().mutate().headers(headers -> {
                         headers.remove(HttpHeaders.AUTHORIZATION);
                         headers.remove(HttpHeaders.COOKIE);
                         headers.remove(HttpHeaders.ORIGIN);
                         headers.remove(GatewayHop.SUBJECT_HEADER);
                         headers.set(GatewayHop.KEY_HEADER, key);
-                        if ("auth-user-api".equals(route.getId())) {
-                            headers.set(GatewayHop.SUBJECT_HEADER, token.getToken().getSubject());
-                        }
+                        headers.set(GatewayHop.SUBJECT_HEADER, token.getToken().getSubject());
                     }).build();
                     return chain.filter(exchange.mutate().request(request).build());
                 });
