@@ -60,7 +60,9 @@ public class ProjectNotFoundException extends ResourceNotFoundException {
   - `src/main/resources/i18n/messages_en.properties`
   - `src/main/resources/i18n/messages_vi.properties`
 
-## 3. Checklist khi merge nhánh feature (ví dụ `feat/source-service`, `feat/analyzer-service`…)
+## 3. Checklist khi merge nhánh feature mới
+
+> Ghi chú: `gateway-service` (WebFlux) và `auth-service` (OAuth 2.1 độc lập) không import `shared/service-base`.
 
 Trước khi merge bất kỳ nhánh nào vào `master`/`main`, kiểm tra đủ 5 mục sau:
 - [ ] Mọi `ApiResponse.ok(...)` / `fail(...)` dùng `MessageCode` (không truyền chuỗi cứng tiếng Anh/Việt).

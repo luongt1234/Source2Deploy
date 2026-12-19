@@ -130,16 +130,18 @@ Each service is responsible for a specific part of the deployment lifecycle. Ser
 
 ### Microservices Responsibilities
 
-| Service | Responsibility |
-|---|---|
-| API Gateway | Request routing and authentication |
-| Project Service | Project and GitHub repository management |
-| Deployment Service | Deployment orchestration and lifecycle management |
-| Analyzer Service | Source code analysis and build configuration generation |
-| Build Service | Container image build, publishing and metadata |
-| Infrastructure Service | Terraform execution and AWS infrastructure provisioning |
-| Deploy Service | Application deployment to ECS Fargate |
-| Monitoring Service | Deployment logs, status and application monitoring |
+| Service | Port | Responsibility |
+|---|---|---|
+| API Gateway | `8080` | Request routing, CORS, OAuth2.1 JWT validation & Gateway hop headers |
+| Project Service | `8081` | Project and GitHub repository management |
+| Deployment Service | `8082` | Deployment orchestration, state machine, inbox/outbox & lifecycle management |
+| Analyzer Service | `8083` | Signal-based source code analysis, monorepo detection & `BuildPlan` generation |
+| Build Service | `8084` | Container image build, publishing and metadata (currently simulated) |
+| Infrastructure Service | `8086` | Terraform execution and AWS infrastructure provisioning (scaffolded) |
+| Deploy Service | `8087` | Application deployment to ECS Fargate (scaffolded) |
+| Monitoring Service | `8088` | Deployment logs, status and application monitoring (scaffolded) |
+| Auth Service | `8089` | OAuth2.1 / OIDC Authorization Server, users, roles & permissions |
+| Source Service | `8090` | Git clone/snapshot archival to MinIO/S3, GitHub webhooks & outbox |
 
 ## 4. Deployment Workflow
 
@@ -215,41 +217,37 @@ The target deployment architecture includes:
 ```text
 Source2Deploy/
 │
-├── frontend/
+├── pom.xml                               # Root Maven parent & dependency management
+├── docker-compose.yml                    # Local stack (Postgres, Kafka, Redis, MinIO, Services)
+├── .env.example                          # Environment variables template
 │
-├── gateway-service/
-│
-├── auth-service/
-│
-├── project-service/
-│
-├── deployment-service/
-│
-├── source-service/
-│
-├── analyzer-service/
-│
-├── build-service/
-│
-├── infrastructure-service/
-│
-├── deploy-service/
-│
-├── monitoring-service/
+├── gateway-service/                      # Spring Cloud Gateway (8080)
+├── auth-service/                         # OAuth2.1 / OIDC Auth Server (8089)
+├── project-service/                      # Project Management (8081)
+├── deployment-service/                   # Deployment Orchestration (8082)
+├── analyzer-service/                     # Source Code Analysis (8083)
+├── build-service/                        # Container Build & Registry (8084)
+├── infrastructure-service/               # Infrastructure Provisioning (8086)
+├── deploy-service/                       # Release & Deployment (8087)
+├── monitoring-service/                   # Logs & Observability (8088)
+├── source-service/                       # Git Fetch, Snapshots & Webhooks (8090)
 │
 ├── shared/
-│   ├── event-contracts/
-│   ├── resource-security/
-│   └── service-base/
+│   ├── event-contracts/                  # DomainEvent envelope, KafkaTopics & BuildPlanDto
+│   ├── resource-security/                # JWT validation, GatewayHop & ApiPermissions
+│   └── service-base/                     # ApiResponse, MessageCode, i18n (vi/en), BaseJpaEntity, @CurrentUser
 │
 ├── infrastructure/
-│   ├── kafka/
-│   ├── docker/
-│   └── terraform/
-│       ├── modules/
-│       └── environments/
+│   └── docker/
+│       └── init-db.sql                   # Initializes the 8 business databases in PostgreSQL
 │
-├── docker-compose.yml
+├── docs/
+│   ├── architecture.md
+│   ├── i18n-and-response-standard.md
+│   ├── auth-service/
+│   ├── source-service/
+│   ├── deployment-service/
+│   └── analyzer-service/
 │
 └── README.md
 ```
@@ -272,16 +270,22 @@ mvn clean test
    ```bash
    cp .env.example .env
    ```
-2. Start the core infrastructure (PostgreSQL multi-databases, Kafka broker, Redis) and all backend microservices:
+2. Start the core infrastructure (PostgreSQL multi-databases, Auth PostgreSQL, Kafka broker, Redis, MinIO) and all backend microservices:
    ```bash
    docker compose up -d
    ```
 3. Verify that the services and health checks are up:
    - **API Gateway**: `http://localhost:8080/actuator/health`
    - **Auth Service**: `http://localhost:8089/actuator/health`
+   - **Source Service**: `http://localhost:8090/actuator/health`
+   - **MinIO Console**: `http://localhost:9001` (S3 API at `http://localhost:9000`, default bucket `source2deploy-artifacts`)
    - **Backend APIs** are routed through the Gateway. Service-to-service events use Kafka.
 
-For in-depth details on domain models, event choreography, and Clean Architecture layering, refer to the [Architecture Documentation](docs/architecture.md).
+For in-depth details, see:
+- [Architecture Documentation](docs/architecture.md)
+- [i18n (`vi`/`en`) & Response Code Standard](docs/i18n-and-response-standard.md)
+- [Shared Service Base](shared/service-base/README.md)
+- [Auth Service Documentation](docs/auth-service/README.md)
 
 ---
 
@@ -299,7 +303,7 @@ The project is planned as a 16-week part-time MVP.
 | Phase 6 | Application Load Balancer and Auto Scaling |
 | Phase 7 | Monitoring, testing and documentation |
 
-## 9. Future Improvements
+## 10. Future Improvements
 
 Potential future capabilities include:
 
@@ -312,7 +316,7 @@ Potential future capabilities include:
 - Advanced monitoring and resource cost estimation.
 - GitHub Actions and webhook integration.
 
-## 10. Project Goals
+## 11. Project Goals
 
 Source2Deploy aims to provide a unified deployment experience where developers can move from source code to a running cloud application with minimal manual infrastructure configuration.
 

@@ -11,30 +11,35 @@ Source2Deploy is an automated cloud deployment platform built with **Java 21**, 
 ```text
 Source2Deploy/
 ├── pom.xml                               # Root Maven Parent & Dependency Management
-├── docker-compose.yml                     # Local orchestration (Kafka, Postgres, Redis, Services)
+├── docker-compose.yml                    # Local orchestration (Postgres, Auth DB, Kafka, Redis, MinIO, Services)
 ├── .env.example                          # Environment configuration template
 │
 ├── shared/
-│   ├── event-contracts/                  # Stable domain event contracts & envelopes
+│   ├── event-contracts/                  # DomainEvent envelope, KafkaTopics & versioned BuildPlanDto
 │   ├── resource-security/                # OAuth2.1 JWT validation, GatewayHop & API permissions
-│   └── service-base/                     # Shared ApiResponse, ErrorResponse, BaseJpaEntity, @CurrentUser, CorrelationId
+│   └── service-base/                     # ApiResponse, MessageCode, i18n (vi/en), BaseJpaEntity, @CurrentUser
 │
 ├── gateway-service/                      # Spring Cloud Gateway (Port 8080)
 ├── project-service/                      # Project & GitHub Repository Management (Port 8081)
 ├── deployment-service/                   # Deployment Orchestration & Workflow (Port 8082)
-├── analyzer-service/                     # Source Code Analysis & Tech Stack Detection (Port 8083)
+├── analyzer-service/                     # Source Code Analysis & BuildPlan Generation (Port 8083)
 ├── build-service/                        # Docker Image Build, Publishing & Logs (Port 8084)
 ├── infrastructure-service/               # Terraform & AWS Cloud Provisioning (Port 8086)
 ├── deploy-service/                       # ECS Fargate Deployment & Health Checks (Port 8087)
 ├── monitoring-service/                   # Deployment Logs & System Observability (Port 8088)
 ├── auth-service/                         # OAuth2.1 / OIDC Authorization Server (Port 8089)
-├── source-service/                       # Source Code Fetching & Snapshot Management (Port 8090)
+├── source-service/                       # Git Fetch, MinIO Snapshots & Webhooks (Port 8090)
 │
 ├── infrastructure/
 │   └── docker/
-│       └── init-db.sql                   # Multi-database initializer for PostgreSQL
+│       └── init-db.sql                   # Multi-database initializer for PostgreSQL (8 business DBs)
 └── docs/
-    └── architecture.md                   # Architecture & DDD documentation
+    ├── architecture.md                   # Architecture & DDD documentation
+    ├── i18n-and-response-standard.md     # vi/en localization & MessageCode standard
+    ├── auth-service/                     # OAuth2.1 / RBAC / API docs
+    ├── source-service/                   # Source service implementation plan
+    ├── deployment-service/               # Deployment state machine implementation plan
+    └── analyzer-service/                 # Analyzer multi-detector implementation plan
 ```
 
 ---
@@ -69,7 +74,7 @@ Domain Layer (Pure Java Entities, Value Objects, Repository Interfaces)
    - **Persistence Adapters**: Implement domain repository interfaces using Spring Data JPA (`ProjectPersistenceAdapter`).
    - **Messaging Producers/Consumers**: Kafka producers and consumers for event-driven coordination.
    - **Configuration**: Spring beans wiring dependencies using constructor injection.
-   - **Database Migrations**: Flyway scripts (`V1__init_*.sql`) ensuring versioned, reproducible schemas.
+   - **Database Migrations**: Versioned Flyway scripts (`V1__init_*.sql`, `V2__*.sql`, ...) ensuring reproducible schemas with `ddl-auto: validate`.
 
 4. **Presentation Layer (`presentation/`)**:
    - **Controllers**: Thin REST endpoints (`@RestController`) that validate incoming DTOs (`@Valid`) and delegate to use cases, returning standardized `ApiResponse<T>` with `MessageCode` (never hardcoded text).
@@ -136,6 +141,7 @@ public record DomainEvent<T>(
 - `registry.events`: Image push status (`ImagePushRequestedEvent`, `ImagePushedEvent`).
 - `infrastructure.events`: Terraform state & AWS resources (`InfrastructureRequestedEvent`, `InfrastructureReadyEvent`, `InfrastructureFailedEvent`).
 - `deploy.events`: ECS deployments and release outcomes (`ApplicationDeployRequestedEvent`, `ReleaseCompletedEvent`, `ReleaseFailedEvent`).
+- `monitoring.logs`: Centralized build/deployment log streaming topic.
 - Corresponding `.DLT` (Dead Letter Topics) for resilient error handling and reprocessing.
 
 ---
@@ -157,7 +163,7 @@ To eliminate distributed coupling and avoid shared-state deadlocks, each microse
 | `monitoring-service` | `monitoring_db` | Centralized deployment progress and audit logs |
 
 **Local Setup**:
-During local development, a single PostgreSQL 16 container initializes all 8 individual databases automatically via `infrastructure/docker/init-db.sql`.
+During local development, the main PostgreSQL 16 container initializes the 8 business databases automatically via `infrastructure/docker/init-db.sql`, while `auth-service` runs its own dedicated `auth-postgres` container (`auth_db`). Source snapshots are stored in MinIO (bucket `source2deploy-artifacts`).
 
 ---
 
