@@ -33,6 +33,7 @@ class GatewaySecurity {
                 .securityContextRepository(NoOpServerSecurityContextRepository.getInstance())
                 .authorizeExchange(exchanges -> {
                     exchanges.pathMatchers(HttpMethod.GET, "/actuator/health", "/fallback/health", "/fallback/default").permitAll();
+                    exchanges.pathMatchers(HttpMethod.POST, "/api/v1/sources/webhooks/github").permitAll();
                     for (var rule : ApiPermissions.RULES) {
                         exchanges.pathMatchers(HttpMethod.valueOf(rule.method()), rule.path())
                                 .access((authentication, context) -> authentication
@@ -70,7 +71,7 @@ class GatewaySecurity {
         var cors = new CorsConfiguration();
         cors.setAllowedOrigins(origins);
         cors.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
-        cors.setAllowedHeaders(List.of("Authorization", "Content-Type", "X-Correlation-ID"));
+        cors.setAllowedHeaders(List.of("Authorization", "Content-Type", "X-Correlation-ID", "Accept-Language", "Idempotency-Key"));
         cors.setExposedHeaders(List.of("X-Correlation-ID"));
         cors.setMaxAge(3600L);
         var source = new UrlBasedCorsConfigurationSource();
