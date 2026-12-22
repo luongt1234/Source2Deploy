@@ -69,10 +69,11 @@ public class DeploymentWorkflowService implements DeploymentWorkflowUseCase {
 
     @Override
     public void handleSourceFetched(UUID eventId, UUID deploymentId, UUID stageExecutionId,
-                                    UUID snapshotId, String commitHash, String storagePath) {
+                                    UUID snapshotId, String commitHash, String storagePath, String checksum, Long size) {
         processEvent(eventId, deploymentId, "SourceFetchedEvent", stageExecutionId,
                 DeploymentStatus.FETCHING_SOURCE, deployment -> {
                     Instant now = clock.instant();
+                    deployment.snapshotIntegrity(checksum, size);
                     DeploymentStage next = deployment.completeSourceFetch(
                             stageExecutionId, snapshotId, commitHash, storagePath, now, now.plus(stageTimeout));
                     deploymentRepository.save(deployment);
@@ -87,8 +88,7 @@ public class DeploymentWorkflowService implements DeploymentWorkflowUseCase {
                             deployment.getRepositoryUrl(),
                             deployment.getBranch(),
                             deployment.getCommitHash(),
-                            storagePath,
-                            now
+                            storagePath, null, now, checksum, size
                     );
                     outboxPort.enqueue(commandId, deployment.getId(), next.stageExecutionId(),
                             KafkaTopics.ANALYSIS_EVENTS, deployment.getId().toString(), "AnalysisRequestedEvent", cmd);
@@ -117,9 +117,9 @@ public class DeploymentWorkflowService implements DeploymentWorkflowUseCase {
                     DeploymentStage next = deployment.completeAnalysis(
                             stageExecutionId, analysisJobId, buildTool, effectiveDockerfilePath, effectivePort,
                             buildPlanJson, now, now.plus(stageTimeout));
-                    deploymentRepository.save(deployment);
-
                     UUID buildJobId = UUID.randomUUID();
+                    deployment.assignBuildJob(buildJobId);
+                    deploymentRepository.save(deployment);
                     BuildRequestedEvent cmd = new BuildRequestedEvent(
                             buildJobId,
                             deployment.getId(),
@@ -132,8 +132,8 @@ public class DeploymentWorkflowService implements DeploymentWorkflowUseCase {
                             deployment.getSourceStoragePath(),
                             deployment.getDockerfilePath(),
                             deployment.getBuildTool(),
-                            buildPlan,
-                            now
+                            buildPlan, now, deployment.getArchiveChecksum(), deployment.getArchiveSize(),
+                            next.deadlineAt(), deployment.getCreatedBy()
                     );
                     outboxPort.enqueue(buildJobId, deployment.getId(), next.stageExecutionId(),
                             KafkaTopics.BUILD_EVENTS, deployment.getId().toString(), "BuildRequestedEvent", cmd);
@@ -164,6 +164,9 @@ public class DeploymentWorkflowService implements DeploymentWorkflowUseCase {
         processEvent(eventId, deploymentId, "BuildCompletedEvent", stageExecutionId,
                 DeploymentStatus.BUILDING, deployment -> {
                     Instant now = clock.instant();
+                    if (deployment.getBuildJobId() != null && !deployment.getBuildJobId().equals(buildJobId)) {
+                        throw new IllegalArgumentException("Build job does not match active deployment");
+                    }
                     DeploymentStage next = deployment.completeBuild(
                             stageExecutionId, buildJobId, imageRepository, imageTag, imageDigest, now, now.plus(stageTimeout));
                     deploymentRepository.save(deployment);
@@ -186,10 +189,10 @@ public class DeploymentWorkflowService implements DeploymentWorkflowUseCase {
     }
 
     @Override
-    public void handleBuildFailed(UUID eventId, UUID deploymentId, UUID stageExecutionId,
+    public void handleBuildFailed(UUID eventId, UUID deploymentId, UUID stageExecutionId, UUID buildJobId,
                                   String errorCode, String reason) {
         handleFailure(eventId, deploymentId, stageExecutionId, "BuildFailedEvent",
-                DeploymentStage.STAGE_CONTAINER_BUILD, errorCode, reason);
+                DeploymentStage.STAGE_CONTAINER_BUILD, errorCode, reason, buildJobId);
     }
 
     @Override
@@ -216,7 +219,8 @@ public class DeploymentWorkflowService implements DeploymentWorkflowUseCase {
 
                     UUID commandId = UUID.randomUUID();
                     int port = deployment.getContainerPort() != null ? deployment.getContainerPort() : 8080;
-                    String imageUrl = deployment.getImageTag() != null ? deployment.getImageTag() : "app-image:latest";
+                    String imageUrl = com.source2deploy.event.build.ImageReference.resolve(
+                            deployment.getImageRepository(), deployment.getImageTag(), deployment.getImageDigest());
                     Map<String, String> envRefs = environmentVariablesPort.resolveSecretReferences(deployment.getId());
 
                     ApplicationDeployRequestedEvent cmd = new ApplicationDeployRequestedEvent(
@@ -303,6 +307,11 @@ public class DeploymentWorkflowService implements DeploymentWorkflowUseCase {
 
     private void handleFailure(UUID eventId, UUID deploymentId, UUID stageExecutionId,
                                String eventType, String stageName, String errorCode, String reason) {
+        handleFailure(eventId, deploymentId, stageExecutionId, eventType, stageName, errorCode, reason, null);
+    }
+
+    private void handleFailure(UUID eventId, UUID deploymentId, UUID stageExecutionId, String eventType,
+                               String stageName, String errorCode, String reason, UUID buildJobId) {
         executeWithOptimisticRetry(() -> transactionPort.executeInTransaction(() -> {
             if (inboxPort.alreadyProcessed(CONSUMER_NAME, eventId)) {
                 return null;
@@ -318,6 +327,13 @@ public class DeploymentWorkflowService implements DeploymentWorkflowUseCase {
                 return null;
             }
             if (stageExecutionId != null && !deployment.matchesActiveExecution(stageExecutionId)) {
+                inboxPort.recordProcessed(CONSUMER_NAME, eventId, deploymentId, eventType, "IGNORED_STALE");
+                return null;
+            }
+            if ("BuildFailedEvent".equals(eventType)
+                    && ((buildJobId != null && deployment.getBuildJobId() != null
+                        && !buildJobId.equals(deployment.getBuildJobId()))
+                        || deployment.activeStage().filter(stage -> stageName.equals(stage.stageName())).isEmpty())) {
                 inboxPort.recordProcessed(CONSUMER_NAME, eventId, deploymentId, eventType, "IGNORED_STALE");
                 return null;
             }
@@ -358,6 +374,10 @@ public class DeploymentWorkflowService implements DeploymentWorkflowUseCase {
                 inboxPort.recordProcessed(CONSUMER_NAME, eventId, deploymentId, eventType, "IGNORED_TERMINAL");
                 return null;
             }
+            if (stageExecutionId != null && !deployment.matchesActiveExecution(stageExecutionId)) {
+                inboxPort.recordProcessed(CONSUMER_NAME, eventId, deploymentId, eventType, "IGNORED_STALE");
+                return null;
+            }
             if (deployment.getStatus() == DeploymentStatus.CANCEL_REQUESTED) {
                 deployment.confirmCancelled("Cancelled after worker stage completion", clock.instant());
                 Deployment saved = deploymentRepository.save(deployment);
@@ -368,7 +388,7 @@ public class DeploymentWorkflowService implements DeploymentWorkflowUseCase {
             boolean statusMatches = deployment.getStatus() == expectedStatus
                     || (expectedStatus == DeploymentStatus.BUILDING
                     && deployment.getStatus() == DeploymentStatus.PUSHING_IMAGE);
-            if (!statusMatches || (stageExecutionId != null && !deployment.matchesActiveExecution(stageExecutionId))) {
+            if (!statusMatches) {
                 log.warn("Ignoring out-of-order/stale {} eventId={} executionId={} deploymentId={} status={}",
                         eventType, eventId, stageExecutionId, deploymentId, deployment.getStatus());
                 inboxPort.recordProcessed(CONSUMER_NAME, eventId, deploymentId, eventType, "IGNORED_STALE");

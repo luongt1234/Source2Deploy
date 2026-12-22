@@ -41,12 +41,13 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+@Testcontainers(disabledWithoutDocker = true)
+@org.springframework.test.annotation.DirtiesContext
 @SpringBootTest(properties = {
         "spring.kafka.listener.auto-startup=false",
         "spring.task.scheduling.enabled=false"
 })
 @AutoConfigureMockMvc
-@Testcontainers(disabledWithoutDocker = true)
 class DeploymentPersistenceIntegrationTest {
 
     private static final String TEST_GATEWAY_KEY = "b".repeat(64);

@@ -36,6 +36,21 @@ public class Deployment {
     private String dockerfilePath;
     private Integer containerPort;
     private String buildPlanJson;
+    private String archiveChecksum;
+    private Long archiveSize;
+
+    public void snapshotIntegrity(String checksum, Long size) {
+        archiveChecksum = checksum;
+        archiveSize = size;
+    }
+
+    public String getArchiveChecksum() { return archiveChecksum; }
+    public Long getArchiveSize() { return archiveSize; }
+
+    public void assignBuildJob(UUID jobId) {
+        requireStatus(DeploymentStatus.BUILDING);
+        this.buildJobId = java.util.Objects.requireNonNull(jobId);
+    }
 
     private UUID buildJobId;
     private String imageRepository;

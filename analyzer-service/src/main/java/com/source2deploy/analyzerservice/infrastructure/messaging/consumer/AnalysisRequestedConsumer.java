@@ -67,7 +67,7 @@ public class AnalysisRequestedConsumer {
                         payload.branch(),
                         payload.commitHash(),
                         payload.storagePath(),
-                        payload.appRoot()
+                        payload.appRoot(), payload.archiveChecksum(), payload.sizeBytes()
                 )
         );
 

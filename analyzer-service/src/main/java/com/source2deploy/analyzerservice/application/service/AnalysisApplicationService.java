@@ -93,7 +93,7 @@ public class AnalysisApplicationService {
             return new AnalysisExecutionResult(ExecutionDisposition.REPLAYED, claim.job());
         }
 
-        AnalysisJob committed = runAnalysisAndCommit(claim.job(), claimToken);
+        AnalysisJob committed = runAnalysisAndCommit(claim.job(), claimToken, command.archiveChecksum(), command.sizeBytes());
         if (committed != null && committed.isTerminal()) {
             publishTerminalForPipeline(committed);
             return new AnalysisExecutionResult(ExecutionDisposition.COMPLETED, committed);
@@ -127,7 +127,7 @@ public class AnalysisApplicationService {
                 now.plus(leaseDuration)
         ));
 
-        AnalysisJob committed = runAnalysisAndCommit(claim.job(), claimToken);
+        AnalysisJob committed = runAnalysisAndCommit(claim.job(), claimToken, null, null);
         return committed != null ? committed : claim.job();
     }
 
@@ -136,7 +136,7 @@ public class AnalysisApplicationService {
                 .orElseThrow(() -> new AnalysisJobNotFoundException(id));
     }
 
-    private AnalysisJob runAnalysisAndCommit(AnalysisJob claimedJob, UUID claimToken) {
+    private AnalysisJob runAnalysisAndCommit(AnalysisJob claimedJob, UUID claimToken, String checksum, Long sizeBytes) {
         if (claimedJob.getStoragePath() == null || claimedJob.getStoragePath().isBlank()) {
             return commitFailure(claimedJob.getId(), claimToken, "SNAPSHOT_PATH_MISSING",
                     "Snapshot storagePath is missing; cannot read immutable source artifact",
@@ -147,7 +147,7 @@ public class AnalysisApplicationService {
                 claimedJob.getProjectId(),
                 claimedJob.getSourceSnapshotId(),
                 claimedJob.getCommitHash(),
-                claimedJob.getStoragePath()
+                claimedJob.getStoragePath(), checksum, sizeBytes
         );
 
         int attempt = 0;
@@ -236,8 +236,23 @@ public class AnalysisApplicationService {
             String branch,
             String commitHash,
             String storagePath,
-            String appRoot
-    ) {}
+            String appRoot,
+            String archiveChecksum,
+            Long sizeBytes
+    ) {
+        public PipelineAnalysisCommand(UUID commandId,
+            UUID deploymentId,
+            UUID stageExecutionId,
+            UUID projectId,
+            UUID sourceSnapshotId,
+            String repositoryUrl,
+            String branch,
+            String commitHash,
+            String storagePath,
+            String appRoot) {
+            this(commandId, deploymentId, stageExecutionId, projectId, sourceSnapshotId, repositoryUrl, branch, commitHash, storagePath, appRoot, null, null);
+        }
+    }
 
     public record ManualAnalysisCommand(
             UUID deploymentId,

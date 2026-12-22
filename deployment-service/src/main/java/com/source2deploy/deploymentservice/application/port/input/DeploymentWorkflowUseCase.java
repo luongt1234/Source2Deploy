@@ -6,8 +6,13 @@ import java.util.UUID;
 
 public interface DeploymentWorkflowUseCase {
 
+    default void handleSourceFetched(UUID eventId, UUID deploymentId, UUID stageExecutionId,
+                             UUID snapshotId, String commitHash, String storagePath) {
+        handleSourceFetched(eventId, deploymentId, stageExecutionId, snapshotId, commitHash, storagePath, null, null);
+    }
+
     void handleSourceFetched(UUID eventId, UUID deploymentId, UUID stageExecutionId,
-                             UUID snapshotId, String commitHash, String storagePath);
+                             UUID snapshotId, String commitHash, String storagePath, String checksum, Long size);
 
     void handleSourceFetchFailed(UUID eventId, UUID deploymentId, UUID stageExecutionId,
                                  String errorCode, String reason);
@@ -27,7 +32,12 @@ public interface DeploymentWorkflowUseCase {
     void handleBuildCompleted(UUID eventId, UUID deploymentId, UUID stageExecutionId,
                               UUID buildJobId, String imageRepository, String imageTag, String imageDigest);
 
-    void handleBuildFailed(UUID eventId, UUID deploymentId, UUID stageExecutionId,
+    default void handleBuildFailed(UUID eventId, UUID deploymentId, UUID stageExecutionId,
+                                   String errorCode, String reason) {
+        handleBuildFailed(eventId, deploymentId, stageExecutionId, null, errorCode, reason);
+    }
+
+    void handleBuildFailed(UUID eventId, UUID deploymentId, UUID stageExecutionId, UUID buildJobId,
                            String errorCode, String reason);
 
     void handleImagePushed(UUID eventId, UUID deploymentId, String imageDigest);

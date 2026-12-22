@@ -165,7 +165,18 @@ public class DeploymentApplicationService
                 return DeploymentDto.fromDomain(deployment);
             }
 
+            if (deployment.getStatus() == DeploymentStatus.CANCEL_REQUESTED) {
+                return DeploymentDto.fromDomain(deployment);
+            }
             Instant now = clock.instant();
+            if (deployment.getStatus() == DeploymentStatus.BUILDING && deployment.getBuildJobId() != null) {
+                UUID stage = deployment.activeStage().orElseThrow().stageExecutionId();
+                outboxPort.enqueue(UUID.randomUUID(), id, stage, KafkaTopics.BUILD_EVENTS, id.toString(),
+                        "BuildCancelRequestedEvent", new com.source2deploy.event.build.BuildCancelRequestedEvent(
+                                deployment.getBuildJobId(), id, stage));
+                deployment.requestCancel(now);
+                return DeploymentDto.fromDomain(deploymentRepository.save(deployment));
+            }
             outboxPort.cancelPendingForDeployment(id);
             boolean dispatched = outboxPort.hasDispatchedCommand(id);
 

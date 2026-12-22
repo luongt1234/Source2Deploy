@@ -4,6 +4,7 @@ import com.source2deploy.buildservice.domain.model.BuildJob;
 import com.source2deploy.buildservice.domain.repository.BuildJobRepository;
 import com.source2deploy.buildservice.infrastructure.persistence.entity.BuildJobJpaEntity;
 import com.source2deploy.buildservice.infrastructure.persistence.repository.SpringDataBuildJobRepository;
+
 import org.springframework.stereotype.Component;
 
 import java.util.Optional;
@@ -20,19 +21,19 @@ public class BuildJobPersistenceAdapter implements BuildJobRepository {
 
     @Override
     public BuildJob save(BuildJob domain) {
-        BuildJobJpaEntity entity = new BuildJobJpaEntity(
-                domain.getId(),
-                domain.getDeploymentId(),
-                domain.getProjectId(),
-                domain.getStatus(),
-                domain.getImageTag(),
-                domain.getImageDigest(),
-                domain.getBuildDurationMs(),
-                domain.getBuildLogs(),
-                domain.getCreatedAt(),
-                domain.getUpdatedAt(),
-                domain.getVersion()
-        );
+        BuildJobJpaEntity entity =
+                new BuildJobJpaEntity(
+                        domain.getId(),
+                        domain.getDeploymentId(),
+                        domain.getProjectId(),
+                        domain.getStatus(),
+                        domain.getImageTag(),
+                        domain.getImageDigest(),
+                        domain.getBuildDurationMs(),
+                        domain.getBuildLogs(),
+                        domain.getCreatedAt(),
+                        domain.getUpdatedAt(),
+                        domain.getVersion());
 
         BuildJobJpaEntity saved = springDataRepository.save(entity);
         return toDomain(saved);
@@ -45,7 +46,9 @@ public class BuildJobPersistenceAdapter implements BuildJobRepository {
 
     @Override
     public Optional<BuildJob> findByDeploymentId(UUID deploymentId) {
-        return springDataRepository.findByDeploymentId(deploymentId).map(this::toDomain);
+        return springDataRepository
+                .findFirstByDeploymentIdOrderByCreatedAtDescIdDesc(deploymentId)
+                .map(this::toDomain);
     }
 
     private BuildJob toDomain(BuildJobJpaEntity entity) {
@@ -60,7 +63,6 @@ public class BuildJobPersistenceAdapter implements BuildJobRepository {
                 entity.getBuildLogs(),
                 entity.getCreatedAt(),
                 entity.getUpdatedAt(),
-                entity.getVersion()
-        );
+                entity.getVersion());
     }
 }

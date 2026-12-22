@@ -59,6 +59,8 @@ public class DeploymentPersistenceAdapter implements DeploymentRepository {
                 domain.getVersion()
         );
         entity.setBuildPlanJson(domain.getBuildPlanJson());
+        entity.setArchiveChecksum(domain.getArchiveChecksum());
+        entity.setArchiveSize(domain.getArchiveSize());
 
         for (DeploymentStage stage : domain.getStages()) {
             DeploymentStageJpaEntity stageEntity = new DeploymentStageJpaEntity(
@@ -152,6 +154,7 @@ public class DeploymentPersistenceAdapter implements DeploymentRepository {
                 entity.getVersion()
         );
         deployment.restoreBuildPlanJson(entity.getBuildPlanJson());
+        deployment.snapshotIntegrity(entity.getArchiveChecksum(), entity.getArchiveSize());
         return deployment;
     }
 }

@@ -36,11 +36,12 @@ import static org.junit.jupiter.api.Assertions.*;
  * Integration test xác thực Flyway V1 + V2, Hibernate ddl-auto=validate,
  * persistence adapters và atomic TransactionPort + Outbox trên PostgreSQL thật.
  */
+@Testcontainers(disabledWithoutDocker = true)
+@org.springframework.test.annotation.DirtiesContext
 @SpringBootTest(properties = {
         "spring.kafka.listener.auto-startup=false",
         "spring.task.scheduling.enabled=false"
 })
-@Testcontainers(disabledWithoutDocker = true)
 class SourcePersistenceIntegrationTest {
 
     @Container

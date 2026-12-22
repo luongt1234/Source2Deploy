@@ -73,3 +73,8 @@ security:
 service:
   openapi:
     description: Container Image Build and Dockerfile Validation Microservice
+
+build:
+  mode: ${BUILD_MODE:simulated}
+  attempts: ${BUILD_MAX_ATTEMPTS:3}
+  lease-seconds: ${BUILD_LEASE_SECONDS:60}

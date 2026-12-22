@@ -1,20 +1,25 @@
 package com.source2deploy.buildservice;
 
-import com.source2deploy.buildservice.application.port.output.BuildEventPublisherPort;
-import com.source2deploy.buildservice.application.port.output.RegistryEventPublisherPort;
-import com.source2deploy.buildservice.application.service.BuildApplicationService;
-import com.source2deploy.buildservice.domain.model.BuildJob;
-import com.source2deploy.buildservice.infrastructure.configuration.BuildBeanConfig;
-import com.source2deploy.buildservice.infrastructure.configuration.RegistryBeanConfig;
-import com.source2deploy.buildservice.infrastructure.persistence.BuildJobPersistenceAdapter;
-import com.source2deploy.buildservice.infrastructure.persistence.ContainerImagePersistenceAdapter;
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.source2deploy.buildservice.application.port.output.BuildRunner;
+import com.source2deploy.buildservice.application.service.BuildWorker;
+import com.source2deploy.buildservice.infrastructure.messaging.consumer.BuildRequestedConsumer;
+import com.source2deploy.buildservice.infrastructure.messaging.producer.BuildOutboxRelay;
+import com.source2deploy.buildservice.infrastructure.persistence.BuildQueue;
+import com.source2deploy.buildservice.infrastructure.runner.SimulatedRunner;
+import com.source2deploy.event.DomainEvent;
+import com.source2deploy.event.build.*;
+
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.jdbc.AutoConfigureTestDatabase;
 import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.transaction.annotation.Propagation;
@@ -23,15 +28,16 @@ import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
+import java.time.Instant;
 import java.util.UUID;
-
-import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.Mockito.*;
+import java.util.concurrent.*;
 
 @DataJpaTest(properties = "spring.jpa.hibernate.ddl-auto=validate")
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
-@Import({BuildBeanConfig.class, RegistryBeanConfig.class, BuildJobPersistenceAdapter.class,
-        ContainerImagePersistenceAdapter.class})
+@Import({
+    BuildQueue.class,
+    org.springframework.boot.autoconfigure.jackson.JacksonAutoConfiguration.class
+})
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
 @Testcontainers
 class BuildPublishingTest {
@@ -45,27 +51,244 @@ class BuildPublishingTest {
         properties.add("spring.datasource.password", postgres::getPassword);
     }
 
-    @Autowired BuildApplicationService builds;
+    @Autowired BuildQueue queue;
     @Autowired JdbcTemplate db;
-    @MockBean RegistryEventPublisherPort imageEvents;
-    @MockBean BuildEventPublisherPort buildEvents;
+    @Autowired ObjectMapper json;
+    final SimulatedRunner runner = new SimulatedRunner();
+    final UUID deployment = UUID.randomUUID();
+    final UUID stage = UUID.randomUUID();
+    final UUID id = UUID.randomUUID();
+    final UUID project = UUID.randomUUID();
+
+    @org.junit.jupiter.api.BeforeEach
+    void reset() {
+        db.execute(
+                "TRUNCATE"
+                    + " build_jobs,container_images,build_cancellations,build_rejections,build_outbox");
+    }
+
+    BuildRequestedEvent request() {
+        return new BuildRequestedEvent(
+                id,
+                deployment,
+                stage,
+                project,
+                UUID.randomUUID(),
+                "repo",
+                "main",
+                "commit",
+                "s3://bucket/source",
+                "Dockerfile",
+                "maven",
+                Instant.now());
+    }
+
+    void submit(BuildRequestedEvent cmd) {
+        queue.accept(id, cmd, runner.mode());
+    }
+
+    void work() {
+        new BuildWorker(queue, runner, 3).runNext();
+    }
+
+    String status() {
+        return db.queryForObject("select status from build_jobs", String.class);
+    }
+
+    int count(String table) {
+        return db.queryForObject("select count(*) from " + table, Integer.class);
+    }
 
     @Test
-    void retriesAfterPublicationFailureReuseTheCommittedBuildAndImage() {
-        UUID buildId = UUID.randomUUID();
-        UUID deployment = UUID.randomUUID();
-        UUID project = UUID.randomUUID();
-        doThrow(new IllegalStateException("broker unavailable")).doNothing()
-                .when(imageEvents).publishImagePushed(any());
+    void replayAndConflictPreserveResult() {
+        var request = request();
+        submit(request);
+        submit(request);
+        assertEquals("QUEUED", status());
+        work();
+        submit(request);
+        submit(request());
+        work();
+        assertEquals("SUCCESS", status());
+        assertEquals(1, count("container_images"));
+        assertEquals(1, count("build_rejections"));
+        assertEquals(2, count("build_outbox"));
+        assertEquals(
+                "simulated:" + id,
+                db.queryForObject("select image_digest from container_images", String.class));
+    }
 
-        assertThrows(IllegalStateException.class, () -> builds.triggerBuild(buildId, deployment, project, "1234567"));
-        verifyNoInteractions(buildEvents);
-        BuildJob job = builds.triggerBuild(buildId, deployment, project, "1234567");
+    @Test
+    void rejectsMalformedAndMissingIdentity() {
+        var consumer = new BuildRequestedConsumer(queue, runner, json);
+        consumer.handleBuildRequested(
+                DomainEvent.of("BuildRequestedEvent", deployment, deployment, "bad"));
+        consumer.handleBuildRequested(
+                DomainEvent.of("BuildRequestedEvent", deployment, deployment, java.util.Map.of()));
+        consumer.handleBuildRequested(
+                DomainEvent.of("BuildCompletedEvent", deployment, deployment, null));
+        assertEquals(2, count("build_rejections"));
+        assertEquals(0, count("build_jobs"));
+    }
 
-        assertNotNull(job.getImageDigest());
-        assertEquals(job.getImageDigest(), db.queryForObject(
-                "select image_digest from container_images where deployment_id = ?", String.class, deployment));
-        assertEquals(job.getImageDigest(), builds.getJobById(buildId).getImageDigest());
-        verify(buildEvents).publishBuildCompleted(job);
+    @Test
+    void cancelBeforeArrivalAndDuplicateCancellation() {
+        var cancel = new BuildCancelRequestedEvent(id, deployment, stage);
+        queue.cancel(cancel);
+        queue.cancel(cancel);
+        submit(request());
+        work();
+        assertEquals("CANCELLED", status());
+        assertEquals(0, count("container_images"));
+        assertEquals(1, count("build_outbox"));
+    }
+
+    @Test
+    void simultaneousClaimsAndFencing() throws Exception {
+        submit(request());
+        try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            var start = new CountDownLatch(1);
+            Callable<BuildQueue.Claim> task =
+                    () -> {
+                        start.await();
+                        return queue.claim("simulated");
+                    };
+            var a = pool.submit(task);
+            var b = pool.submit(task);
+            start.countDown();
+            assertNotEquals(a.get() == null, b.get() == null);
+            var stale = a.get() == null ? b.get() : a.get();
+            db.update("update build_jobs set lease_until=now()-interval '1 second'");
+            var current = queue.claim("simulated");
+            assertFalse(queue.renew(stale));
+            queue.finish(stale, null, "STALE", false);
+            assertEquals("BUILDING", status());
+            queue.cancel(new BuildCancelRequestedEvent(id, deployment, stage));
+            assertFalse(queue.renew(current));
+            queue.finish(current, runner.run(request(), null), null, false);
+            assertEquals("CANCELLED", status());
+        }
+    }
+
+    @Test
+    void retriesTransientErrorsAndEnforcesDeadline() {
+        submit(request());
+        var claim = queue.claim("simulated");
+        queue.finish(claim, null, "TEMPORARY", true);
+        assertEquals("QUEUED", status());
+        assertEquals(0, count("build_outbox"));
+        db.update("update build_jobs set deadline_at=now()-interval '1 second'");
+        work();
+        assertEquals("FAILED", status());
+        assertEquals(
+                "BUILD_TIMEOUT",
+                db.queryForObject("select error_code from build_jobs", String.class));
+    }
+
+    @Test
+    void lostWorkerRetainsExactPushIntentForRestart() {
+        submit(request());
+        var claim = queue.claim("simulated");
+        var intent =
+                new BuildRunner.Intent(
+                        "registry/app", "sha256:" + "a".repeat(64), new byte[] {1, 2, 3}, 12L);
+        queue.beforePush(claim, intent);
+        db.update("update build_jobs set lease_until=now()-interval '2 seconds'");
+        var resumed = queue.claim("simulated");
+        assertArrayEquals(intent.manifest(), resumed.intent().manifest());
+        assertEquals(intent.digest(), resumed.intent().digest());
+        assertThrows(BuildRunner.Failure.class, () -> queue.beforePush(claim, intent));
+        assertThrows(
+                BuildRunner.Failure.class,
+                () ->
+                        queue.beforePush(
+                                resumed,
+                                new BuildRunner.Intent("different", "bad", new byte[0], 0)));
+    }
+
+    @Test
+    void unexpectedBrokerFailureKeepsBothEventsDurable() {
+        submit(request());
+        work();
+        @SuppressWarnings("unchecked")
+        KafkaTemplate<String, Object> offline = mock(KafkaTemplate.class);
+        when(offline.send(anyString(), anyString(), any()))
+                .thenReturn(CompletableFuture.failedFuture(new IllegalStateException("offline")));
+        new BuildOutboxRelay(db, offline, json).publish();
+        assertEquals("SUCCESS", status());
+        assertEquals(
+                2,
+                db.queryForObject(
+                        "select count(*) from build_outbox where attempts=1 and published_at is"
+                            + " null",
+                        Integer.class));
+    }
+
+    @Test
+    void transientRunnerFailureCompletesOnlyAfterRetry() {
+        submit(request());
+        BuildRunner flaky = mock(BuildRunner.class);
+        when(flaky.mode()).thenReturn("simulated");
+        when(flaky.run(any(), any()))
+                .thenThrow(new BuildRunner.Failure("TEMPORARY", true))
+                .thenAnswer(call -> runner.run(call.getArgument(0), call.getArgument(1)));
+        var worker = new BuildWorker(queue, flaky, 2);
+        worker.runNext();
+        assertEquals("QUEUED", status());
+        assertEquals(0, count("build_outbox"));
+        db.update("update build_jobs set available_at=now()");
+        worker.runNext();
+        assertEquals("SUCCESS", status());
+        assertEquals(2, count("build_outbox"));
+        assertEquals(2, queue.details(id).attempt());
+    }
+
+    @Test
+    void missingStorageFailsOnceEvenOnReplay() {
+        var invalid =
+                new BuildRequestedEvent(
+                        id,
+                        deployment,
+                        project,
+                        "repo",
+                        "main",
+                        "commit",
+                        "Dockerfile",
+                        "maven",
+                        Instant.now());
+        submit(invalid);
+        work();
+        submit(invalid);
+        work();
+        assertEquals("FAILED", status());
+        assertTrue(
+                db.queryForObject("select envelope from build_outbox", String.class)
+                        .contains("SNAPSHOT_PATH_MISSING"));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void failedAuditDoesNotBlockCompletionAndReplaysSameIdAfterRestart() {
+        submit(request());
+        work();
+        KafkaTemplate<String, Object> kafka = mock(KafkaTemplate.class);
+        when(kafka.send(anyString(), anyString(), any()))
+                .thenReturn(CompletableFuture.completedFuture(null));
+        when(kafka.send(eq("registry.events"), anyString(), any()))
+                .thenThrow(new IllegalStateException("offline"))
+                .thenReturn(CompletableFuture.completedFuture(null));
+        new BuildOutboxRelay(db, kafka, json).publish();
+        assertEquals(
+                "build.events",
+                db.queryForObject(
+                        "select topic from build_outbox where published_at is not null",
+                        String.class));
+        db.update("update build_outbox set available_at=now()");
+        new BuildOutboxRelay(db, kafka, json).publish();
+        var captor = org.mockito.ArgumentCaptor.forClass(DomainEvent.class);
+        verify(kafka, times(2))
+                .send(eq("registry.events"), eq(deployment.toString()), captor.capture());
+        assertEquals(captor.getAllValues().getFirst(), captor.getAllValues().getLast());
+        verify(kafka).send(eq("build.events"), eq(deployment.toString()), any());
     }
 }

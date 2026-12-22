@@ -62,7 +62,7 @@ public class S3SourceArtifactReader implements SourceArtifactReaderPort {
         Path tempDir = createTempWorkspace();
         try (ResponseInputStream<GetObjectResponse> s3Stream = s3Client.getObject(
                 GetObjectRequest.builder().bucket(bucket).key(key).build())) {
-            extractor.extract(s3Stream, tempDir);
+            extractor.extractVerified(s3Stream, tempDir, snapshotRef.archiveChecksum(), snapshotRef.sizeBytes());
             return new LocalSourceArtifactReader.TempWorkspace(tempDir);
         } catch (ArtifactReadException ex) {
             LocalSourceArtifactReader.deleteQuietly(tempDir);

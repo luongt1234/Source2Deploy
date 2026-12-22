@@ -2,7 +2,7 @@
 
 Khi người dùng bấm **Deploy**, `deployment-service` tạo một lần triển khai và điều phối năm bước qua Kafka. Mỗi worker trả kết quả về cho `deployment-service`. Service này lưu kết quả, cập nhật trạng thái và quyết định có gửi lệnh tiếp theo hay dừng.
 
-> **Phạm vi hiện tại** — Hệ thống đã lấy và phân tích mã nguồn. Build và push image, tạo hạ tầng và rollout ứng dụng còn được mô phỏng. Vì vậy, trạng thái `COMPLETED` cho biết luồng xử lý đã hoàn tất. Cần kiểm tra riêng trước khi kết luận ứng dụng đang chạy trên AWS.
+> **Phạm vi hiện tại** — Hệ thống đã lấy và phân tích mã nguồn. Build và push image mặc định dùng mô phỏng. Chế độ local và ECR dùng BuildKit và xác minh digest. Tạo hạ tầng và rollout ứng dụng vẫn được mô phỏng. Vì vậy, trạng thái `COMPLETED` cho biết luồng xử lý đã hoàn tất. Cần kiểm tra riêng trước khi kết luận ứng dụng đang chạy trên AWS.
 
 ## 1. Người dùng và các service
 
@@ -54,11 +54,13 @@ sequenceDiagram
     S-->>D: SourceFetchedEvent
     D->>A: AnalysisRequestedEvent
     A-->>D: AnalysisCompletedEvent
-    Note over B,R: Các thao tác Docker và AWS đang được mô phỏng
+    Note over B,R: Build tùy theo cấu hình, hạ tầng và rollout mô phỏng
     D->>B: BuildRequestedEvent
-    B-->>D: ImagePushedEvent
-    Note over D,B: Chỉ ghi nhận việc push
-    B-->>D: BuildCompletedEvent
+    par Hai sự kiện độc lập
+        B-->>D: ImagePushedEvent (audit)
+    and Kết quả điều phối
+        B-->>D: BuildCompletedEvent
+    end
     D->>I: InfrastructureRequestedEvent
     I-->>D: InfrastructureReadyEvent
     D->>R: ApplicationDeployRequestedEvent
@@ -80,7 +82,9 @@ sequenceDiagram
 | `PROVISIONING_INFRA` | `infrastructure-service` chuẩn bị thông tin hạ tầng theo môi trường và cổng ứng dụng. | `ecsClusterArn`, `targetGroupArn`, `albDnsName` |
 | `DEPLOYING` | `deploy-service` nhận thông tin image, hạ tầng và cấu hình chạy ứng dụng. | `releaseId`, `liveUrl` |
 
-Kafka chuyển **tham chiếu đến snapshot** qua `storagePath`. Analyzer đọc nội dung từ kho lưu trữ. Khi tích hợp thật, build worker sẽ dùng snapshot đó để tạo image và push lên ECR, Terraform sẽ tạo tài nguyên AWS và deploy worker sẽ triển khai image lên ECS Fargate.
+Kafka chuyển **tham chiếu đến snapshot** qua `storagePath`. Analyzer đọc nội dung từ kho lưu trữ. Với build thật, analyzer và build cùng kiểm tra checksum của archive. Build worker tạo image, push vào registry và xác minh digest. Bộ điều phối gửi URI gắn digest sang deploy-service.
+
+Xem [cách vận hành và kiểm thử build-service](build-service/README.md) để theo dõi cách xử lý snapshot, BuildPlan, image và sự kiện khi gửi lại lệnh.
 
 ## 3. Tra cứu sự kiện Kafka
 

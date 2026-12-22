@@ -61,7 +61,7 @@ public class LocalSourceArtifactReader implements SourceArtifactReaderPort {
                 || realCandidate.getFileName().toString().endsWith(".tgz")) {
             Path tempDir = createTempWorkspace();
             try (InputStream in = Files.newInputStream(realCandidate)) {
-                extractor.extract(in, tempDir);
+                extractor.extractVerified(in, tempDir, snapshotRef.archiveChecksum(), snapshotRef.sizeBytes());
                 return new TempWorkspace(tempDir);
             } catch (RuntimeException ex) {
                 deleteQuietly(tempDir);

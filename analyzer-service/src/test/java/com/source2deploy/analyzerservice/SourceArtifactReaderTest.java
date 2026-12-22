@@ -21,6 +21,18 @@ import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.*;
 
 class SourceArtifactReaderTest {
+    @Test
+    void verifiesCompressedBytesBeforeExtraction(@TempDir Path dest) throws Exception {
+        byte[] archive = createTarGz("Dockerfile", "FROM scratch", false);
+        String hash = java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(archive));
+        var reader = new TarGzSafeExtractor();
+        assertThrows(ArtifactReadException.class, () -> reader.extractVerified(new ByteArrayInputStream(archive), dest, "bad", null));
+        assertThrows(ArtifactReadException.class, () -> reader.extractVerified(new ByteArrayInputStream(archive), dest, hash, 1L));
+        assertFalse(Files.exists(dest.resolve("Dockerfile")));
+        reader.extractVerified(new ByteArrayInputStream(archive), dest, hash, (long) archive.length);
+        assertTrue(Files.exists(dest.resolve("Dockerfile")));
+    }
+
 
     @Test
     void shouldPreserveLocalFixtureOnClose(@TempDir Path root) throws IOException {
