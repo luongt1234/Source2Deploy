@@ -145,6 +145,8 @@ Each service is responsible for a specific part of the deployment lifecycle. Ser
 
 ## 4. Deployment Workflow
 
+See the [service flow diagrams and Kafka event reference (Vietnamese)](docs/deployment-flow.md) for the current implementation and simulated AWS steps.
+
 A typical deployment follows these stages:
 
 **Step 1 – Project Registration**
