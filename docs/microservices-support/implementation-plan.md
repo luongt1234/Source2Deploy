@@ -1,0 +1,185 @@
+# Kế hoạch triển khai nhiều service từ một repository
+
+[Phân tích vấn đề và sơ đồ](README.md) · [Luồng một ứng dụng hiện tại](../deployment-flow.md) · Nhánh `feat/microservices-support` · Mốc `6e4b4f8`
+
+**Trạng thái** · Đề xuất. Tên API, sự kiện, bảng và trạng thái mới dưới đây là dự kiến. Bước 0–7 ưu tiên build thật cho monorepo. Bước 8–9 nghiệm thu runtime trên môi trường thử. Bước 10 mở rộng theo nhu cầu.
+
+**Cách làm mỗi bước** · Viết test tái hiện trước, chạy để thấy đúng nguyên nhân thất bại, triển khai phần nhỏ nhất, chạy lại test mới và hồi quy module. Khi thay contract, chạy cả bên gửi lẫn bên nhận. Ghi commit, lệnh, kết quả, số test bỏ qua và phần còn mô phỏng vào PR. Chỉ đánh dấu xong khi có bằng chứng cho tiêu chí đạt.
+
+| Thứ tự | Phần việc | Phụ thuộc | Kết quả kiểm tra được |
+| --- | --- | --- | --- |
+| [0](#step-0) | Chuẩn hóa bộ mẫu | — | Phân biệt lỗi Dockerfile, lỗi phân tích và lỗi điều phối |
+| [1](#step-1) | Contracts | 0 | Đọc được payload cũ và manifest mới |
+| [2](#step-2) | Phân loại | 1 | 10 service, 3 thư viện |
+| [3](#step-3) | Context và dependency | 2 | Kế hoạch cho từng service có thể kiểm chứng |
+| [4](#step-4) | API và lưu nhóm | 1, 3 | Xác nhận một lần, tạo đúng số deployment con |
+| [5](#step-5) | Scheduler và worker | 4 | Job độc lập, có giới hạn, trả digest đúng service |
+| [6](#step-6) | Tổng hợp, retry, hủy | 5 | Kết quả đến trễ hoặc trùng không làm sai trạng thái |
+| [7](#step-7) | Tích hợp monorepo | 0–6 | Có bằng chứng build thật và hồi quy toàn luồng |
+| [8](#step-8) | Hạ tầng, cấu hình và dữ liệu | 7 | Môi trường thử tách quyền theo service |
+| [9](#step-9) | Rollout, rollback và theo dõi | 8 | Kiểm tra sức khỏe và phục hồi được |
+| [10](#step-10) | Mở rộng | Sau mốc liên quan | Mỗi khả năng có bộ test riêng |
+
+<a id="step-0"></a>
+## Bước 0 — Chốt bộ mẫu và kết quả ban đầu
+
+- [x] Chạy hồi quy nhanh trên `6e4b4f8` ngày 22/12/2026 theo lệnh ở cuối tài liệu. Cả 21 test đều đạt, không có test bỏ qua. Gồm 7 test analyzer, 9 workflow và 5 recipe. Giữ [test báo lỗi khi có nhiều root](../../analyzer-service/src/test/java/com/source2deploy/analyzerservice/ProjectAnalysisEngineTest.java#L151) cho chế độ cũ.
+- [ ] Tạo mẫu nhỏ trong test resources gồm một POM tổng hợp, hai ứng dụng `api` và `worker`, một thư viện `common`, một module test và Compose. Hai Dockerfile phải dùng mã trong `common`. Thêm biến thể một Dockerfile lỗi, một service khởi động chậm, một thư mục chưa đủ bằng chứng.
+- [ ] Dùng bản checkout sạch tại commit cố định làm mẫu lớn. Đối chiếu [POM](../../pom.xml#L30), [Compose](../../docker-compose.yml#L115) và [.dockerignore](../../.dockerignore). Ghi danh sách mong đợi bằng tay trong test để tránh lấy chính kết quả scanner làm đáp án.
+- [ ] Build trực tiếp hai mẫu đối chứng từ gốc repo. Kiểm tra riêng đường dẫn reactor trong [source-service/Dockerfile](../../source-service/Dockerfile). Nếu lỗi, xử lý Dockerfile trong thay đổi riêng, ghi lại commit mới và chạy lại trực tiếp trước khi so với pipeline. Kiểm tra tương tự cho các Dockerfile còn lại trước mốc 10/10.
+
+```powershell
+docker buildx build --load -f build-service/Dockerfile -t s2d-check/build-service:baseline .
+docker buildx build --load -f source-service/Dockerfile -t s2d-check/source-service:baseline .
+```
+
+**Đạt khi** test phân biệt được ba lỗi độc lập gồm nhận nhầm thư viện, chọn sai context và lỗi vốn có của Dockerfile. Ghi riêng lỗi tải base image hay Maven dependency nếu môi trường thiếu kết nối.
+
+<a id="step-1"></a>
+## Bước 1 — Chốt hợp đồng dữ liệu và tương thích
+
+- [ ] Trong [shared/event-contracts](../../shared/event-contracts/src/main/java/com/source2deploy/event), giữ nguyên [BuildPlanDto v1](../../shared/event-contracts/src/main/java/com/source2deploy/event/analysis/BuildPlanDto.java). Thêm DTO cho manifest, thông tin từng service và nguồn bằng chứng. Giữ domain model trong từng service.
+- [ ] Chốt các trường tối thiểu theo bảng dưới. Lưu bản nháp riêng với bản được duyệt. Phân biệt phiên bản schema dùng để giải mã với phiên bản nội dung người dùng xác nhận.
+- [ ] Định nghĩa lệnh phân tích nhiều service và kết quả riêng, chẳng hạn `ManifestAnalysisRequested`, `ManifestProposed` và `ManifestAnalysisFailed`. Tách đường nhận lệnh mới để consumer cũ không thể xử lý nhầm một bản nháp như plan đã duyệt.
+- [ ] Bổ sung liên kết nhóm cho [BuildRequestedEvent](../../shared/event-contracts/src/main/java/com/source2deploy/event/build/BuildRequestedEvent.java) và kết quả tương ứng. Đọc được bản tin cũ thiếu trường mới. Chỉ gửi lệnh nhóm sau khi worker hỗ trợ phiên bản mới.
+
+| Phạm vi | Trường hoặc quy tắc |
+| --- | --- |
+| Manifest | `schemaVersion`, `manifestVersion`, `projectId`, `sourceSnapshotId`, commit đã resolve, checksum, kích thước, danh sách service |
+| Service | `serviceKey` ổn định và duy nhất trong project, loại, `buildPlan`, module nguồn, `buildDependsOn`, `readyAfter`, cổng, visibility, readiness, tham chiếu cấu hình |
+| Đề xuất từ analyzer | Đường dẫn bằng chứng, nguồn phát hiện, độ tin cậy, cảnh báo và trường cần người dùng xác nhận |
+| Lần phát hành | `releaseGroupId`, phiên bản manifest, môi trường, danh sách đã chọn, `failurePolicy`, `maxParallelBuilds` |
+| Job | ID nhóm, `serviceKey`, `deploymentId` con, `stageExecutionId`, `buildJobId`, snapshot, deadline. Mỗi kết quả phải đối chiếu đúng lần chạy |
+
+**Test và tiêu chí đạt** · Đọc lại JSON cũ, round-trip manifest hai service, từ chối schema lạ, khóa service trùng, plan trỏ khác snapshot, cổng sai và secret thô. Bản tin mới gửi nhầm đường cũ không được tạo job.
+
+<a id="step-2"></a>
+## Bước 2 — Phân loại thành phần trong analyzer
+
+- [ ] Tách thao tác phát hiện nhiều thành phần khỏi thao tác chọn một root trong [ProjectAnalysisEngine](../../analyzer-service/src/main/java/com/source2deploy/analyzerservice/domain/detector/ProjectAnalysisEngine.java). Dùng một lần quét cho mỗi snapshot. Không thực thi script trong repo khi phân tích.
+- [ ] Phân loại POM tổng hợp, ứng dụng, worker, thư viện, test, migration, công cụ và `UNKNOWN`. Kiểm tra entry point, plugin đóng gói, Dockerfile, lệnh khởi động và thông tin module. Có manifest và thư mục source đơn thuần chưa đủ để tự chọn service.
+- [ ] Trả lý do cho từng kết luận. Khi tín hiệu mâu thuẫn, giữ ứng viên để người dùng xác nhận. Không tự build library, test hay thư mục chưa rõ. Giữ detector Java, Node, Python và Dockerfile độc lập.
+
+**Test và tiêu chí đạt** · Mẫu nhỏ có đúng hai ứng dụng. Mẫu lớn có đúng mười root `*-service` ở cấp đầu, ba thư viện `shared/event-contracts`, `shared/resource-security`, `shared/service-base` và không có job cho POM gốc. Kiểm tra thêm repo rỗng, Dockerfile đơn, Node + Python, chọn root sai và chế độ cũ vẫn trả `AMBIGUOUS_PROJECT`.
+
+<a id="step-3"></a>
+## Bước 3 — Xác định Docker context và hai loại phụ thuộc
+
+- [ ] Giải quyết độc lập `appRoot`, `buildContext` và `dockerfilePath`. Ưu tiên cấu hình đã xác nhận, sau đó Compose tĩnh, rồi quy tắc theo stack. Resolve đường dẫn tương đối theo file cấu hình trước khi chuẩn hóa về gốc snapshot. Yêu cầu xác nhận khi Compose cần biến chưa biết hoặc có nhiều lựa chọn.
+- [ ] Với Maven nhiều module, tìm POM cha, module được tham chiếu và lệnh `-pl … -am`. Chọn context đủ chứa các source cần dùng. Kiểm tra file tồn tại, đường dẫn vượt snapshot, symlink và phạm vi gửi cho builder. Không tự mở rộng context tới toàn repo khi thiếu bằng chứng.
+- [ ] Lưu `sourceModules` riêng. Chỉ tạo cạnh `buildDependsOn` khi job sau cần artifact của job trước có cách chuyển giao rõ ràng. Nếu chưa hỗ trợ loại artifact đó, báo lỗi trước khi lập lịch.
+- [ ] Lưu `readyAfter` riêng với thông tin liên lạc, database, cache, broker và API ngoài. Ghi nguồn bằng chứng và cho phép người dùng chỉnh. Từ chối cạnh bắt buộc không có đích hoặc chu trình chờ bắt buộc, trả đường đi tạo vòng. Hai service gọi nhau qua HTTP vẫn có thể khởi động độc lập.
+
+**Test và tiêu chí đạt** · Cả 10 plan có sẵn Dockerfile đều khớp Compose. Riêng `build-service` phải cho ra bộ `build-service`, `.`, `build-service/Dockerfile`, `8084`. Thử context cục bộ, Compose lồng thư mục, thiếu file, đường dẫn thoát root, dependency ngoài, chu trình và hai ứng dụng cùng dùng `common` có thể build song song.
+
+<a id="step-4"></a>
+## Bước 4 — Tạo nhóm, duyệt manifest và lưu deployment con
+
+- [ ] Trong `deployment-service`, thêm migration Flyway cho `release_groups`, `release_manifests` và liên kết nhóm với `deployments`. Giữ trường mới nullable cho dữ liệu cũ. Đặt unique theo nhóm và phiên bản manifest, theo nhóm và service cho deployment con. Lưu lịch sử các lần chạy job riêng.
+- [ ] Tạo một bản ghi điều phối cho giai đoạn source và analysis của nhóm. Sử dụng ID deployment điều phối cho các contract hiện có yêu cầu `deploymentId`. Tách nhánh xử lý kết quả source của nhóm để chỉ phát một lệnh phân tích manifest. Không cho bản ghi điều phối bước vào nhánh build đơn.
+- [ ] Lấy source một lần qua `source-service`. Giữ snapshot cho tới khi hết thời hạn retry của nhóm. Deployment con bắt đầu từ plan đã duyệt, sử dụng lại commit, vị trí object, checksum và kích thước của nhóm.
+- [ ] Thêm API qua gateway, kiểm tra quyền theo project và môi trường. Đề xuất các thao tác dưới đây. Trả cùng kết quả cho yêu cầu trùng khóa và cùng nội dung. Từ chối cùng khóa với nội dung khác.
+
+| API dự kiến | Hành vi |
+| --- | --- |
+| `POST /api/v1/release-groups` | Tạo nhóm, trả 202 và ID. Sau khi phân tích, dừng ở `AWAITING_APPROVAL` |
+| `GET /api/v1/release-groups/{id}` | Trả bản nháp hoặc manifest đã duyệt, cảnh báo, kết quả và lý do chặn theo service |
+| `POST /api/v1/release-groups/{id}/approve` | Nhận phiên bản, tập service, override và chính sách. Kiểm tra lại đường dẫn, quyền và quan hệ bắt buộc. Từ chối bản cũ với 409 |
+| `POST /api/v1/release-groups/{id}/cancel` | Ngăn phát job mới và gửi hủy các job đang chạy |
+| `POST /api/v1/release-groups/{id}/services/{key}/retry` | Chỉ chạy lại service đủ điều kiện trên cùng bản đã duyệt |
+
+- [ ] Trong một transaction, khóa phiên bản nhóm, lưu manifest bất biến, tạo một deployment con cho mỗi service đã chọn và ghi outbox. Chặn lựa chọn thiếu phụ thuộc bắt buộc chưa được đáp ứng. Thay đổi source hoặc kế hoạch sau duyệt phải tạo lần phát hành mới.
+
+**Test và tiêu chí đạt** · Migration chạy được trên DB trống và DB có deployment cũ. Hai yêu cầu duyệt đồng thời cho cùng bản chỉ tạo một tập con. Chọn hai trong mười service có một snapshot, hai deployment con, không phát job trước duyệt. Thử sai chủ sở hữu, bản cũ, snapshot hết hạn, hủy trước duyệt và khởi động lại sau khi commit nhưng chưa phát Kafka.
+
+<a id="step-5"></a>
+## Bước 5 — Lập lịch và build từng service
+
+- [ ] Đặt scheduler trong `deployment-service`. Khóa nhóm khi chọn job, tính số slot còn trống sau khi trừ cả job đã phát và đang chạy. Chỉ phát các job đã có đủ đầu vào. Đặt giới hạn dương theo nhóm và trần theo tài nguyên worker. Ghi trạng thái và outbox cùng transaction.
+- [ ] Dùng lại [BuildQueue](../../build-service/src/main/java/com/source2deploy/buildservice/infrastructure/persistence/BuildQueue.java) và [BuildWorker](../../build-service/src/main/java/com/source2deploy/buildservice/application/service/BuildWorker.java). Mỗi job có workspace riêng, cùng đọc snapshot bất biến. Kiểm tra lease, heartbeat, checksum và deadline trước các thao tác tốn tài nguyên.
+- [ ] Kiểm tra Dockerfile có sẵn với context khác app root. Với cấu hình tự sinh chưa hỗ trợ layout, từ chối sớm kèm hướng dẫn cung cấp Dockerfile. Chỉ mở rộng template khi có test tạo image và gọi được ứng dụng.
+- [ ] Đặt repository theo `<prefix>/<projectId>/<serviceKey>`, tag theo commit và job. Kiểm tra tên sau chuẩn hóa để tránh xung đột. Xác minh digest sau push, lưu cùng job và phiên bản manifest. Chỉ dùng kết quả build chính để chuyển bước. `ImagePushedEvent` phục vụ audit.
+- [ ] Trong giai đoạn local chỉ dùng fixture đã kiểm soát. Trước khi nhận source chưa tin cậy, cô lập builder, giới hạn CPU, RAM, disk, thời gian và egress. Không cấp Docker socket, secret runtime hoặc quyền deploy cho mã trong build.
+
+**Test và tiêu chí đạt** · Với ba job độc lập và giới hạn hai, chỉ phát hai job đầu. Một job xong mới mở slot tiếp theo. Thử hai scheduler tranh slot, worker mất lease, checksum sai, timeout, push xong mất kết nối, tag xung đột, digest không khớp và đường dẫn ngoài snapshot. Không có job nào ghi đè kết quả service khác.
+
+<a id="step-6"></a>
+## Bước 6 — Tổng hợp kết quả, xử lý lỗi và hủy
+
+- [ ] Tách bước `BUILD_SUCCEEDED` của deployment con khỏi [nhánh cấp hạ tầng ngay lập tức](../../deployment-service/src/main/java/com/source2deploy/deploymentservice/application/service/DeploymentWorkflowService.java#L170). Chỉ nhóm được phát lệnh chuẩn bị hạ tầng chung sau khi kiểm tra chính sách. Giữ nguyên luồng cũ cho deployment độc lập.
+- [ ] Dùng inbox loại sự kiện trùng. Đối chiếu ID nhóm, deployment, stage và job đang hoạt động. Cập nhật kết quả con, tổng hợp nhóm, giải phóng slot và ghi outbox trong cùng transaction. Dùng ràng buộc duy nhất theo nhóm và lần chuyển bước để tránh cấp hạ tầng hai lần.
+- [ ] Phân biệt retry tự động của worker trong cùng job với retry do người dùng yêu cầu sau khi job đã kết thúc. Lần chạy thủ công cấp stage và job mới, giữ lịch sử cũ. Không build lại service đã thành công nếu manifest và digest vẫn hợp lệ.
+- [ ] Thêm ID nhóm, service và lần chạy vào log của `monitoring-service`. Hiển thị số lượng từng trạng thái và service đang chặn nhóm. Lọc thông tin nhạy cảm ở cả log và event.
+
+| Tình huống cần test | Kết quả bắt buộc với chính sách mặc định |
+| --- | --- |
+| A thành công trước B | A giữ digest, nhóm còn `BUILDING`, 0 lệnh hạ tầng |
+| A và B cùng thành công | Nhóm `BUILD_SUCCEEDED`, tối đa một lệnh chuẩn bị hạ tầng chung khi bật rollout |
+| A lỗi, B phụ thuộc build vào A, C độc lập | A `FAILED`, B `BLOCKED` có lý do, C có thể hoàn tất. Nhóm `BUILD_FAILED` sau khi hết job khả thi, 0 lệnh hạ tầng |
+| Retry A thành công | Mở lại B khi đủ điều kiện, giữ digest C, bỏ qua kết quả muộn của A cũ |
+| Bản tin lặp, sai job hoặc kết quả cũ sau timeout | Không đếm đôi, không phục hồi nhầm job, không phát thêm lệnh |
+| Hủy trong khi có cả job đợi và đang chạy | Ngừng cấp slot, gửi hủy đúng bộ job/deployment/stage, chờ xác nhận hoặc deadline. Image đã push có thể còn trong registry |
+| Restart sau khi job cuối hoàn tất | Khôi phục từ DB và outbox, không chạy lại service đã xong |
+
+**Đạt khi** các trường hợp trên có test riêng, kể cả hai kết quả cuối đến đồng thời. Chế độ chỉ kiểm tra build luôn dừng tại kết quả build, không cấp tài nguyên.
+
+<a id="step-7"></a>
+## Bước 7 — Chạy tích hợp từ API đến registry
+
+- [ ] Mở rộng [PipelineSource](../../source-service/src/test/java/com/source2deploy/fixtures/PipelineSource.java) và [BuildPipelineIT](../../build-service/src/test/java/com/source2deploy/buildservice/BuildPipelineIT.java). Chỉ thay phần lấy Git cho bộ mẫu. Dùng PostgreSQL, Kafka, MinIO, BuildKit và registry tạm. Chạy lại các ca cũ trước khi thêm luồng nhóm.
+- [ ] Chạy mẫu hai service với hai worker. Gọi API tạo nhóm, duyệt, gửi lặp cùng khóa, kiểm tra số snapshot, plan, job, kết quả, log và số lệnh hạ tầng. Lấy lại image theo digest từ registry, chạy từng image và kiểm tra HTTP hoặc tín hiệu hoạt động của worker.
+- [ ] Lặp lại với một Dockerfile lỗi, một job bị hủy, retry thủ công, Kafka gửi lặp, deadline hết và worker restart. Đối chiếu từng ca với bảng bước 6. Xác nhận không lộ secret trong log, event, build context và image.
+- [ ] Chạy mẫu lớn ở chế độ chỉ build trên commit đã qua bước 0. Lưu bảng `serviceKey → appRoot → context → jobId → digest → trạng thái` cùng commit, manifest version, số lần thử và thời gian. Ghi rõ nếu có service chưa build được.
+
+**Đạt khi** bản chạy thành công có 1 snapshot, 10 service, 3 thư viện, 10 plan, 10 job ban đầu và 10 kết quả digest đã xác minh. Không yêu cầu các digest khác nhau nếu nội dung image giống nhau. Hồi quy luồng một ứng dụng vẫn đạt. Không dùng digest mô phỏng để nghiệm thu.
+
+<a id="step-8"></a>
+## Bước 8 — Chuẩn bị hạ tầng và dữ liệu trên môi trường thử
+
+- [ ] `infrastructure-service` quản lý network, cluster, DNS nội bộ và load balancer theo project và môi trường. Tách workload, cổng, tài nguyên, quyền và health check theo service. Chỉ mở ingress công khai cho service được khai báo. Đối chiếu trạng thái thực khi lệnh được gửi lại.
+- [ ] Tách cấu hình build và runtime theo service, môi trường. Dùng secret reference có phiên bản, cấp quyền đọc lúc chạy. Lập kế hoạch chuyển dữ liệu cũ trong `deployment_env_vars` sang kho secret, xác minh đọc lại trước khi loại bỏ giá trị cũ.
+- [ ] Khai báo chủ sở hữu database, quyền truy cập, phiên bản schema, migration cần phê duyệt và khóa chống chạy trùng. Ưu tiên thay đổi schema tương thích với cả hai phiên bản ứng dụng. Hoãn thao tác xóa dữ liệu tới sau thời hạn rollback.
+- [ ] Kiểm tra hạn mức và cô lập builder, phân quyền registry theo project, chính sách quét image, SBOM, provenance, chữ ký và thời gian giữ digest đang chạy hoặc còn dùng để rollback. Chặn phát hành nếu kiểm tra bắt buộc thất bại.
+
+**Test và tiêu chí đạt** · Cấp lại cùng lệnh không nhân đôi tài nguyên. Service nội bộ truy cập được qua DNS trong mạng, bị chặn từ ngoài. Thử secret sai môi trường, migration lỗi, thiếu quyền registry, image bị từ chối và dọn tài nguyên riêng mà vẫn giữ hạ tầng dùng chung.
+
+<a id="step-9"></a>
+## Bước 9 — Rollout, rollback và quan sát runtime
+
+- [ ] `deploy-service` triển khai theo digest, lưu bản ổn định trước đó, chờ readiness với deadline. Bộ điều phối chỉ mở service kế tiếp khi các điều kiện bắt buộc đã đạt. Ghi riêng trạng thái build, rollout và health.
+- [ ] Với `ALL_OR_NOTHING`, nếu rollout lỗi thì dừng các service chưa chạy và phục hồi các service đã cập nhật theo thứ tự ngược phù hợp. Xác minh lại readiness, ghi rõ `ROLLED_BACK` hoặc `ROLLBACK_FAILED`. Nếu chưa có bản trước, thu hồi workload mới theo chính sách đã duyệt. Không tự đảo migration dữ liệu.
+- [ ] Bổ sung quan sát theo nhóm và service gồm logs, CPU, RAM, restart, độ trễ, tỷ lệ lỗi và lịch sử đổi digest. Phát cảnh báo khi quá hạn hoặc rollback thất bại.
+- [ ] Mở tính năng theo project thử nghiệm trước. Khi tắt cờ, ngừng tạo nhóm mới, cho phép theo dõi và hoàn tất hoặc hủy nhóm đang chạy. Giữ consumer đọc được event đã phát và giữ dữ liệu lịch sử.
+
+**Test và tiêu chí đạt** · Một service lên chậm phải giữ service phụ thuộc ở trạng thái chờ. Thử workload chạy nhưng readiness lỗi, timeout, rollback thành công, rollback lỗi và truy cập endpoint qua ingress thật. Ghi bằng chứng từ môi trường thử riêng với kết quả mô phỏng.
+
+<a id="step-10"></a>
+## Bước 10 — Mở rộng sau khi có mốc nghiệm thu
+
+| Việc tiếp theo | Điều kiện bắt đầu | Kiểm thử bắt buộc |
+| --- | --- | --- |
+| Detector .NET và Go | Sau bước 3 | Năm Web project, thư viện và test trong solution có hoặc không có Dockerfile. Phân biệt Go executable với package |
+| Build theo thay đổi | Sau bước 7 | Sửa thư viện chỉ build các service chịu ảnh hưởng. Khi thiếu bằng chứng về ảnh hưởng, build lại toàn bộ tập đã chọn |
+| Polyrepo | Sau bước 7 | `project-service` quản lý nguồn và quyền riêng. Chốt nhiều snapshot theo từng commit vào một manifest. Một repo lỗi không được trộn snapshot cũ |
+| Adapter Harbor nếu cần | Sau bước 7 | Xác thực, phân quyền, push và đọc lại digest, hết hạn token, giữ image phục vụ rollback |
+| Chính sách phát hành một phần | Sau bước 9 | Chỉ phát hành nhóm độc lập đủ điều kiện, chặn các service phụ thuộc bị lỗi, hiển thị `PARTIALLY_FAILED` và thử retry riêng |
+
+## Lệnh kiểm thử từ gốc repository
+
+Dùng JDK 21, Maven 3.9 và Docker có Buildx cho kiểm thử tích hợp. Nếu Maven chưa có trong PATH, thay `mvn` bằng đường dẫn tới Maven đã cài. Các lệnh dưới đây dùng tên suite hiện có. Bổ sung tên suite mới vào lệnh chọn lọc khi triển khai từng bước.
+
+```powershell
+# Bước 0 và hồi quy nhanh
+mvn -B -ntp -pl analyzer-service,deployment-service,build-service -am test "-Dtest=ProjectAnalysisEngineTest,DeploymentWorkflowServiceTest,RecipeTest" "-Dsurefire.failIfNoSpecifiedTests=false"
+
+# Sau thay đổi từng nhóm module
+mvn -B -ntp -pl shared/event-contracts,analyzer-service -am test
+mvn -B -ntp -pl deployment-service,build-service,monitoring-service -am test
+mvn -B -ntp -pl infrastructure-service,deploy-service -am test
+
+# Toàn reactor, sau đó chạy bài tích hợp với JAR vừa đóng gói
+mvn -B -ntp verify
+mvn -B -ntp -pl build-service -am test "-Dtest=BuildPipelineIT" "-Dsurefire.failIfNoSpecifiedTests=false" "-Ds2d.workflow=true"
+```
+
+Kiểm tra báo cáo `target/surefire-reports` của từng module và log tại `build-service/target/workflow-logs`. Xác nhận từng suite dự kiến thực sự chạy, đặc biệt khi dùng bộ lọc `-Dtest`. Xem [điều kiện chạy tích hợp hiện tại](../build-service/README.md) để phân biệt phần dùng Testcontainers, Git giả lập và rollout mô phỏng.

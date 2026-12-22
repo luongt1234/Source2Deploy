@@ -1,0 +1,109 @@
+# Triển khai nhiều service từ một repository
+
+**Trạng thái** · Phân tích và thiết kế đề xuất trên nhánh `feat/microservices-support`, mốc `6e4b4f8` ngày 22/12/2026. Xem [kế hoạch triển khai và kiểm thử](implementation-plan.md) và [luồng đang chạy](../deployment-flow.md).
+
+Source2Deploy gồm nhiều microservice, nhưng mỗi lần deploy của người dùng hiện chỉ chọn được một ứng dụng. Với monorepo có nhiều ứng dụng, pipeline có thể dừng trước khi tạo job đầu tiên. Nếu bỏ kiểm tra này, bộ điều phối vẫn chỉ nhận kết quả của một job và sẽ yêu cầu hạ tầng ngay khi job đó hoàn thành.
+
+**Mục tiêu đầu tiên** là dùng chính Source2Deploy làm đầu vào. Từ một snapshot, hệ thống phải phân biệt 10 service với 3 thư viện, cho phép chọn tập con, build từng service và đối chiếu từng digest với registry. Một nhóm chỉ được chuyển sang triển khai khi đạt chính sách phát hành. Việc xác nhận ứng dụng hoạt động trên môi trường đích có tiêu chí riêng.
+
+## 1. Điều gì xảy ra với repo hiện tại?
+
+Kết quả dưới đây ghi nhận khi gọi trực tiếp `ProjectAnalysisEngine.analyze` trên cây mã nguồn `15ad1d1`. Bản merge `6e4b4f8` có cùng nội dung. Hai trường hợp .NET dùng mẫu tạm gồm năm Web project và Compose. Đây là kết quả phân tích tĩnh, chưa chạy Docker cho các plan này.
+
+| Đầu vào | Kết quả đã quan sát | Hệ quả |
+| --- | --- | --- |
+| Source2Deploy, bỏ trống `appRoot` | `AMBIGUOUS_PROJECT`, 13 ứng viên | 10 service và cả 3 thư viện trong `shared/` cùng được đề xuất |
+| Chọn `shared/service-base` | Sinh lệnh `java -jar target/*.jar` | Có thể đưa thư viện vào hàng đợi build ứng dụng |
+| Chọn `build-service` | Đúng Dockerfile và cổng 8084, context là `build-service` | Thiếu POM gốc và mã nguồn dùng chung |
+| Năm project .NET không có Dockerfile | `UNSUPPORTED_STACK` | Chưa nhận diện trực tiếp `.csproj` |
+| Cùng mẫu .NET có năm Dockerfile | `AMBIGUOUS_PROJECT` | Tìm được năm ứng viên, chưa tạo được năm kế hoạch |
+
+### Vì sao chọn được ứng dụng vẫn chưa đủ?
+
+1. [JavaProjectDetector](../../analyzer-service/src/main/java/com/source2deploy/analyzerservice/domain/detector/JavaProjectDetector.java#L125) cho 40 điểm với POM và 20 điểm với cấu trúc source. Tổng này đủ ngưỡng 60 ngay cả khi module thường thiếu entry point. POM tổng hợp đã có xử lý riêng.
+2. [ProjectAnalysisEngine](../../analyzer-service/src/main/java/com/source2deploy/analyzerservice/domain/detector/ProjectAnalysisEngine.java#L94) báo lỗi khi có nhiều root. [CreateDeploymentRequest](../../deployment-service/src/main/java/com/source2deploy/deploymentservice/presentation/request/CreateDeploymentRequest.java) chưa có trường chọn root. [Workflow](../../deployment-service/src/main/java/com/source2deploy/deploymentservice/application/service/DeploymentWorkflowService.java#L82) truyền `null` khi yêu cầu phân tích.
+3. Analyzer [gán cùng giá trị cho hai đường dẫn](../../analyzer-service/src/main/java/com/source2deploy/analyzerservice/domain/detector/ProjectAnalysisEngine.java#L196). Cả 10 mục build trong [Compose](../../docker-compose.yml#L295) dùng context gốc. [Dockerfile của build-service](../../build-service/Dockerfile#L3) cần chạy `mvn -pl build-service -am` từ gốc Maven reactor.
+4. [Deployment](../../deployment-service/src/main/java/com/source2deploy/deploymentservice/domain/model/Deployment.java#L31) giữ một snapshot, một plan, một job hiện hành và một image. [Khi nhận BuildCompletedEvent](../../deployment-service/src/main/java/com/source2deploy/deploymentservice/application/service/DeploymentWorkflowService.java#L162), workflow kiểm tra ID job rồi chuyển ngay sang hạ tầng. Phát nhiều lệnh cho cùng một deployment sẽ làm sai điều kiện chuyển bước.
+
+Ví dụ một phần tử trong manifest đề xuất. Trích đoạn lược bỏ ID snapshot, commit và các trường chung của nhóm. Ba module nguồn được lấy từ [POM của build-service](../../build-service/pom.xml#L37).
+
+```json
+{
+  "serviceKey": "build-service",
+  "buildPlan": {
+    "schemaVersion": 1,
+    "mode": "EXISTING_DOCKERFILE",
+    "appRoot": "build-service",
+    "buildContext": ".",
+    "dockerfilePath": "build-service/Dockerfile",
+    "targetPort": 8084
+  },
+  "sourceModules": ["shared/event-contracts", "shared/resource-security", "shared/service-base"],
+  "buildDependsOn": [],
+  "readyAfter": []
+}
+```
+
+Các module trong `sourceModules` được Maven biên dịch trong job này. Chúng không tạo image hay job độc lập. Hai mảng rỗng minh họa trường hợp chưa khai báo điều kiện chờ bên ngoài. Khi phát hành cần xác nhận các phụ thuộc runtime.
+
+**Rủi ro riêng của bộ mẫu** · [Dockerfile của source-service](../../source-service/Dockerfile#L6) copy POM gốc lên thư mục cha, chỉ copy một phần reactor và đặt POM service trong `/build`. [POM gốc](../../pom.xml#L30) khai báo 13 module, còn [POM service](../../source-service/pom.xml#L27) cần cả `service-base`. Phải build trực tiếp để xác nhận và xử lý lỗi của mẫu trước khi dùng mốc 10/10 để đánh giá scheduler.
+
+## 2. Đối chiếu 16 vấn đề
+
+Số thứ tự bám theo mục 14 của tài liệu *Source2Deploy Microservices Technical Problem Analysis* ngày 22/12/2026. Cột cuối dẫn tới số bước trong [kế hoạch](implementation-plan.md). Các khả năng dưới đây xét trên ứng dụng do người dùng cung cấp.
+
+| # | Vấn đề | Hiện trạng và khoảng trống cần xử lý | Bước |
+| --- | --- | --- | --- |
+| 1 | Nhận diện service | Có detector Java, Node, Python và Dockerfile. Cần tách ứng dụng, worker, thư viện, test, migration, công cụ và trường hợp chưa rõ | 2, 10 |
+| 2 | Dependency | Chưa lưu quan hệ giữa các thành phần. Cần phân biệt source dùng chung, artifact cần build trước, điều kiện readiness và tài nguyên ngoài | 3 |
+| 3 | Job độc lập | Đã có workspace, checksum, lease và outbox. Thiếu liên kết một nhóm với nhiều deployment con | 4–5 |
+| 4 | Build song song | [BuildQueue](../../build-service/src/main/java/com/source2deploy/buildservice/infrastructure/persistence/BuildQueue.java#L117) cho phép nhiều worker claim job. Chưa giới hạn số job theo nhóm và điều kiện phụ thuộc | 5 |
+| 5 | Shared library | Context thư mục con có thể bỏ sót module. Cần kiểm tra đường dẫn và tập file được phép gửi vào builder | 2–3 |
+| 6 | Dockerfile | [DockerRecipe](../../build-service/src/main/java/com/source2deploy/buildservice/infrastructure/runner/DockerRecipe.java#L16) cho phép context riêng với Dockerfile sẵn. Mẫu tự sinh còn yêu cầu context trùng root ứng dụng | 3, 5 |
+| 7 | Image version | [ContainerRunner](../../build-service/src/main/java/com/source2deploy/buildservice/infrastructure/runner/ContainerRunner.java#L54) gắn tag theo job trong repository của project. Cần truy ngược từ digest tới service, commit và release | 5 |
+| 8 | Registry | Có local và ECR. Cần kiểm tra quyền, lưu giữ image để rollback và đối chiếu digest. Harbor là lựa chọn adapter khi cần | 5, 8, 10 |
+| 9 | Triển khai theo nhóm | [Infrastructure](../../infrastructure-service/src/main/java/com/source2deploy/infrastructureservice/application/service/InfrastructureApplicationService.java#L35) tạo ARN mô phỏng. [Deploy](../../deploy-service/src/main/java/com/source2deploy/deployservice/application/service/DeployApplicationService.java#L65) ghi URL rồi kích hoạt release. Cần kiểm tra workload thực | 6, 8–9 |
+| 10 | Giao tiếp | Chưa cấp DNS nội bộ, network, cổng, TLS và ingress cho service của người dùng | 8 |
+| 11 | Database | Flyway của nền tảng quản lý schema nội bộ. Cần khai báo chủ sở hữu dữ liệu, migration và quyền phê duyệt theo ứng dụng | 8–9 |
+| 12 | Cấu hình | [Adapter hiện tại](../../deployment-service/src/main/java/com/source2deploy/deploymentservice/infrastructure/persistence/JpaEnvironmentVariablesAdapter.java#L27) đưa reference vào event, còn giá trị gốc lưu ở DB. Thiếu phạm vi service, môi trường và cơ chế cấp secret lúc chạy | 4, 8 |
+| 13 | Lỗi một phần | Đã có retry, timeout và hủy từng job. Thiếu trạng thái chờ, bị chặn, tổng hợp lỗi và rollback nhóm | 6, 9 |
+| 14 | Giám sát | Có log sự kiện theo deployment. Cần theo dõi từng service, trạng thái nhóm và sức khỏe runtime | 6, 9 |
+| 15 | Monorepo và polyrepo | Một lần deploy nhận một URL. Cần manifest bất biến cho tập service và về sau nhiều snapshot | 1, 4, 10 |
+| 16 | An toàn khi build | Có kiểm tra archive, đường dẫn và workspace riêng. [Buildx đang tắt SBOM và provenance](../../build-service/src/main/java/com/source2deploy/buildservice/infrastructure/runner/ContainerRunner.java#L82). Cần cô lập worker, giới hạn tài nguyên và kiểm tra image | 5, 7–8 |
+
+## 3. Luồng đề xuất
+
+```mermaid
+flowchart TD
+    U["Người dùng chọn chế độ nhiều service"] --> D["Deployment tạo ReleaseGroup"]
+    D --> S["Source lấy một snapshot bất biến"]
+    S --> A["Analyzer phân loại, tìm dependency và context"]
+    A --> M["Người dùng chọn service và xác nhận manifest"]
+    M --> Q["Deployment lập lịch theo phụ thuộc build"]
+    Q --> B1["Deployment con A → job A"]
+    Q --> B2["Deployment con B → job B"]
+    B1 --> R["Tổng hợp kết quả và digest từng service"]
+    B2 --> R
+    R --> G{"Đủ điều kiện phát hành?"}
+    G -->|Còn job đủ điều kiện| Q
+    G -->|Bị chặn| F["Ghi nguyên nhân, cho phép retry hoặc hủy"]
+    G -->|Đạt| I["Chuẩn bị hạ tầng chung và tài nguyên từng service"]
+    I --> T["Rollout theo readiness và kiểm tra sức khỏe"]
+    T --> H["Ghi trạng thái từng service và toàn nhóm"]
+    T -->|Lỗi| X["Dừng hoặc rollback theo chính sách"]
+    X --> H
+```
+
+- **Quyền quyết định** thuộc `deployment-service`. Analyzer đề xuất kèm bằng chứng. Người dùng duyệt danh sách và cấu hình. Worker thực thi đúng một job. Dùng Kafka, inbox và outbox hiện có.
+- **Hai loại điều kiện chờ** · `buildDependsOn` chỉ chứa các job phải hoàn thành trước để cung cấp artifact. `readyAfter` chỉ chứa service phải sẵn sàng trước rollout. Một lời gọi HTTP hoặc cùng nghe Kafka là thông tin liên lạc, chưa đủ để ép thứ tự build hay khởi động.
+- **Giới hạn bản đầu** · Một repository, một snapshot, Dockerfile có sẵn hoặc mẫu sinh đã hỗ trợ, chính sách `ALL_OR_NOTHING`. Chế độ một ứng dụng tiếp tục chạy như cũ. Việc mở rộng sang nhiều repository, nhiều stack và triển khai một phần có bước riêng.
+
+## 4. Ba mốc nghiệm thu
+
+| Mốc | Bằng chứng cần lưu |
+| --- | --- |
+| Phân tích đúng | 10 service, 3 thư viện, 0 job cho POM tổng hợp. Chọn 2 service chỉ sinh 2 plan đã duyệt |
+| Build thật trên máy local | Cùng 1 snapshot, 10 job cho 10 service, 10 ánh xạ service → digest được registry xác nhận. Trường hợp 1 job lỗi phát 0 lệnh hạ tầng với chính sách mặc định |
+| Phát hành trên môi trường thử | Kiểm tra endpoint thật, DNS nội bộ, readiness, giới hạn quyền và rollback về digest trước. URL mô phỏng không đủ để nghiệm thu mốc này |
+
+Bắt đầu từ [bước 0 của kế hoạch](implementation-plan.md#step-0). Kết quả test cho luồng cũ được ghi riêng tại [Build Service](../build-service/README.md).

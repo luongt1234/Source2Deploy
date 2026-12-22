@@ -4,6 +4,8 @@ Khi người dùng bấm **Deploy**, `deployment-service` tạo một lần tri�
 
 > **Phạm vi hiện tại** — Hệ thống đã lấy và phân tích mã nguồn. Build và push image mặc định dùng mô phỏng. Chế độ local và ECR dùng BuildKit và xác minh digest. Tạo hạ tầng và rollout ứng dụng vẫn được mô phỏng. Vì vậy, trạng thái `COMPLETED` cho biết luồng xử lý đã hoàn tất. Cần kiểm tra riêng trước khi kết luận ứng dụng đang chạy trên AWS.
 
+Để theo dõi đề xuất triển khai nhiều ứng dụng từ cùng một repository, xem [phân tích 16 vấn đề](microservices-support/README.md) và [kế hoạch từng bước](microservices-support/implementation-plan.md). Các sơ đồ bên dưới mô tả luồng hiện tại cho một ứng dụng.
+
 ## 1. Người dùng và các service
 
 Sơ đồ tập trung vào các đường đi chính khi tạo và theo dõi deployment. Mũi tên hai chiều qua Kafka biểu thị lệnh đi và kết quả về.
