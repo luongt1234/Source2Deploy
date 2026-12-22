@@ -3,9 +3,7 @@ package com.source2deploy.analyzerservice.application.port.output;
 import java.nio.file.Path;
 import java.util.UUID;
 
-/**
- * Output port for opening an immutable source snapshot into a readable local workspace.
- */
+/** Output port for opening an immutable source snapshot into a readable local workspace. */
 public interface SourceArtifactReaderPort {
 
     ArtifactWorkspace open(SnapshotRef snapshotRef);
@@ -14,8 +12,14 @@ public interface SourceArtifactReaderPort {
             UUID projectId,
             UUID sourceSnapshotId,
             String commitHash,
-            String storagePath
-    ) {}
+            String storagePath,
+            String archiveChecksum,
+            Long sizeBytes) {
+        public SnapshotRef(
+                UUID projectId, UUID sourceSnapshotId, String commitHash, String storagePath) {
+            this(projectId, sourceSnapshotId, commitHash, storagePath, null, null);
+        }
+    }
 
     interface ArtifactWorkspace extends AutoCloseable {
         Path root();

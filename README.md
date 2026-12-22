@@ -136,7 +136,7 @@ Each service is responsible for a specific part of the deployment lifecycle. Ser
 | Project Service | `8081` | Project and GitHub repository management |
 | Deployment Service | `8082` | Deployment orchestration, state machine, inbox/outbox & lifecycle management |
 | Analyzer Service | `8083` | Signal-based source code analysis, monorepo detection & `BuildPlan` generation |
-| Build Service | `8084` | Container image build, publishing and metadata (currently simulated) |
+| Build Service | `8084` | Container builds, registry publishing and metadata (simulation by default) |
 | Infrastructure Service | `8086` | Terraform execution and AWS infrastructure provisioning (scaffolded) |
 | Deploy Service | `8087` | Application deployment to ECS Fargate (scaffolded) |
 | Monitoring Service | `8088` | Deployment logs, status and application monitoring (scaffolded) |
@@ -167,7 +167,7 @@ Build Service builds the application into a Docker image using an isolated build
 
 **Step 5 – Image Registry**
 
-Build Service owns image publishing and digest tracking. The current build and registry adapters simulate these operations.
+Build Service verifies the registry manifest digest before reporting a real build as successful. The default profile simulates publishing. See the [build modes, API and integration tests](docs/build-service/README.md) for local BuildKit and Amazon ECR configuration.
 
 **Step 6 – Infrastructure Provisioning**
 

@@ -1,0 +1,126 @@
+package com.source2deploy.buildservice.infrastructure.runner;
+
+import com.source2deploy.buildservice.application.port.output.BuildRunner;
+import com.source2deploy.event.build.BuildRequestedEvent;
+
+import org.springframework.util.FileSystemUtils;
+
+import java.io.*;
+import java.nio.file.*;
+import java.util.*;
+import java.util.concurrent.TimeUnit;
+
+public final class ContainerRunner implements BuildRunner {
+    private final String mode;
+    private final SnapshotReader reader;
+    private final OciRegistry registry;
+    private final String builder;
+    private final String prefix;
+
+    ContainerRunner(
+            String mode,
+            SnapshotReader reader,
+            OciRegistry registry,
+            String builder,
+            String prefix) {
+        this.mode = mode;
+        this.reader = reader;
+        this.registry = registry;
+        this.builder = builder;
+        this.prefix = prefix;
+    }
+
+    public String mode() {
+        return mode;
+    }
+
+    public Image run(BuildRequestedEvent request, Context context) {
+        Path dir = null;
+        try {
+            dir = Files.createTempDirectory("s2d-build-");
+            Files.writeString(dir.resolve(".s2d-job"), request.buildJobId().toString());
+            Path tar = dir.resolve("image.tar");
+            String logs = "Resumed registry publication";
+            if (context.intent() == null) {
+                context.log("FETCHING_SNAPSHOT");
+                reader.fetch(request, dir, context::active);
+                var recipe = DockerRecipe.prepare(request, dir);
+                context.log("BUILDING_IMAGE");
+                logs = build(recipe, tar, context);
+            }
+            context.log("PUBLISHING_IMAGE");
+            return registry.publish(
+                    tar,
+                    prefix + "/" + request.projectId(),
+                    "job-" + request.buildJobId(),
+                    context,
+                    logs);
+        } catch (IOException ex) {
+            throw new Failure("BUILD_IO_ERROR", true);
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            throw new Failure("BUILD_INTERRUPTED", true);
+        } finally {
+            if (dir != null) {
+                try {
+                    FileSystemUtils.deleteRecursively(dir);
+                } catch (IOException ex) {
+                    org.slf4j.LoggerFactory.getLogger(getClass())
+                            .warn("Workspace cleanup failed for {}", request.buildJobId());
+                }
+            }
+        }
+    }
+
+    private String build(DockerRecipe recipe, Path tar, Context context)
+            throws IOException, InterruptedException {
+        var args = new ArrayList<>(List.of("docker", "buildx", "build"));
+        if (!builder.isBlank()) args.addAll(List.of("--builder", builder));
+        args.addAll(
+                List.of(
+                        "--progress=plain",
+                        "--provenance=false",
+                        "--sbom=false",
+                        "--platform=linux/amd64",
+                        "--output",
+                        "type=oci,dest=" + tar,
+                        "--file",
+                        recipe.dockerfile().toString(),
+                        recipe.context().toString()));
+        var process = new ProcessBuilder(args).redirectErrorStream(true);
+        process.environment()
+                .keySet()
+                .removeIf(
+                        k ->
+                                k.startsWith("AWS_")
+                                        || k.startsWith("STORAGE_")
+                                        || k.contains("PASSWORD")
+                                        || k.contains("TOKEN")
+                                        || k.contains("SECRET"));
+        if (!context.active()) throw new Failure("BUILD_INTERRUPTED", false);
+        Process child = process.start();
+        // Never persist output from arbitrary Dockerfile commands.
+        var drain =
+                Thread.startVirtualThread(
+                        () -> {
+                            try (var stream = child.getInputStream()) {
+                                stream.transferTo(OutputStream.nullOutputStream());
+                            } catch (IOException ignored) {
+                                /* process terminated */
+                            }
+                        });
+        try {
+            while (!child.waitFor(1, TimeUnit.SECONDS)) {
+                if (!context.active()) throw new Failure("BUILD_INTERRUPTED", false);
+            }
+            if (child.exitValue() != 0) throw new Failure("DOCKER_BUILD_FAILED", false);
+            return "Snapshot verified. BuildKit exported OCI image. Registry digest verified.";
+        } finally {
+            if (child.isAlive()) {
+                child.descendants().forEach(ProcessHandle::destroyForcibly);
+                child.destroyForcibly();
+            }
+            drain.join(1000);
+        }
+    }
+}

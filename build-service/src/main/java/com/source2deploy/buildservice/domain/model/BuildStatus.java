@@ -4,5 +4,6 @@ public enum BuildStatus {
     QUEUED,
     BUILDING,
     SUCCESS,
+    CANCELLED,
     FAILED
 }

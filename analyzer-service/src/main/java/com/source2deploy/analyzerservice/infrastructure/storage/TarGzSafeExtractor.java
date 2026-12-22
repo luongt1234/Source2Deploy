@@ -35,6 +35,42 @@ public final class TarGzSafeExtractor {
         this.maxTotalBytes = maxTotalBytes;
     }
 
+    public void extractVerified(InputStream source, Path root, String checksum, Long size) throws IOException {
+        if (checksum == null && size == null) {
+            extract(source, root);
+            return;
+        }
+        Path archive = Files.createTempFile("analysis-snapshot-", ".tgz");
+        try {
+            var sha = java.security.MessageDigest.getInstance("SHA-256");
+            try (var out = Files.newOutputStream(archive)) {
+                byte[] buf = new byte[8192];
+                long count = 0;
+                for (int n; (n = source.read(buf)) != -1;) {
+                    count += n;
+                    if (count > maxTotalBytes || (size != null && count > size)) {
+                        throw new ArtifactReadException("SNAPSHOT_SIZE_INVALID", "Snapshot too large", false);
+                    }
+                    sha.update(buf, 0, n);
+                    out.write(buf, 0, n);
+                }
+                if (size != null && count != size) {
+                    throw new ArtifactReadException("SNAPSHOT_SIZE_INVALID", "Snapshot size mismatch", false);
+                }
+            }
+            if (checksum != null && !java.util.HexFormat.of().formatHex(sha.digest()).equalsIgnoreCase(checksum)) {
+                throw new ArtifactReadException("SNAPSHOT_CHECKSUM_MISMATCH", "Invalid snapshot checksum", false);
+            }
+            try (var input = Files.newInputStream(archive)) {
+                extract(input, root);
+            }
+        } catch (java.security.NoSuchAlgorithmException ex) {
+            throw new IllegalStateException(ex);
+        } finally {
+            Files.deleteIfExists(archive);
+        }
+    }
+
     public void extract(InputStream rawStream, Path destinationRoot) {
         Path normalizedRoot = destinationRoot.toAbsolutePath().normalize();
         int entryCount = 0;

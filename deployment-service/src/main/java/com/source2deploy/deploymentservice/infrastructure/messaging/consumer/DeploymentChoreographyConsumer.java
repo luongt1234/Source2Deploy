@@ -56,7 +56,7 @@ public class DeploymentChoreographyConsumer {
                     payload.stageExecutionId(),
                     payload.sourceSnapshotId(),
                     payload.commitHash(),
-                    payload.storagePath()
+                    payload.storagePath(), payload.archiveChecksum(), payload.sizeBytes()
             );
         } else if ("SourceFetchFailedEvent".equals(event.eventType())) {
             SourceFetchFailedEvent payload = objectMapper.convertValue(event.payload(), SourceFetchFailedEvent.class);
@@ -131,6 +131,7 @@ public class DeploymentChoreographyConsumer {
                     event.eventId(),
                     payload.deploymentId(),
                     payload.stageExecutionId(),
+                    payload.buildJobId(),
                     payload.errorCode(),
                     payload.reason()
             );

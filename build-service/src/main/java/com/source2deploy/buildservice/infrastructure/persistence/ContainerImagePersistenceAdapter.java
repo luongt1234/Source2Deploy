@@ -4,6 +4,7 @@ import com.source2deploy.buildservice.domain.model.ContainerImage;
 import com.source2deploy.buildservice.domain.repository.ContainerImageRepository;
 import com.source2deploy.buildservice.infrastructure.persistence.entity.ContainerImageJpaEntity;
 import com.source2deploy.buildservice.infrastructure.persistence.repository.SpringDataContainerImageRepository;
+
 import org.springframework.stereotype.Component;
 
 import java.util.Optional;
@@ -14,24 +15,25 @@ public class ContainerImagePersistenceAdapter implements ContainerImageRepositor
 
     private final SpringDataContainerImageRepository springDataRepository;
 
-    public ContainerImagePersistenceAdapter(SpringDataContainerImageRepository springDataRepository) {
+    public ContainerImagePersistenceAdapter(
+            SpringDataContainerImageRepository springDataRepository) {
         this.springDataRepository = springDataRepository;
     }
 
     @Override
     public ContainerImage save(ContainerImage domain) {
-        ContainerImageJpaEntity entity = new ContainerImageJpaEntity(
-                domain.getId(),
-                domain.getDeploymentId(),
-                domain.getProjectId(),
-                domain.getRepositoryName(),
-                domain.getImageTag(),
-                domain.getImageDigest(),
-                domain.getFullImageUrl(),
-                domain.getSizeBytes(),
-                domain.getCreatedAt(),
-                domain.getVersion()
-        );
+        ContainerImageJpaEntity entity =
+                new ContainerImageJpaEntity(
+                        domain.getId(),
+                        domain.getDeploymentId(),
+                        domain.getProjectId(),
+                        domain.getRepositoryName(),
+                        domain.getImageTag(),
+                        domain.getImageDigest(),
+                        domain.getFullImageUrl(),
+                        domain.getSizeBytes(),
+                        domain.getCreatedAt(),
+                        domain.getVersion());
 
         ContainerImageJpaEntity saved = springDataRepository.save(entity);
         return toDomain(saved);
@@ -44,7 +46,9 @@ public class ContainerImagePersistenceAdapter implements ContainerImageRepositor
 
     @Override
     public Optional<ContainerImage> findByDeploymentId(UUID deploymentId) {
-        return springDataRepository.findByDeploymentId(deploymentId).map(this::toDomain);
+        return springDataRepository
+                .findFirstByDeploymentIdOrderByCreatedAtDescIdDesc(deploymentId)
+                .map(this::toDomain);
     }
 
     private ContainerImage toDomain(ContainerImageJpaEntity entity) {
@@ -58,7 +62,6 @@ public class ContainerImagePersistenceAdapter implements ContainerImageRepositor
                 entity.getFullImageUrl(),
                 entity.getSizeBytes(),
                 entity.getCreatedAt(),
-                entity.getVersion()
-        );
+                entity.getVersion());
     }
 }

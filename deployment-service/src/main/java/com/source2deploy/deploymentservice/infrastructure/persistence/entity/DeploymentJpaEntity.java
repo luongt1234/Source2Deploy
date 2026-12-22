@@ -69,6 +69,12 @@ public class DeploymentJpaEntity extends BaseJpaEntity {
     @Column(name = "build_plan_json", columnDefinition = "TEXT")
     private String buildPlanJson;
 
+    @Column(name = "archive_checksum", length = 64)
+    private String archiveChecksum;
+
+    @Column(name = "archive_size")
+    private Long archiveSize;
+
     @Column(name = "build_job_id")
     private UUID buildJobId;
 

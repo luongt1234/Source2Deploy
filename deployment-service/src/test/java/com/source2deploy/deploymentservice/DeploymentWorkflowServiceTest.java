@@ -45,6 +45,14 @@ class DeploymentWorkflowServiceTest {
     private DeploymentApplicationService appService;
     private DeploymentWorkflowService workflowService;
 
+    @Test
+    void imageReferencePinsDigestAndPreservesLegacy() {
+        String digest = "sha256:" + "b".repeat(64);
+        assertEquals("registry.example/app@" + digest, com.source2deploy.event.build.ImageReference.resolve("registry.example/app", "abc", digest));
+        assertEquals("old:tag", com.source2deploy.event.build.ImageReference.resolve(null, "old:tag", null));
+        assertThrows(IllegalArgumentException.class, () -> com.source2deploy.event.build.ImageReference.resolve(null, "abc", "invalid"));
+    }
+
     @BeforeEach
     void setUp() {
         deploymentRepo = new InMemoryDeploymentRepo();
@@ -110,7 +118,7 @@ class DeploymentWorkflowServiceTest {
         SourceFetchRequestedEvent fetchCmd = outbox.lastPayload(SourceFetchRequestedEvent.class);
         UUID snapshotId = UUID.randomUUID();
         workflowService.handleSourceFetched(UUID.randomUUID(), deploymentId, fetchCmd.stageExecutionId(),
-                snapshotId, "commit-a", "s3://bucket/snap.tar.gz");
+                snapshotId, "commit-a", "s3://bucket/snap.tar.gz", "a".repeat(64), 123L);
 
         AnalysisRequestedEvent analysisCmd = outbox.lastPayload(AnalysisRequestedEvent.class);
         assertEquals(snapshotId, analysisCmd.sourceSnapshotId());
@@ -123,6 +131,10 @@ class DeploymentWorkflowServiceTest {
         assertEquals("gradle", buildCmd.buildTool());
         assertEquals("docker/custom.Dockerfile", buildCmd.dockerfilePath());
         assertEquals(snapshotId, buildCmd.sourceSnapshotId());
+        assertEquals("a".repeat(64), analysisCmd.archiveChecksum());
+        assertEquals(analysisCmd.archiveChecksum(), buildCmd.archiveChecksum());
+        assertEquals(123L, buildCmd.sizeBytes());
+        assertNotNull(buildCmd.deadlineAt());
 
         // 3. ImagePushedEvent + BuildCompletedEvent + replay -> only ONE InfrastructureRequestedEvent
         UUID imagePushEventId = UUID.randomUUID();
@@ -243,6 +255,68 @@ class DeploymentWorkflowServiceTest {
         assertEquals(DeploymentStatus.FAILED, timedOut.status());
         assertEquals("STAGE_TIMEOUT", timedOut.errorCode());
         assertEquals(DeploymentStage.STATUS_TIMED_OUT, timedOut.stages().get(0).status());
+    }
+
+    private BuildRequestedEvent startBuild() {
+        UUID dep = appService.createDeployment(new CreateDeploymentCommand(
+                UUID.randomUUID(), "https://github.com/org/repo", "main", "abc", Map.of())).id();
+        var fetch = outbox.lastPayload(SourceFetchRequestedEvent.class);
+        workflowService.handleSourceFetched(UUID.randomUUID(), dep, fetch.stageExecutionId(),
+                UUID.randomUUID(), "abc", "s3://bucket/key");
+        var analysis = outbox.lastPayload(AnalysisRequestedEvent.class);
+        workflowService.handleAnalysisCompleted(UUID.randomUUID(), dep, analysis.stageExecutionId(),
+                UUID.randomUUID(), "docker", "Dockerfile", 8080);
+        var build = outbox.lastPayload(BuildRequestedEvent.class);
+        assertEquals(build.buildJobId(), appService.getDeploymentById(dep).buildJobId());
+        return build;
+    }
+
+    @Test
+    void cancelledBuildIgnoresStaleResultAndDoesNotProvision() {
+        var build = startBuild();
+        var dep = build.deploymentId();
+        appService.cancelDeployment(dep);
+        appService.cancelDeployment(dep);
+        assertEquals(1, outbox.countByType("BuildCancelRequestedEvent"));
+        workflowService.handleBuildCompleted(UUID.randomUUID(), dep, UUID.randomUUID(), build.buildJobId(),
+                "repo","repo:tag","simulated:abc");
+        assertEquals(DeploymentStatus.CANCEL_REQUESTED, appService.getDeploymentById(dep).status());
+        workflowService.handleBuildFailed(UUID.randomUUID(), dep, build.stageExecutionId(), "BUILD_CANCELLED","cancelled");
+        assertEquals(DeploymentStatus.CANCELLED, appService.getDeploymentById(dep).status());
+        assertEquals(0, outbox.countByType("InfrastructureRequestedEvent"));
+    }
+
+    @Test
+    void ignoresFailureForAnUnrelatedBuildJob() {
+        var build = startBuild();
+        workflowService.handleBuildFailed(UUID.randomUUID(), build.deploymentId(), build.stageExecutionId(),
+                UUID.randomUUID(), "ERROR", "other job");
+        assertEquals(DeploymentStatus.BUILDING, appService.getDeploymentById(build.deploymentId()).status());
+    }
+
+    @Test
+    void failedBuildCannotLaterSucceed() {
+        var build = startBuild();
+        var dep = build.deploymentId();
+        workflowService.handleBuildFailed(UUID.randomUUID(), dep, build.stageExecutionId(), "DOCKER_BUILD_FAILED","error");
+        workflowService.handleBuildCompleted(UUID.randomUUID(), dep, build.stageExecutionId(), build.buildJobId(),
+                "repo","repo:tag","simulated:abc");
+        assertEquals(DeploymentStatus.FAILED, appService.getDeploymentById(dep).status());
+        assertEquals(0, outbox.countByType("InfrastructureRequestedEvent"));
+    }
+
+    @Test
+    void forwardsVerifiedDigestToRollout() {
+        var build = startBuild();
+        String digest = "sha256:" + "b".repeat(64);
+        workflowService.handleBuildCompleted(UUID.randomUUID(), build.deploymentId(), build.stageExecutionId(),
+                build.buildJobId(), "localhost:5000/apps/web","unique",digest);
+        var infra = outbox.lastPayload(InfrastructureRequestedEvent.class);
+        workflowService.handleInfrastructureReady(UUID.randomUUID(), build.deploymentId(), infra.stageExecutionId(),
+                "cluster","target","web.test");
+        var deploy = outbox.lastPayload(ApplicationDeployRequestedEvent.class);
+        assertEquals("localhost:5000/apps/web@" + digest, deploy.imageUrl());
+        assertEquals(digest, deploy.imageDigest());
     }
 
     private static class MutableClock extends Clock {
