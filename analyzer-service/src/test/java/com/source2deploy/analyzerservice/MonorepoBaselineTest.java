@@ -1,7 +1,7 @@
 package com.source2deploy.analyzerservice;
 
 import com.source2deploy.analyzerservice.domain.detector.ProjectAnalysisEngine;
-import com.source2deploy.analyzerservice.domain.model.BuildPlan;
+import com.source2deploy.analyzerservice.domain.model.RepositoryComponent;
 import com.source2deploy.analyzerservice.domain.model.CandidateApplication;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -16,11 +16,13 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashSet;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static com.source2deploy.analyzerservice.domain.model.RepositoryComponent.Kind.*;
 
 class MonorepoBaselineTest {
     private final ProjectAnalysisEngine engine = new ProjectAnalysisEngine();
@@ -41,16 +43,34 @@ class MonorepoBaselineTest {
     }
 
     @Test
-    void singleAppModeAlsoNominatesLibraryAndTestModule() throws IOException {
+    void discoveryClassifiesAllSixRootsAndExplainsEveryDecision() {
+        var discovery = engine.discover(repo);
+        var kinds = discovery.components().stream()
+                .collect(Collectors.toMap(RepositoryComponent::appRoot, RepositoryComponent::kind));
+        assertEquals(Map.of(".", AGGREGATOR, "api", APPLICATION, "worker", WORKER,
+                "tests", TEST, "common", LIBRARY, "unknown", UNKNOWN), kinds);
+        assertEquals(2, discovery.services().size());
+        discovery.components().forEach(c -> {
+            assertFalse(c.reason().isBlank());
+            assertFalse(c.signals().isEmpty(), c.appRoot());
+            assertTrue(c.confidence() >= 0 && c.confidence() <= 100);
+        });
+    }
+
+    @Test
+    void singleAppModeOnlyNominatesTheTwoServicesDeclaredByCompose() throws IOException {
         var outcome = engine.analyze(repo, snapshot, null);
         assertEquals("AMBIGUOUS_PROJECT", outcome.errorCode());
         var roots = outcome.candidates().stream().map(CandidateApplication::appRoot).collect(Collectors.toSet());
         var declared = new HashSet<String>();
         services(repo).fieldNames().forEachRemaining(declared::add);
         assertEquals(Set.of("api", "worker"), declared);
-        assertEquals(Set.of("api", "worker", "common", "tests"), roots);
-        assertEquals(BuildPlan.Mode.GENERATED_CONFIG,
-                engine.analyze(repo, snapshot, "common").result().buildPlan().mode());
+        assertEquals(declared, roots);
+        for (String root : Set.of(".", "common", "tests")) {
+            var selected = engine.analyze(repo, snapshot, root);
+            assertEquals("UNSUPPORTED_STACK", selected.errorCode(), root);
+            assertNull(selected.result());
+        }
     }
 
     @Test

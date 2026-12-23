@@ -2,6 +2,7 @@ package com.source2deploy.analyzerservice;
 
 import com.source2deploy.analyzerservice.domain.detector.ProjectAnalysisEngine;
 import com.source2deploy.analyzerservice.domain.model.CandidateApplication;
+import com.source2deploy.analyzerservice.domain.model.RepositoryComponent;
 import org.junit.jupiter.api.Test;
 
 import javax.xml.parsers.DocumentBuilderFactory;
@@ -53,12 +54,25 @@ class Source2DeployBaselineIT {
     }
 
     @Test
-    void singleAppModeIncludesSharedLibrariesAndUsesTheWrongMavenContext() {
+    void discoverySeparatesTenDeployablesThreeLibrariesAndTheParent() {
+        var discovery = new ProjectAnalysisEngine().discover(repo);
+        assertEquals(14, discovery.components().size());
+        assertEquals(SERVICES, discovery.services().stream()
+                .map(RepositoryComponent::appRoot).collect(Collectors.toSet()));
+        assertEquals(LIBRARIES, discovery.components().stream()
+                .filter(c -> c.kind() == RepositoryComponent.Kind.LIBRARY)
+                .map(RepositoryComponent::appRoot).collect(Collectors.toSet()));
+        var parent = discovery.components().stream().filter(c -> c.appRoot().equals(".")).findFirst().orElseThrow();
+        assertEquals(RepositoryComponent.Kind.AGGREGATOR, parent.kind());
+    }
+
+    @Test
+    void singleAppModeExcludesSharedLibrariesButStillNeedsRootContext() {
         var engine = new ProjectAnalysisEngine();
         var snapshot = UUID.randomUUID();
         var outcome = engine.analyze(repo, snapshot, null);
         assertEquals("AMBIGUOUS_PROJECT", outcome.errorCode());
-        assertEquals(allModules(), outcome.candidates().stream()
+        assertEquals(SERVICES, outcome.candidates().stream()
                 .map(CandidateApplication::appRoot).collect(Collectors.toSet()));
 
         var selected = engine.analyze(repo, snapshot, "build-service");

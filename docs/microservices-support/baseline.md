@@ -2,7 +2,7 @@
 
 [Quay lại kế hoạch](implementation-plan.md#step-0) · 22/12/2026 · JDK 21, Maven 3.9.9, Docker Buildx, Linux containers.
 
-## Kết quả cần phân biệt
+## Kết quả ban đầu trước bước 2
 
 | Phép thử | Quan sát | Kết luận |
 | --- | --- | --- |
@@ -11,9 +11,9 @@
 | `source-service/Dockerfile` tại `ba92ab6`, context `.` | Maven báo thiếu 12 module của `/pom.xml` | Lỗi nằm ở cách Dockerfile copy reactor ngay cả khi chọn đúng context |
 | Cùng context tại `b011408` | Image source build được. Kiểm tra trong container có `/app/app.jar`, Git và user `appuser` | Đã sửa riêng Dockerfile và bỏ lệnh bỏ qua lỗi Maven |
 
-[MonorepoBaselineTest](../../analyzer-service/src/test/java/com/source2deploy/analyzerservice/MonorepoBaselineTest.java) và [Source2DeployBaselineIT](../../analyzer-service/src/test/java/com/source2deploy/analyzerservice/Source2DeployBaselineIT.java) ghi nhận hành vi của luồng một ứng dụng. Các kết quả nhận nhầm và sai context là lỗi cần xử lý ở bước 2–3. Khi sửa luồng này, cập nhật kỳ vọng tương ứng và giữ các ca hồi quy về lựa chọn một ứng dụng.
+[MonorepoBaselineTest](../../analyzer-service/src/test/java/com/source2deploy/analyzerservice/MonorepoBaselineTest.java) và [Source2DeployBaselineIT](../../analyzer-service/src/test/java/com/source2deploy/analyzerservice/Source2DeployBaselineIT.java) đã cập nhật kỳ vọng theo [bước 2](discovery.md). Analyzer hiện loại thư viện và module test khỏi danh sách có thể chọn. Các ca context vẫn giữ nguyên để kiểm tra ở bước 3.
 
-## Kết quả kiểm thử
+## Kết quả kiểm thử tại bước 0
 
 | Lượt chạy | Đạt | Lỗi | Bỏ qua |
 | --- | ---: | ---: | ---: |
@@ -94,7 +94,7 @@ try {
 | Biến thể | Kết quả quan sát |
 | --- | --- |
 | POM tổng hợp | `common` cung cấp mã cho cả hai image. Module `tests` chạy 1 test đạt. Thư mục `unknown` chỉ có POM trả `UNSUPPORTED_STACK` |
-| Phân tích mẫu | Compose chỉ có `api` và `worker`. Analyzer hiện liệt kê thêm `common` và `tests`, context của cả hai ứng dụng đều thiếu `common` |
+| Phân tích mẫu | Compose chỉ có `api` và `worker`. Analyzer ở bước 0 liệt kê thêm `common` và `tests`, context của cả hai ứng dụng đều thiếu `common` |
 | Hai Dockerfile chuẩn | Build được hai image, HTTP `/ready` trong container trả `api ready` và `worker ready` |
 | `compose.slow.yml` | Với `START_DELAY_MS=3000`, lần thăm dò đầu chưa sẵn sàng, lần thành công sau khoảng 3,5 giây. Thời gian đo phụ thuộc máy |
 | `compose.broken.yml` | Chỉ đổi Dockerfile của worker. Lệnh `RUN` dừng với mã 42, CLI build trả mã 1 |

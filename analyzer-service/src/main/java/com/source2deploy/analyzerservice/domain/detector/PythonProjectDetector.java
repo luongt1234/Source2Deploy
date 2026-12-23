@@ -7,11 +7,15 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.regex.Pattern;
 
 /**
  * Signal-based detector for Python applications (FastAPI, Django, Flask, Python).
  */
 public class PythonProjectDetector implements ProjectTypeDetector {
+    // Match a top-level application binding, not a framework import or a router.
+    private static final Pattern APP = Pattern.compile(
+            "(?m)^([A-Za-z_][A-Za-z0-9_]*)\\h*=\\h*(?:fastapi\\.|flask\\.)?(FastAPI|Flask)\\h*\\(");
 
     @Override
     public String stackName() {
@@ -58,13 +62,10 @@ public class PythonProjectDetector implements ProjectTypeDetector {
         }
 
         // 2. Structure / source files (+20 max)
-        List<String> pyFiles = view.filesWithExtension(".py");
-        boolean hasLayout = view.repoRelativeFiles().stream()
-                .map(view::toAppRelativePath)
-                .anyMatch(p -> p.startsWith("app/") || p.startsWith("src/"));
-        if (hasLayout || !pyFiles.isEmpty()) {
-            String evidence = !pyFiles.isEmpty() ? pyFiles.get(0) : view.toRepoPath("app");
-            signals.add(new AnalysisSignal("STRUCTURE", "python_source_tree", evidence, 20,
+        List<String> pyFiles = view.filesWithExtension(".py").stream()
+                .filter(file -> !view.isTestSource(file)).toList();
+        if (!pyFiles.isEmpty()) {
+            signals.add(new AnalysisSignal("STRUCTURE", "python_source_tree", pyFiles.getFirst(), 20,
                     "Found " + pyFiles.size() + " Python source file(s)"));
             score += 20;
         }
@@ -86,16 +87,13 @@ public class PythonProjectDetector implements ProjectTypeDetector {
                 break;
             }
             String content = view.readRepoFile(pyFile).orElse("");
-            if (content.contains("FastAPI(") || content.contains("from fastapi import")) {
-                framework = "FastAPI";
+            var binding = APP.matcher(content);
+            if (!binding.find()) continue;
+            if (framework == null || "FastAPI".equals(binding.group(2))) {
+                framework = binding.group(2);
                 entryEvidence = pyFile;
-                entryModule = toPythonModule(view.toAppRelativePath(pyFile)) + ":app";
-                break;
-            }
-            if (framework == null && (content.contains("Flask(") || content.contains("from flask import"))) {
-                framework = "Flask";
-                entryEvidence = pyFile;
-                entryModule = toPythonModule(view.toAppRelativePath(pyFile)) + ":app";
+                entryModule = toPythonModule(view.toAppRelativePath(pyFile)) + ":" + binding.group(1);
+                if ("FastAPI".equals(framework)) break;
             }
         }
 

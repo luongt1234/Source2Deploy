@@ -39,7 +39,6 @@ public class JavaProjectDetector implements ProjectTypeDetector {
         String buildTool = null;
         String runtimeVersion = null;
         boolean springBoot = false;
-        boolean aggregatorPom = false;
 
         // 1. Build / Config signal (+40 max)
         if (view.hasFile("pom.xml")) {
@@ -56,7 +55,15 @@ public class JavaProjectDetector implements ProjectTypeDetector {
             if (pomInfo.springBoot) {
                 springBoot = true;
             }
-            aggregatorPom = "pom".equalsIgnoreCase(pomInfo.packaging) && pomInfo.hasModules;
+            boolean aggregatorPom = "pom".equalsIgnoreCase(pomInfo.packaging) && pomInfo.hasModules;
+            if (aggregatorPom) {
+                signals.add(new AnalysisSignal("MODULE", "maven_aggregator", pomPath, 0,
+                        "POM packaging with child modules"));
+            }
+            if (pomInfo.executablePlugin) {
+                signals.add(new AnalysisSignal("CONFIG", "java_packaging_plugin", pomPath, 0,
+                        "Executable packaging plugin configured"));
+            }
         } else if (view.hasFile("build.gradle") || view.hasFile("build.gradle.kts")) {
             buildTool = "gradle";
             String gradleRel = view.hasFile("build.gradle.kts") ? "build.gradle.kts" : "build.gradle";
@@ -67,6 +74,13 @@ public class JavaProjectDetector implements ProjectTypeDetector {
             String gradleContent = view.readAppFile(gradleRel).orElse("");
             if (gradleContent.contains("org.springframework.boot")) {
                 springBoot = true;
+            }
+            if (gradleContent.contains("java-library")) {
+                signals.add(new AnalysisSignal("MODULE", "java_library", gradlePath, 0, "Gradle java-library plugin"));
+            }
+            if (springBoot || gradleContent.contains("mainClass")) {
+                signals.add(new AnalysisSignal("CONFIG", "java_packaging_plugin", gradlePath, 0,
+                        "Gradle application packaging configured"));
             }
             Matcher m = GRADLE_JAVA_VER.matcher(gradleContent);
             if (m.find()) {
@@ -80,7 +94,8 @@ public class JavaProjectDetector implements ProjectTypeDetector {
         }
 
         // 2. Structure & source files (+20 max)
-        List<String> sourceFiles = view.filesWithExtension(".java", ".kt");
+        List<String> sourceFiles = view.filesWithExtension(".java", ".kt").stream()
+                .filter(file -> !view.isTestSource(file)).toList();
         boolean hasStandardLayout = view.repoRelativeFiles().stream()
                 .map(view::toAppRelativePath)
                 .anyMatch(p -> p.startsWith("src/main/java/") || p.startsWith("src/main/kotlin/")
@@ -100,7 +115,8 @@ public class JavaProjectDetector implements ProjectTypeDetector {
             if (inspected++ >= 60) {
                 break;
             }
-            String content = view.readRepoFile(src).orElse("");
+            String content = view.readRepoFile(src).orElse("")
+                    .replaceAll("(?s)/\\*.*?\\*/|//[^\\r\\n]*", "");
             if (content.contains("@SpringBootApplication")) {
                 springBoot = true;
                 entryEvidence = src;
@@ -121,8 +137,8 @@ public class JavaProjectDetector implements ProjectTypeDetector {
             return Optional.empty();
         }
 
-        // Pure parent aggregator POM without an entry point is not a deployable app
-        boolean deployable = !(aggregatorPom && entryEvidence == null) && (entryEvidence != null || score >= 60);
+        // A high stack score does not establish an executable entry point.
+        boolean deployable = entryEvidence != null;
 
         // Extract port from application.yml / application.yaml / application.properties
         Integer detectedPort = detectSpringPort(view, signals);
@@ -212,7 +228,7 @@ public class JavaProjectDetector implements ProjectTypeDetector {
 
     private PomInfo parsePomSafely(String xml) {
         if (xml == null || xml.isBlank()) {
-            return new PomInfo(null, null, false, false);
+            return new PomInfo(null, null, false, false, false);
         }
         try {
             DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
@@ -232,9 +248,9 @@ public class JavaProjectDetector implements ProjectTypeDetector {
                     firstText(doc, "maven.compiler.target")
             );
             boolean springBoot = xml.contains("spring-boot-starter");
-            return new PomInfo(packaging, javaVersion, hasModules, springBoot);
+            return new PomInfo(packaging, javaVersion, hasModules, springBoot, executablePlugin(doc));
         } catch (Exception ex) {
-            return new PomInfo(null, null, false, xml.contains("spring-boot-starter"));
+            return new PomInfo(null, null, false, xml.contains("spring-boot-starter"), false);
         }
     }
 
@@ -258,5 +274,18 @@ public class JavaProjectDetector implements ProjectTypeDetector {
         return null;
     }
 
-    private record PomInfo(String packaging, String javaVersion, boolean hasModules, boolean springBoot) {}
+    private boolean executablePlugin(Document doc) {
+        NodeList plugins = doc.getElementsByTagName("plugin");
+        for (int i = 0; i < plugins.getLength(); i++) {
+            var plugin = (org.w3c.dom.Element) plugins.item(i);
+            if (!"build".equals(plugin.getParentNode().getParentNode().getNodeName())) continue;
+            var artifact = plugin.getElementsByTagName("artifactId").item(0);
+            if (artifact != null && ("spring-boot-maven-plugin".equals(artifact.getTextContent().trim())
+                    || plugin.getElementsByTagName("mainClass").getLength() > 0)) return true;
+        }
+        return false;
+    }
+
+    private record PomInfo(String packaging, String javaVersion, boolean hasModules, boolean springBoot,
+                           boolean executablePlugin) {}
 }

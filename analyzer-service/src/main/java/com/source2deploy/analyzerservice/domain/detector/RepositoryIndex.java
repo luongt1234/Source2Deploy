@@ -7,7 +7,10 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -72,32 +75,30 @@ public class RepositoryIndex {
     }
 
     public AppView viewFor(String appRoot, Set<String> otherCandidateRoots) {
-        String normalizedRoot = normalizeRoot(appRoot);
-        List<String> scoped = allFiles.stream()
-                .filter(path -> belongsToAppRoot(path, normalizedRoot, otherCandidateRoots))
-                .toList();
-        return new AppView(this, normalizedRoot, scoped);
+        String requested = normalizeRoot(appRoot);
+        var roots = new HashSet<>(otherCandidateRoots);
+        roots.add(requested);
+        return viewsFor(roots).stream().filter(v -> requested.equals(v.appRoot())).findFirst().orElseThrow();
     }
 
-    private boolean belongsToAppRoot(String filePath, String appRoot, Set<String> otherCandidateRoots) {
-        if (!".".equals(appRoot)) {
-            String prefix = appRoot + "/";
-            if (!filePath.startsWith(prefix)) {
-                return false;
+    /** Assign files to the closest enclosing project without rescanning the index for each root. */
+    public List<AppView> viewsFor(Set<String> roots) {
+        var groups = new LinkedHashMap<String, List<String>>();
+        roots.forEach(root -> groups.put(root, new ArrayList<>()));
+        for (String file : allFiles) {
+            int slash = file.lastIndexOf('/');
+            while (true) {
+                String parent = slash < 0 ? "." : file.substring(0, slash);
+                var files = groups.get(parent);
+                if (files != null) {
+                    files.add(file);
+                    break;
+                }
+                if (slash < 0) break;
+                slash = file.lastIndexOf('/', slash - 1);
             }
         }
-        for (String other : otherCandidateRoots) {
-            if (other.equals(appRoot) || ".".equals(other)) {
-                continue;
-            }
-            if (!".".equals(appRoot) && !other.startsWith(appRoot + "/")) {
-                continue;
-            }
-            if (filePath.startsWith(other + "/")) {
-                return false;
-            }
-        }
-        return true;
+        return groups.entrySet().stream().map(e -> new AppView(this, e.getKey(), e.getValue())).toList();
     }
 
     public static String normalizeRoot(String appRoot) {
@@ -147,6 +148,13 @@ public class RepositoryIndex {
             }
             String prefix = appRoot + "/";
             return repoRelativePath.startsWith(prefix) ? repoRelativePath.substring(prefix.length()) : repoRelativePath;
+        }
+
+        public boolean isTestSource(String repoPath) {
+            String path = "/" + toAppRelativePath(repoPath);
+            return path.contains("/test/") || path.contains("/tests/") || path.contains("/__tests__/")
+                    || path.contains("/src/integrationTest/") || path.contains(".spec.") || path.contains(".test.")
+                    || path.endsWith("_test.py") || path.substring(path.lastIndexOf('/') + 1).startsWith("test_");
         }
 
         public boolean hasFile(String appRelativePath) {

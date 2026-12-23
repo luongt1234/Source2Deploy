@@ -86,6 +86,8 @@ sequenceDiagram
 
 Kafka chuyển **tham chiếu đến snapshot** qua `storagePath`. Analyzer đọc nội dung từ kho lưu trữ. Với build thật, analyzer và build cùng kiểm tra checksum của archive. Build worker tạo image, push vào registry và xác minh digest. Bộ điều phối gửi URI gắn digest sang deploy-service.
 
+Tại bước `ANALYZING`, analyzer [phân loại thành phần](microservices-support/discovery.md) trước khi chọn ứng dụng. POM tổng hợp, thư viện, test, migration và công cụ không nhận BuildPlan. Nếu có nhiều ứng dụng hoặc bằng chứng mâu thuẫn, luồng một ứng dụng dừng ở `AMBIGUOUS_PROJECT` trước khi tạo job.
+
 Xem [cách vận hành và kiểm thử build-service](build-service/README.md) để theo dõi cách xử lý snapshot, BuildPlan, image và sự kiện khi gửi lại lệnh.
 
 ## 3. Tra cứu sự kiện Kafka

@@ -2,7 +2,7 @@
 
 [Phân tích vấn đề và sơ đồ](README.md) · [Luồng một ứng dụng hiện tại](../deployment-flow.md) · Nhánh `feat/microservices-support` · Mốc `6e4b4f8`
 
-**Trạng thái** · Đã hoàn thành [bước 0](baseline.md) và [bước 1](contracts.md). Tiếp theo là [bước 2](#step-2). Tên API, bảng và trạng thái của các bước sau là dự kiến. Bước 0–7 ưu tiên build thật cho monorepo. Bước 8–9 nghiệm thu runtime trên môi trường thử. Bước 10 mở rộng theo nhu cầu.
+**Trạng thái** · Đã hoàn thành [bước 0](baseline.md), [bước 1](contracts.md) và [bước 2](discovery.md). Tiếp theo là [bước 3](#step-3). Tên API, bảng và trạng thái của các bước sau là dự kiến. Bước 0–7 ưu tiên build thật cho monorepo. Bước 8–9 nghiệm thu runtime trên môi trường thử. Bước 10 mở rộng theo nhu cầu.
 
 **Cách làm mỗi bước** · Viết test tái hiện trước, chạy để thấy đúng nguyên nhân thất bại, triển khai phần nhỏ nhất, chạy lại test mới và hồi quy module. Khi thay contract, chạy cả bên gửi lẫn bên nhận. Ghi commit, lệnh, kết quả, số test bỏ qua và phần còn mô phỏng vào PR. Chỉ đánh dấu xong khi có bằng chứng cho tiêu chí đạt.
 
@@ -53,11 +53,13 @@ Xem [ví dụ JSON, quy tắc kiểm tra và kết quả test](contracts.md).
 <a id="step-2"></a>
 ## Bước 2 — Phân loại thành phần trong analyzer
 
-- [ ] Tách thao tác phát hiện nhiều thành phần khỏi thao tác chọn một root trong [ProjectAnalysisEngine](../../analyzer-service/src/main/java/com/source2deploy/analyzerservice/domain/detector/ProjectAnalysisEngine.java). Dùng một lần quét cho mỗi snapshot. Không thực thi script trong repo khi phân tích.
-- [ ] Phân loại POM tổng hợp, ứng dụng, worker, thư viện, test, migration, công cụ và `UNKNOWN`. Kiểm tra entry point, plugin đóng gói, Dockerfile, lệnh khởi động và thông tin module. Có manifest và thư mục source đơn thuần chưa đủ để tự chọn service.
-- [ ] Trả lý do cho từng kết luận. Khi tín hiệu mâu thuẫn, giữ ứng viên để người dùng xác nhận. Không tự build library, test hay thư mục chưa rõ. Giữ detector Java, Node, Python và Dockerfile độc lập.
+- [x] Tách thao tác phát hiện nhiều thành phần khỏi thao tác chọn một root trong [ProjectAnalysisEngine](../../analyzer-service/src/main/java/com/source2deploy/analyzerservice/domain/detector/ProjectAnalysisEngine.java). Dùng một lần quét cho mỗi snapshot. Không thực thi script trong repo khi phân tích.
+- [x] Phân loại POM tổng hợp, ứng dụng, worker, thư viện, test, migration, công cụ và `UNKNOWN`. Kiểm tra entry point, plugin đóng gói, Dockerfile, lệnh khởi động và thông tin module. Có manifest và thư mục source đơn thuần chưa đủ để tự chọn service.
+- [x] Trả lý do cho từng kết luận. Khi tín hiệu mâu thuẫn, giữ ứng viên để người dùng xác nhận. Không tự build library, test hay thư mục chưa rõ. Giữ detector Java, Node, Python và Dockerfile độc lập.
 
 **Test và tiêu chí đạt** · Mẫu nhỏ có đúng hai ứng dụng. Mẫu lớn có đúng mười root `*-service` ở cấp đầu, ba thư viện `shared/event-contracts`, `shared/resource-security`, `shared/service-base` và không có job cho POM gốc. Kiểm tra thêm repo rỗng, Dockerfile đơn, Node + Python, chọn root sai và chế độ cũ vẫn trả `AMBIGUOUS_PROJECT`.
+
+Xem [quy tắc phân loại, ví dụ và kết quả kiểm tra](discovery.md).
 
 <a id="step-3"></a>
 ## Bước 3 — Xác định Docker context và hai loại phụ thuộc
