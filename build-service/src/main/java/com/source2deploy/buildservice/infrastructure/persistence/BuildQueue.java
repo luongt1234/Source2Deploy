@@ -241,6 +241,8 @@ UPDATE build_jobs SET status='QUEUED',claim_token=NULL,lease_until=NULL,error_co
             return;
         }
         long duration = Math.max(0, Duration.between(claim.started(), now).toMillis());
+        var group = cmd.group();
+        String resultTopic = group == null ? KafkaTopics.BUILD_EVENTS : KafkaTopics.GROUP_BUILD_EVENTS;
         if (error != null) {
             db.update(
                     """
@@ -254,7 +256,7 @@ claim_token=NULL,lease_until=NULL,updated_at=now(),version=version+1 WHERE id=?
                     id);
             enqueue(
                     cmd,
-                    KafkaTopics.BUILD_EVENTS,
+                    resultTopic,
                     "BuildFailedEvent",
                     new BuildFailedEvent(
                             id,
@@ -264,7 +266,8 @@ claim_token=NULL,lease_until=NULL,updated_at=now(),version=version+1 WHERE id=?
                             error,
                             error,
                             null,
-                            now));
+                            now,
+                            group));
             return;
         }
 
@@ -297,7 +300,7 @@ UPDATE build_jobs SET status='SUCCESS',image_tag=?,image_digest=?,build_duration
                 id);
         enqueue(
                 cmd,
-                KafkaTopics.BUILD_EVENTS,
+                resultTopic,
                 "BuildCompletedEvent",
                 new BuildCompletedEvent(
                         id,
@@ -308,10 +311,11 @@ UPDATE build_jobs SET status='SUCCESS',image_tag=?,image_digest=?,build_duration
                         image.tag(),
                         image.digest(),
                         duration,
-                        now));
+                        now,
+                        group));
         enqueue(
                 cmd,
-                KafkaTopics.REGISTRY_EVENTS,
+                group == null ? KafkaTopics.REGISTRY_EVENTS : KafkaTopics.GROUP_REGISTRY_EVENTS,
                 "ImagePushedEvent",
                 new ImagePushedEvent(
                         cmd.deploymentId(),
@@ -319,11 +323,15 @@ UPDATE build_jobs SET status='SUCCESS',image_tag=?,image_digest=?,build_duration
                         image.repository(),
                         image.digest(),
                         url,
-                        now));
+                        now,
+                        group == null ? null : id,
+                        group == null ? null : cmd.stageExecutionId(),
+                        group));
     }
 
     private void enqueue(BuildRequestedEvent cmd, String topic, String type, Object payload) {
-        var event = DomainEvent.of(type, cmd.deploymentId(), cmd.deploymentId(), payload);
+        UUID correlationId = cmd.group() == null ? cmd.deploymentId() : cmd.group().releaseGroupId();
+        var event = DomainEvent.of(type, cmd.deploymentId(), correlationId, payload);
         db.update(
                 "INSERT INTO build_outbox(event_id,job_id,topic,envelope) VALUES (?,?,?,?)",
                 event.eventId(),

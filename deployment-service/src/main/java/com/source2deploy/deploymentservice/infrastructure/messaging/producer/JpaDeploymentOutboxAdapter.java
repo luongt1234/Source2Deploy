@@ -6,6 +6,8 @@ import com.source2deploy.deploymentservice.application.port.output.DeploymentOut
 import com.source2deploy.deploymentservice.infrastructure.persistence.entity.DeploymentOutboxEventJpaEntity;
 import com.source2deploy.deploymentservice.infrastructure.persistence.repository.SpringDataDeploymentOutboxRepository;
 import com.source2deploy.event.DomainEvent;
+import com.source2deploy.event.KafkaTopics;
+import com.source2deploy.event.manifest.ManifestAnalysisRequestedEvent;
 import org.springframework.stereotype.Component;
 
 import java.time.Instant;
@@ -32,13 +34,25 @@ public class JpaDeploymentOutboxAdapter implements DeploymentOutboxPort {
                         String partitionKey,
                         String eventType,
                         Object payload) {
+        UUID correlationId = deploymentId;
+        if (payload instanceof ManifestAnalysisRequestedEvent request) {
+            var ref = request.analysis();
+            if (!KafkaTopics.MANIFEST_ANALYSIS_EVENTS.equals(topic)
+                    || !"ManifestAnalysisRequestedEvent".equals(eventType)
+                    || !ref.commandId().equals(commandId)
+                    || !ref.deploymentId().equals(deploymentId)
+                    || !ref.stageExecutionId().equals(stageExecutionId)) {
+                throw new IllegalArgumentException("Invalid manifest analysis route or identity");
+            }
+            correlationId = ref.releaseGroupId();
+        }
         UUID stableEventId = commandId != null ? commandId : UUID.randomUUID();
         Instant now = Instant.now();
         DomainEvent<Object> envelope = new DomainEvent<>(
                 stableEventId,
                 eventType,
                 deploymentId,
-                deploymentId,
+                correlationId,
                 now,
                 1,
                 payload

@@ -1,8 +1,11 @@
 package com.source2deploy.event.build;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.source2deploy.event.analysis.BuildPlanDto;
+import com.source2deploy.event.manifest.ServiceDefinition;
 
 import java.time.Instant;
+import java.util.Objects;
 import java.util.UUID;
 
 public record BuildRequestedEvent(
@@ -22,7 +25,43 @@ public record BuildRequestedEvent(
         String archiveChecksum,
         Long sizeBytes,
         Instant deadlineAt,
-        String requestedBy) {
+        String requestedBy,
+        @JsonInclude(JsonInclude.Include.NON_NULL) BuildGroupRef group) {
+    public BuildRequestedEvent {
+        if (group != null) {
+            group.requireAttempt(buildJobId, deploymentId, stageExecutionId);
+            Objects.requireNonNull(projectId, "projectId");
+            Objects.requireNonNull(deadlineAt, "deadlineAt");
+            if (!group.sourceSnapshotId().equals(sourceSnapshotId) || buildPlan == null
+                    || !sourceSnapshotId.equals(buildPlan.sourceSnapshotId()))
+                throw new IllegalArgumentException("Group and build plan must use the same snapshot");
+            ServiceDefinition.validatePlan(buildPlan);
+        }
+    }
+
+    public BuildRequestedEvent(
+            UUID buildJobId,
+            UUID deploymentId,
+            UUID stageExecutionId,
+            UUID projectId,
+            UUID sourceSnapshotId,
+            String repositoryUrl,
+            String branch,
+            String commitHash,
+            String storagePath,
+            String dockerfilePath,
+            String buildTool,
+            BuildPlanDto buildPlan,
+            Instant requestedAt,
+            String archiveChecksum,
+            Long sizeBytes,
+            Instant deadlineAt,
+            String requestedBy) {
+        this(buildJobId, deploymentId, stageExecutionId, projectId, sourceSnapshotId, repositoryUrl,
+                branch, commitHash, storagePath, dockerfilePath, buildTool, buildPlan, requestedAt,
+                archiveChecksum, sizeBytes, deadlineAt, requestedBy, null);
+    }
+
     public BuildRequestedEvent(
             UUID buildJobId,
             UUID deploymentId,

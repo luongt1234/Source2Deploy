@@ -2,7 +2,7 @@
 
 [Phân tích vấn đề và sơ đồ](README.md) · [Luồng một ứng dụng hiện tại](../deployment-flow.md) · Nhánh `feat/microservices-support` · Mốc `6e4b4f8`
 
-**Trạng thái** · Đã hoàn thành [bước 0](baseline.md). Tiếp theo là [bước 1](#step-1). Tên API, sự kiện, bảng và trạng thái mới dưới đây là dự kiến. Bước 0–7 ưu tiên build thật cho monorepo. Bước 8–9 nghiệm thu runtime trên môi trường thử. Bước 10 mở rộng theo nhu cầu.
+**Trạng thái** · Đã hoàn thành [bước 0](baseline.md) và [bước 1](contracts.md). Tiếp theo là [bước 2](#step-2). Tên API, bảng và trạng thái của các bước sau là dự kiến. Bước 0–7 ưu tiên build thật cho monorepo. Bước 8–9 nghiệm thu runtime trên môi trường thử. Bước 10 mở rộng theo nhu cầu.
 
 **Cách làm mỗi bước** · Viết test tái hiện trước, chạy để thấy đúng nguyên nhân thất bại, triển khai phần nhỏ nhất, chạy lại test mới và hồi quy module. Khi thay contract, chạy cả bên gửi lẫn bên nhận. Ghi commit, lệnh, kết quả, số test bỏ qua và phần còn mô phỏng vào PR. Chỉ đánh dấu xong khi có bằng chứng cho tiêu chí đạt.
 
@@ -33,10 +33,12 @@
 <a id="step-1"></a>
 ## Bước 1 — Chốt hợp đồng dữ liệu và tương thích
 
-- [ ] Trong [shared/event-contracts](../../shared/event-contracts/src/main/java/com/source2deploy/event), giữ nguyên [BuildPlanDto v1](../../shared/event-contracts/src/main/java/com/source2deploy/event/analysis/BuildPlanDto.java). Thêm DTO cho manifest, thông tin từng service và nguồn bằng chứng. Giữ domain model trong từng service.
-- [ ] Chốt các trường tối thiểu theo bảng dưới. Lưu bản nháp riêng với bản được duyệt. Phân biệt phiên bản schema dùng để giải mã với phiên bản nội dung người dùng xác nhận.
-- [ ] Định nghĩa lệnh phân tích nhiều service và kết quả riêng, chẳng hạn `ManifestAnalysisRequested`, `ManifestProposed` và `ManifestAnalysisFailed`. Tách đường nhận lệnh mới để consumer cũ không thể xử lý nhầm một bản nháp như plan đã duyệt.
-- [ ] Bổ sung liên kết nhóm cho [BuildRequestedEvent](../../shared/event-contracts/src/main/java/com/source2deploy/event/build/BuildRequestedEvent.java) và kết quả tương ứng. Đọc được bản tin cũ thiếu trường mới. Chỉ gửi lệnh nhóm sau khi worker hỗ trợ phiên bản mới.
+- [x] Trong [shared/event-contracts](../../shared/event-contracts/src/main/java/com/source2deploy/event), giữ nguyên [BuildPlanDto v1](../../shared/event-contracts/src/main/java/com/source2deploy/event/analysis/BuildPlanDto.java). Bổ sung DTO cho manifest, service và bằng chứng.
+- [x] Tách `ManifestProposedEvent.draft` và `ApprovedRelease.manifest` thành hai cấu trúc bất biến. Phân biệt phiên bản schema với phiên bản nội dung. Lưu DB và kiểm tra quyền ở bước 4.
+- [x] Định nghĩa `ManifestAnalysisRequestedEvent`, `ManifestProposedEvent` và `ManifestAnalysisFailedEvent` trên topic riêng. Kiểm tra đường ghi outbox và trường hợp gửi nhầm vào consumer cũ.
+- [x] Bổ sung `BuildGroupRef` cho [BuildRequestedEvent](../../shared/event-contracts/src/main/java/com/source2deploy/event/build/BuildRequestedEvent.java), lệnh hủy, kết quả và audit. Đọc được bản tin cũ và giữ cấu trúc JSON khi thiếu group. Chưa kích hoạt gửi lệnh build nhóm.
+
+Xem [ví dụ JSON, quy tắc kiểm tra và kết quả test](contracts.md).
 
 | Phạm vi | Trường hoặc quy tắc |
 | --- | --- |

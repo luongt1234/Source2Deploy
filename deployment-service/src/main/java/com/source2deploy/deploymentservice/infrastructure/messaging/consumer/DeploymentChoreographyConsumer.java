@@ -112,6 +112,7 @@ public class DeploymentChoreographyConsumer {
         }
         if ("BuildCompletedEvent".equals(event.eventType())) {
             BuildCompletedEvent payload = objectMapper.convertValue(event.payload(), BuildCompletedEvent.class);
+            if (payload.group() != null) return;
             Objects.requireNonNull(payload.deploymentId(), "deploymentId is required");
             log.info("Received BuildCompletedEvent eventId={} deploymentId={} digest={}",
                     event.eventId(), payload.deploymentId(), payload.imageDigest());
@@ -126,6 +127,7 @@ public class DeploymentChoreographyConsumer {
             );
         } else if ("BuildFailedEvent".equals(event.eventType())) {
             BuildFailedEvent payload = objectMapper.convertValue(event.payload(), BuildFailedEvent.class);
+            if (payload.group() != null) return;
             Objects.requireNonNull(payload.deploymentId(), "deploymentId is required");
             workflowUseCase.handleBuildFailed(
                     event.eventId(),
@@ -145,6 +147,7 @@ public class DeploymentChoreographyConsumer {
         }
         if ("ImagePushedEvent".equals(event.eventType())) {
             ImagePushedEvent payload = objectMapper.convertValue(event.payload(), ImagePushedEvent.class);
+            if (payload.group() != null) return;
             workflowUseCase.handleImagePushed(event.eventId(), payload.deploymentId(), payload.imageDigest());
         }
     }

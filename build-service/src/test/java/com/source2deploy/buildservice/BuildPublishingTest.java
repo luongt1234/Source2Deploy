@@ -11,9 +11,13 @@ import com.source2deploy.buildservice.infrastructure.messaging.producer.BuildOut
 import com.source2deploy.buildservice.infrastructure.persistence.BuildQueue;
 import com.source2deploy.buildservice.infrastructure.runner.SimulatedRunner;
 import com.source2deploy.event.DomainEvent;
+import com.source2deploy.event.KafkaTopics;
+import com.source2deploy.event.analysis.BuildPlanDto;
 import com.source2deploy.event.build.*;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.jdbc.AutoConfigureTestDatabase;
 import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
@@ -97,6 +101,62 @@ class BuildPublishingTest {
 
     int count(String table) {
         return db.queryForObject("select count(*) from " + table, Integer.class);
+    }
+
+    private BuildRequestedEvent groupedRequest() {
+        var snapshot = UUID.randomUUID();
+        var plan = BuildPlanDto.existingDockerfile(snapshot, "api", ".", "api/Dockerfile", 8080);
+        var group = new BuildGroupRef(UUID.randomUUID(), "api", 2, snapshot);
+        return new BuildRequestedEvent(id, deployment, stage, project, snapshot, "repo", "main",
+                "a".repeat(40), "s3://bucket/source", "api/Dockerfile", "maven", plan, Instant.now(),
+                "b".repeat(64), 100L, Instant.now().plusSeconds(300), "user", group);
+    }
+
+    @Test
+    void legacyListenerNeverSchedulesGroupCommandsOrManifestProposals() {
+        var consumer = new BuildRequestedConsumer(queue, runner, json);
+        var request = groupedRequest();
+        var payload = json.valueToTree(request);
+        consumer.handleBuildRequested(
+                DomainEvent.of("ManifestProposedEvent", deployment, deployment, payload));
+        consumer.handleBuildRequested(
+                DomainEvent.of("BuildRequestedEvent", deployment, deployment, payload));
+        consumer.handleBuildRequested(DomainEvent.of("BuildCancelRequestedEvent", deployment, deployment,
+                new BuildCancelRequestedEvent(id, deployment, stage, request.group())));
+        assertEquals(0, count("build_jobs"));
+        assertEquals(0, count("build_cancellations"));
+        assertEquals(2, db.queryForObject(
+                "SELECT count(*) FROM build_rejections WHERE reason='WRONG_BUILD_TOPIC'", Integer.class));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void groupResultsRetainAttemptAndNeverReachLegacyTopics(boolean success) throws Exception {
+        var cmd = groupedRequest();
+        // Exercise storage and outbox directly. There is no live group command listener yet.
+        submit(cmd);
+        submit(cmd);
+        var claim = queue.claim(runner.mode());
+        assertEquals(cmd.group(), claim.request().group());
+        queue.finish(claim, success ? runner.run(cmd, null) : null, success ? null : "FAILED", false);
+        assertEquals(success ? 2 : 1, count("build_outbox"));
+        for (var row : db.queryForList("SELECT topic, envelope::text AS body FROM build_outbox")) {
+            var envelope = json.readTree((String) row.get("body"));
+            var payload = envelope.path("payload");
+            assertEquals(cmd.group().releaseGroupId().toString(), envelope.path("correlationId").asText());
+            assertEquals(cmd.group(), json.treeToValue(payload.path("group"), BuildGroupRef.class));
+            assertEquals(id.toString(), payload.path("buildJobId").asText());
+            assertEquals(stage.toString(), payload.path("stageExecutionId").asText());
+            assertEquals(deployment.toString(), payload.path("deploymentId").asText());
+            if ("ImagePushedEvent".equals(envelope.path("eventType").asText())) {
+                assertTrue(success);
+                assertEquals(KafkaTopics.GROUP_REGISTRY_EVENTS, row.get("topic"));
+            } else {
+                assertEquals(success ? "BuildCompletedEvent" : "BuildFailedEvent",
+                        envelope.path("eventType").asText());
+                assertEquals(KafkaTopics.GROUP_BUILD_EVENTS, row.get("topic"));
+            }
+        }
     }
 
     @Test

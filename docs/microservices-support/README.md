@@ -1,6 +1,6 @@
 # Triển khai nhiều service từ một repository
 
-**Trạng thái** · Phân tích và thiết kế đề xuất trên nhánh `feat/microservices-support`, mốc `6e4b4f8` ngày 22/12/2026. Xem [kế hoạch triển khai và kiểm thử](implementation-plan.md) và [luồng đang chạy](../deployment-flow.md).
+**Trạng thái** · Phân tích ban đầu tại `6e4b4f8` ngày 22/12/2026. Nhánh `feat/microservices-support` đã có [bộ mẫu](baseline.md) và [hợp đồng dữ liệu](contracts.md). Xem [kế hoạch triển khai và kiểm thử](implementation-plan.md) và [luồng đang chạy](../deployment-flow.md).
 
 Source2Deploy gồm nhiều microservice, nhưng mỗi lần deploy của người dùng hiện chỉ chọn được một ứng dụng. Với monorepo có nhiều ứng dụng, pipeline có thể dừng trước khi tạo job đầu tiên. Nếu bỏ kiểm tra này, bộ điều phối vẫn chỉ nhận kết quả của một job và sẽ yêu cầu hạ tầng ngay khi job đó hoàn thành.
 
@@ -30,6 +30,8 @@ Ví dụ một phần tử trong manifest đề xuất. Trích đoạn lược b
 ```json
 {
   "serviceKey": "build-service",
+  "kind": "APPLICATION",
+  "visibility": "INTERNAL",
   "buildPlan": {
     "schemaVersion": 1,
     "mode": "EXISTING_DOCKERFILE",
@@ -40,7 +42,9 @@ Ví dụ một phần tử trong manifest đề xuất. Trích đoạn lược b
   },
   "sourceModules": ["shared/event-contracts", "shared/resource-security", "shared/service-base"],
   "buildDependsOn": [],
-  "readyAfter": []
+  "readyAfter": [],
+  "readiness": null,
+  "configRefs": {}
 }
 ```
 
@@ -106,4 +110,4 @@ flowchart TD
 | Build thật trên máy local | Cùng 1 snapshot, 10 job cho 10 service, 10 ánh xạ service → digest được registry xác nhận. Trường hợp 1 job lỗi phát 0 lệnh hạ tầng với chính sách mặc định |
 | Phát hành trên môi trường thử | Kiểm tra endpoint thật, DNS nội bộ, readiness, giới hạn quyền và rollback về digest trước. URL mô phỏng không đủ để nghiệm thu mốc này |
 
-Đã hoàn thành [bước 0](baseline.md). Tiếp theo là [bước 1 — hợp đồng dữ liệu](implementation-plan.md#step-1). Kết quả test cho luồng cũ được ghi riêng tại [Build Service](../build-service/README.md).
+Đã hoàn thành [bước 0](baseline.md) và [bước 1](contracts.md). Tiếp theo là [bước 2 — phân loại thành phần](implementation-plan.md#step-2). Kết quả test cho luồng cũ được ghi riêng tại [Build Service](../build-service/README.md).

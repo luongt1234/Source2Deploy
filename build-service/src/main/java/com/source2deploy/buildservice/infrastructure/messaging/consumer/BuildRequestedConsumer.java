@@ -36,6 +36,10 @@ public class BuildRequestedConsumer {
             if ("BuildRequestedEvent".equals(event.eventType())) {
                 var request = mapper.convertValue(event.payload(), BuildRequestedEvent.class);
                 if (request == null) throw new IllegalArgumentException();
+                if (request.group() != null) {
+                    queue.reject(event.eventId(), request.buildJobId(), "WRONG_BUILD_TOPIC");
+                    return;
+                }
                 queue.accept(event.eventId(), request, runner.mode());
             } else if ("BuildCancelRequestedEvent".equals(event.eventType())) {
                 var cancel = mapper.convertValue(event.payload(), BuildCancelRequestedEvent.class);
@@ -43,6 +47,10 @@ public class BuildRequestedConsumer {
                         || cancel.buildJobId() == null
                         || cancel.deploymentId() == null
                         || cancel.stageExecutionId() == null) throw new IllegalArgumentException();
+                if (cancel.group() != null) {
+                    queue.reject(event.eventId(), cancel.buildJobId(), "WRONG_BUILD_TOPIC");
+                    return;
+                }
                 queue.cancel(cancel);
             }
         } catch (IllegalArgumentException invalid) {
