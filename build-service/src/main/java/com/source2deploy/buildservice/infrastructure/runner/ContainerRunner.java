@@ -44,6 +44,11 @@ public final class ContainerRunner implements BuildRunner {
                     : group.repository(prefix, request.projectId());
             String tag = group == null ? "job-" + request.buildJobId()
                     : BuildGroupRef.tag(request.commitHash(), request.buildJobId());
+            for (String image : request.imageInputs().values()) {
+                String scope = registry.authority() + "/" + prefix + "/" + request.projectId() + "/";
+                if (!image.startsWith(scope) || image.indexOf('/', scope.length()) >= 0)
+                    throw new Failure("INVALID_IMAGE_INPUT", false);
+            }
             dir = Files.createTempDirectory("s2d-build-");
             Files.writeString(dir.resolve(".s2d-job"), request.buildJobId().toString());
             Path tar = dir.resolve("image.tar");
@@ -55,7 +60,7 @@ public final class ContainerRunner implements BuildRunner {
                 var recipe = DockerRecipe.prepare(request, dir);
                 context.log("BUILDING_IMAGE");
                 context.checkpoint();
-                logs = build(recipe, tar, context);
+                logs = build(recipe, tar, context, request.imageInputs());
             }
             context.log("PUBLISHING_IMAGE");
             context.checkpoint();
@@ -77,10 +82,11 @@ public final class ContainerRunner implements BuildRunner {
         }
     }
 
-    private String build(DockerRecipe recipe, Path tar, Context context)
+    private String build(DockerRecipe recipe, Path tar, Context context, Map<String, String> inputs)
             throws IOException, InterruptedException {
         var args = new ArrayList<>(List.of("docker", "buildx", "build"));
         if (!builder.isBlank()) args.addAll(List.of("--builder", builder));
+        inputs.forEach((key, image) -> args.addAll(List.of("--build-arg", key + "=" + image)));
         args.addAll(
                 List.of(
                         "--progress=plain",

@@ -1,6 +1,8 @@
 package com.source2deploy.deploymentservice.infrastructure.persistence;
 
 import com.source2deploy.deploymentservice.domain.model.ReleaseGroup;
+import com.source2deploy.deploymentservice.domain.model.ReleaseGroup.Child;
+import com.source2deploy.event.manifest.ApprovedRelease;
 import com.source2deploy.event.build.BuildGroupRef;
 import com.source2deploy.event.build.BuildRequestedEvent;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -8,6 +10,7 @@ import org.springframework.stereotype.Repository;
 
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.util.HashSet;
 import java.util.List;
 import java.util.UUID;
 
@@ -18,8 +21,10 @@ import static com.source2deploy.deploymentservice.domain.model.ReleaseGroup.Stat
 public class ReleaseBuildStore {
     private final JdbcTemplate db;
     private final ReleaseStore releases;
+    private final ReleaseBuildEvents events;
 
-    public ReleaseBuildStore(JdbcTemplate db, ReleaseStore releases) {
+    public ReleaseBuildStore(JdbcTemplate db, ReleaseStore releases, ReleaseBuildEvents events) {
+        this.events = events;
         this.db = db;
         this.releases = releases;
     }
@@ -62,6 +67,8 @@ public class ReleaseBuildStore {
                 from release_build_attempts where deployment_id=?
                 """, command.buildJobId(), command.deploymentId(), command.stageExecutionId(),
                 command.group().manifestVersion(), Timestamp.from(command.deadlineAt()), command.deploymentId());
+        events.progress(command.group().releaseGroupId(), BUILDING, releases.children(command.group().releaseGroupId()),
+                command.buildJobId(), command.stageExecutionId());
     }
 
     public void expirePending(ReleaseGroup group) {
@@ -69,7 +76,7 @@ public class ReleaseBuildStore {
                 update deployments set status='FAILED',error_code='SNAPSHOT_EXPIRED',completed_at=now(),updated_at=now()
                 where release_group_id=? and service_key is not null and status='PENDING'
                 """, group.id());
-        aggregate(group);
+        aggregate(group, null);
     }
 
     public record Result(BuildGroupRef ref, UUID project, UUID deployment, UUID stage, UUID job,
@@ -90,12 +97,25 @@ public class ReleaseBuildStore {
         for (var attempt : expired) finish(attempt, now);
     }
 
-    public void finish(Result result, Instant now) {
+    public void accept(UUID eventId, String type, Result result, Instant now) {
+        int claimed = db.update("""
+                insert into deployment_inbox_events(id,consumer_name,event_id,deployment_id,event_type,outcome)
+                values (?,'release-build-results',?,?,?,'PROCESSING')
+                on conflict (consumer_name,event_id) do nothing
+                """, UUID.randomUUID(), eventId, result.deployment(), type);
+        if (claimed == 0) return;
+        boolean applied = finish(result, now);
+        db.update("""
+                update deployment_inbox_events set outcome=? where consumer_name='release-build-results' and event_id=?
+                """, applied ? "APPLIED" : "IGNORED", eventId);
+    }
+
+    private boolean finish(Result result, Instant now) {
         var ref = result.ref();
         var group = releases.lockGroup(ref.releaseGroupId()).orElse(null);
         if (group == null || (group.status() != BUILDING && group.status() != CANCEL_REQUESTED)
                 || !group.projectId().equals(result.project()) || group.manifestVersion() != ref.manifestVersion()
-                || !group.fetchCommandId().equals(ref.sourceSnapshotId())) return;
+                || !group.fetchCommandId().equals(ref.sourceSnapshotId())) return false;
 
         var deadlines = db.queryForList("""
                 select a.deadline_at from release_build_attempts a join deployments d on d.id=a.deployment_id
@@ -104,7 +124,7 @@ public class ReleaseBuildStore {
                   and a.status in ('DISPATCHED','BUILDING') and d.status in ('BUILDING','CANCEL_REQUESTED')
                 """, Timestamp.class, group.id(), result.deployment(), ref.serviceKey(), result.job(),
                 result.stage(), ref.manifestVersion());
-        if (deadlines.isEmpty()) return;
+        if (deadlines.isEmpty()) return false;
 
         String error = result.error();
         if (error == null && !BuildGroupRef.tag(group.commitHash(), result.job()).equals(result.tag()))
@@ -124,19 +144,63 @@ public class ReleaseBuildStore {
                 update deployments set status=?,updated_at=now(),completed_at=now(),error_code=?,
                     image_repository=?,image_tag=?,image_digest=? where id=?
                 """, status, error, repository, tag, digest, result.deployment());
-        aggregate(group);
+        aggregate(group, result);
+        return true;
     }
 
-    private void aggregate(ReleaseGroup group) {
+    private void aggregate(ReleaseGroup group, Result result) {
+        var approval = releases.approval(group);
         var children = releases.children(group.id());
-        if (children.stream().anyMatch(c -> c.status().equals("BUILDING") || c.status().equals("PENDING")
-                || c.status().equals("CANCEL_REQUESTED"))) return;
-        if (group.status() == CANCEL_REQUESTED) {
-            releases.transition(group, CANCELLED, null);
-        } else if (children.stream().allMatch(c -> c.status().equals("BUILD_SUCCEEDED"))) {
-            releases.transition(group, BUILD_SUCCEEDED, null);
-        } else {
-            releases.transition(group, BUILD_FAILED, "SERVICE_BUILD_FAILED");
+        if (group.status() != CANCEL_REQUESTED && reconcile(approval, children))
+            children = releases.children(group.id());
+
+        var status = group.status();
+        if (children.stream().noneMatch(c -> c.status().equals("BUILDING") || c.status().equals("PENDING")
+                || c.status().equals("CANCEL_REQUESTED"))) {
+            if (status == CANCEL_REQUESTED) status = CANCELLED;
+            else if (!children.isEmpty() && children.stream().allMatch(c -> c.status().equals("BUILD_SUCCEEDED")))
+                status = BUILD_SUCCEEDED;
+            else status = BUILD_FAILED;
+            releases.transition(group, status, status == BUILD_FAILED ? "SERVICE_BUILD_FAILED" : null);
+            if (status == BUILD_SUCCEEDED) events.infrastructure(group, approval, children);
         }
+        if (result != null) events.progress(group.id(), status, children, result.job(), result.stage());
+    }
+
+    /** Propagate failures through the build DAG. A retry opens a blocked child only once all inputs exist. */
+    private boolean reconcile(ApprovedRelease approval, List<Child> children) {
+        var ready = new HashSet<String>();
+        var blocked = new HashSet<String>();
+        for (var child : children) {
+            if ("BUILD_SUCCEEDED".equals(child.status())) ready.add(child.serviceKey());
+            if ("FAILED".equals(child.status())) blocked.add(child.serviceKey());
+        }
+        var plans = approval.manifest().services();
+        boolean changed;
+        do {
+            changed = false;
+            for (var plan : plans) {
+                if (plan.buildDependsOn().stream().anyMatch(blocked::contains))
+                    changed |= blocked.add(plan.serviceKey());
+            }
+        } while (changed);
+
+        int updated = 0;
+        for (var child : children) {
+            if ("PENDING".equals(child.status()) && blocked.contains(child.serviceKey())) {
+                updated += db.update("""
+                        update deployments set status='BLOCKED',error_code='DEPENDENCY_FAILED',updated_at=now()
+                        where id=? and status='PENDING'
+                        """, child.deploymentId());
+            } else if ("BLOCKED".equals(child.status())) {
+                var plan = plans.stream().filter(p -> p.serviceKey().equals(child.serviceKey())).findFirst().orElseThrow();
+                if (ready.containsAll(plan.buildDependsOn()))
+                    updated += db.update("""
+                            update deployments set status='PENDING',error_code=null,updated_at=now()
+                            where id=? and status='BLOCKED'
+                            """, child.deploymentId());
+            }
+        }
+        return updated > 0;
     }
 }

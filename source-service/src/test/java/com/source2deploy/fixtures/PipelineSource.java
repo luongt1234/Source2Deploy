@@ -30,7 +30,10 @@ public class PipelineSource {
                     for (int i = 1; i <= 10; i++) {
                         String key = "app-" + i;
                         Files.writeString(Files.createDirectories(dir.resolve(key)).resolve("Dockerfile"),
-                                "FROM alpine\nCOPY common.txt /common.txt\nLABEL app=" + key
+                                "FROM alpine\nCOPY common.txt /common.txt\n"
+                                        + (i == 3 ? "ARG S2D_IMAGE_BASE\nRUN echo \"$S2D_IMAGE_BASE\" | "
+                                                + "grep -Eq '/app-1@sha256:[a-f0-9]{64}$'\nLABEL base=$S2D_IMAGE_BASE\n" : "")
+                                        + "LABEL app=" + key
                                         + "\nRUN sleep 2\nEXPOSE 8080\n");
                         compose.append("  ").append(key).append(":\n    build: {context: ., dockerfile: ")
                                 .append(key).append("/Dockerfile}\n");

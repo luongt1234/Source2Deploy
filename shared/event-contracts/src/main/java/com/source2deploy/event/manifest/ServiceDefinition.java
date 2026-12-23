@@ -14,7 +14,25 @@ public record ServiceDefinition(
         String serviceKey, Kind kind, BuildPlanDto buildPlan, List<String> sourceModules,
         List<String> buildDependsOn, List<String> readyAfter, Visibility visibility,
         Readiness readiness, Map<String, String> configRefs,
-        @JsonInclude(JsonInclude.Include.NON_EMPTY) List<RuntimeLink> runtimeLinks) {
+        @JsonInclude(JsonInclude.Include.NON_EMPTY) List<RuntimeLink> runtimeLinks,
+        @JsonInclude(JsonInclude.Include.NON_EMPTY) Map<String, String> imageInputs) {
+
+    public ServiceDefinition(String serviceKey, Kind kind, BuildPlanDto buildPlan, List<String> sourceModules,
+                             List<String> buildDependsOn, List<String> readyAfter, Visibility visibility,
+                             Readiness readiness, Map<String, String> configRefs, List<RuntimeLink> runtimeLinks) {
+        this(serviceKey, kind, buildPlan, sourceModules, buildDependsOn, readyAfter, visibility,
+                readiness, configRefs, runtimeLinks, Map.of());
+    }
+
+    public static void validateImageReference(String image) {
+        if (!image.matches("[A-Za-z0-9.-]+(:[0-9]+)?(/[a-z0-9._-]+)+@sha256:[a-f0-9]{64}"))
+            throw new IllegalArgumentException("Expected a digest-pinned image");
+    }
+
+    public static void validateImageArgument(String name) {
+        if (name == null || !name.matches("S2D_IMAGE_[A-Z0-9_]{1,64}"))
+            throw new IllegalArgumentException("Invalid image argument");
+    }
 
     public ServiceDefinition(String serviceKey, Kind kind, BuildPlanDto buildPlan, List<String> sourceModules,
                              List<String> buildDependsOn, List<String> readyAfter, Visibility visibility,
@@ -58,6 +76,11 @@ public record ServiceDefinition(
         Objects.requireNonNull(kind, "kind");
         Objects.requireNonNull(visibility, "visibility");
         validatePlan(buildPlan);
+        imageInputs = imageInputs == null ? Map.of() : Map.copyOf(imageInputs);
+        if (!imageInputs.isEmpty() && buildPlan.mode() != BuildPlanMode.EXISTING_DOCKERFILE)
+            throw new IllegalArgumentException("Image inputs require an existing Dockerfile");
+        imageInputs.keySet().forEach(ServiceDefinition::validateImageArgument);
+        imageInputs.values().forEach(ServiceDefinition::validateKey);
         sourceModules = List.copyOf(sourceModules);
         sourceModules.forEach(ServiceDefinition::validatePath);
         buildDependsOn = List.copyOf(buildDependsOn);

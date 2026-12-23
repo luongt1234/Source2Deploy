@@ -23,8 +23,10 @@ final class ManifestDependencies {
         }
         validateGraph("buildDependsOn", build);
         validateGraph("runtime", runtime);
-        if (build.values().stream().anyMatch(edges -> !edges.isEmpty()))
-            throw new IllegalArgumentException("UNSUPPORTED_BUILD_ARTIFACT: no artifact transfer adapter");
+        for (var service : services) {
+            if (!Set.copyOf(service.buildDependsOn()).equals(Set.copyOf(service.imageInputs().values())))
+                throw new IllegalArgumentException("UNSUPPORTED_BUILD_ARTIFACT: expected an explicit OCI image input");
+        }
     }
 
     private record Frame(String key, Iterator<String> edges) {}

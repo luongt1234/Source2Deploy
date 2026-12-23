@@ -14,9 +14,13 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.net.URI;
 import java.time.Clock;
+import java.util.Set;
 
 @Component
 public class GroupBuildResultConsumer {
+    private static final Set<String> SAFE_ERRORS = Set.of("BUILD_CANCELLED", "BUILD_TIMEOUT",
+            "DOCKER_BUILD_FAILED", "BUILD_IO_ERROR", "INVALID_IMAGE_INPUT", "REGISTRY_PUSH_FAILED",
+            "SNAPSHOT_EXPIRED", "CHECKSUM_MISMATCH");
     private final ReleaseBuildStore builds;
     private final ObjectMapper mapper;
     private final Clock clock;
@@ -38,23 +42,33 @@ public class GroupBuildResultConsumer {
     public void receive(DomainEvent<?> event) {
         if (event == null || event.eventId() == null || event.version() != 1 || event.payload() == null) return;
         Result result;
+        try {
+            result = decode(event);
+        } catch (IllegalArgumentException invalid) {
+            // Mapper errors can include values from untrusted worker output.
+            return;
+        }
+        if (result == null || !result.ref().releaseGroupId().equals(event.correlationId())
+                || !result.deployment().equals(event.aggregateId())) return;
+        builds.accept(event.eventId(), event.eventType(), result, clock.instant());
+    }
+
+    private Result decode(DomainEvent<?> event) {
         if ("BuildCompletedEvent".equals(event.eventType())) {
             var p = mapper.convertValue(event.payload(), BuildCompletedEvent.class);
-            if (p.group() == null) return;
+            if (p == null || p.group() == null) return null;
             boolean verified = registry != null && p.imageRepository() != null && p.imageRepository().length() <= 255
                     && p.imageRepository().equals(registry + "/" + p.group().repository(prefix, p.projectId()))
                     && p.imageDigest() != null && p.imageDigest().matches("sha256:[0-9a-f]{64}");
-            result = new Result(p.group(), p.projectId(), p.deploymentId(), p.stageExecutionId(), p.buildJobId(),
+            return new Result(p.group(), p.projectId(), p.deploymentId(), p.stageExecutionId(), p.buildJobId(),
                     p.imageRepository(), p.imageTag(), p.imageDigest(), verified ? null : "INVALID_IMAGE_RESULT");
         } else if ("BuildFailedEvent".equals(event.eventType())) {
             var p = mapper.convertValue(event.payload(), BuildFailedEvent.class);
-            if (p.group() == null) return;
-            var error = p.errorCode() != null && p.errorCode().matches("[A-Z0-9_]{1,80}") ? p.errorCode() : "BUILD_FAILED";
-            result = new Result(p.group(), p.projectId(), p.deploymentId(), p.stageExecutionId(), p.buildJobId(),
+            if (p == null || p.group() == null) return null;
+            var error = p.errorCode() != null && SAFE_ERRORS.contains(p.errorCode()) ? p.errorCode() : "BUILD_FAILED";
+            return new Result(p.group(), p.projectId(), p.deploymentId(), p.stageExecutionId(), p.buildJobId(),
                     null, null, null, error);
-        } else return;
-        if (!result.ref().releaseGroupId().equals(event.correlationId())
-                || !result.deployment().equals(event.aggregateId())) return;
-        builds.finish(result, clock.instant());
+        }
+        return null;
     }
 }

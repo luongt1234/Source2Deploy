@@ -66,7 +66,7 @@ Dữ liệu minh họa dưới đây dùng một service. [ManifestContractTest]
 
 Từ [bước 3](build-context.md), `ServiceDefinition` có thêm `runtimeLinks` tùy chọn. Mỗi mục gồm `target`, `relation`, `evidencePath` và `requiredStart`. Bản ghi cũ thiếu trường này được đọc thành danh sách rỗng. Khi rỗng, trường được lược bỏ khỏi JSON. Schema của `BuildPlanDto` giữ nguyên.
 
-`DeploymentManifest` kiểm tra đích và chu trình riêng cho build và runtime. Phiên bản hiện tại từ chối `buildDependsOn` khác rỗng vì worker chưa chuyển giao artifact giữa các job. `ApprovedRelease` kiểm tra tập service được chọn có đủ các đích chờ bắt buộc.
+`DeploymentManifest` kiểm tra đích và chu trình riêng cho build và runtime. Mỗi cạnh `buildDependsOn` phải tương ứng với một [đầu vào image theo digest](group-results.md) trong `imageInputs` của Dockerfile có sẵn. Các loại artifact còn lại trả `UNSUPPORTED_BUILD_ARTIFACT`. `ApprovedRelease` kiểm tra tập service được chọn có đủ các đích chờ bắt buộc.
 
 ## Định tuyến Kafka
 

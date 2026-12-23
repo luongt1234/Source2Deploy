@@ -27,7 +27,7 @@ Phân tích tĩnh không chạy Maven, Compose, shell hay nội suy môi trườ
 | Dữ liệu | Ảnh hưởng |
 | --- | --- |
 | `sourceModules` | Thư mục nguồn mỗi job cần. Hai job cùng dùng `common` vẫn chạy đồng thời được |
-| `buildDependsOn` | Chờ artifact của job khác. Hiện chưa có cơ chế chuyển giao nên chặn với `UNSUPPORTED_BUILD_ARTIFACT` |
+| `buildDependsOn` | Chờ [image theo digest](group-results.md) từ job khác qua `imageInputs`. Chặn loại artifact chưa hỗ trợ với `UNSUPPORTED_BUILD_ARTIFACT` |
 | `readyAfter` | Chờ service nội bộ healthy. Suy ra từ `depends_on` bắt buộc với `service_healthy` |
 | `runtimeLinks` | Lưu tên đích, loại quan hệ, file bằng chứng và cờ `requiredStart`. Điều kiện bắt đầu hoặc hoàn tất của service nội bộ được kiểm tra riêng với readiness |
 | `findings` | Nguồn quyết định, độ tin cậy, cảnh báo và trường cần xác nhận. Bản nháp để service ở mức `INTERNAL` và chưa chọn readiness hay cấu hình bí mật |

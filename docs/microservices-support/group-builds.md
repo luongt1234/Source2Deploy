@@ -1,6 +1,6 @@
 # Bước 5 — Lập lịch và build các service trong nhóm
 
-Sau khi [duyệt manifest](release-groups.md), mỗi service đã chọn có một deployment con. Trong chế độ thử local, scheduler cấp job cho từng deployment con, worker tạo image và registry xác nhận digest. Nhóm dừng tại `BUILD_SUCCEEDED`, `BUILD_FAILED` hoặc `CANCELLED`. Luồng này chưa gửi lệnh tạo hạ tầng.
+Sau khi [duyệt manifest](release-groups.md), mỗi service đã chọn có một deployment con. Trong chế độ thử local, scheduler cấp job cho từng deployment con, worker tạo image và registry xác nhận digest. Nhóm dừng tại `BUILD_SUCCEEDED`, `BUILD_FAILED` hoặc `CANCELLED`. Mặc định chỉ build. Xem [điều kiện gửi yêu cầu hạ tầng chung](group-results.md).
 
 ## Bật trên fixture đã kiểm soát
 
@@ -45,7 +45,7 @@ sequenceDiagram
 [ReleaseBuildScheduler](../../deployment-service/src/main/java/com/source2deploy/deploymentservice/application/service/ReleaseBuildScheduler.java) đọc trạng thái bền vững sau khi duyệt hoặc retry. Mỗi lượt dùng khóa giao dịch PostgreSQL để tính trần chung, sau đó khóa nhóm. Replica không lấy được khóa sẽ thử lại trong lượt kế tiếp.
 
 - Tổng slot còn lại bằng trần chung trừ các attempt `DISPATCHED` hoặc `BUILDING`. Mỗi child chuyển sang `BUILDING` ngay khi ghi lệnh, bao gồm thời gian chờ Kafka và hàng đợi worker.
-- Số lệnh mới cho một nhóm tối đa bằng phần nhỏ hơn giữa slot chung còn lại và `maxParallelBuilds` trừ số child đang build. Chỉ xét child `PENDING` trong bản duyệt. Job dùng chung module nguồn hoặc chờ runtime vẫn có thể build đồng thời. Chuyển artifact giữa job chưa được hỗ trợ.
+- Số lệnh mới cho một nhóm tối đa bằng phần nhỏ hơn giữa slot chung còn lại và `maxParallelBuilds` trừ số child đang build. Chỉ xét child `PENDING` trong bản duyệt. Job dùng chung module nguồn hoặc chờ runtime vẫn có thể build đồng thời. Service có `imageInputs` chờ đủ các digest trước khi nhận slot.
 - Mỗi lần chạy có ID job và stage riêng. Deadline lấy mốc sớm hơn giữa hạn stage và hạn snapshot. Retry nội bộ của worker giữ slot. Retry qua API cấp job mới cho service lỗi và giữ nguyên kết quả của service đã thành công.
 - [ReleaseBuildStore](../../deployment-service/src/main/java/com/source2deploy/deploymentservice/infrastructure/persistence/ReleaseBuildStore.java) lưu phiên bản, deadline, digest và lỗi trong `release_build_attempts`. Bản tin lặp, sai group, service, project, snapshot, stage, job hay phiên bản không thể thay kết quả của lần chạy khác.
 - Khi hủy, scheduler ngừng cấp job mới. Job đang chạy chờ kết quả hoặc deadline. Worker kiểm tra lệnh hủy theo cả nhóm và lần chạy. Một image đã push vẫn có thể còn trong registry.
@@ -65,7 +65,7 @@ Repository nhóm có dạng `<registry>/<prefix>/<projectId>/<serviceKey>`. Khó
 
 `mvn verify` qua 186 test trên 14 module. Hai lượt riêng `BuildPipelineIT` và `Source2DeployBaselineIT` lần lượt qua 8 và 5 test. Không có test bị bỏ qua. `docker compose config --quiet` thành công.
 
-Bài tích hợp lấy một snapshot, sinh 10 plan, duyệt 3 service và xác minh 3 digest khác nhau. Hai job đầu chạy chồng thời gian. Job thứ ba được cấp sau khi có slot trống. Không có lệnh hạ tầng cho nhóm. Đây là fixture thử, mốc nghiệm thu build cả 10 service của chính Source2Deploy thuộc bước 7.
+Bài tích hợp lấy một snapshot, sinh 10 plan, duyệt 3 service và xác minh 3 digest khác nhau. Hai job đầu chạy chồng thời gian. Job thứ ba được cấp khi có slot và digest của job đầu tiên. Test đọc cấu hình OCI để đối chiếu label `base` với tham chiếu image đã truyền vào Dockerfile. Không có lệnh hạ tầng cho nhóm. Đây là fixture thử, mốc nghiệm thu build cả 10 service của chính Source2Deploy thuộc bước 7.
 
 ## Chạy lại kiểm thử
 

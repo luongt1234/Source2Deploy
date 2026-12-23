@@ -2,7 +2,7 @@
 
 Một lần gọi `POST /api/v1/release-groups` tạo nhóm và một deployment điều phối. Source lấy đúng một snapshot cho nhóm. Analyzer đề xuất các service có thể build từ snapshot đó. Sau khi duyệt, mỗi service đã chọn có một deployment con ở trạng thái `PENDING`.
 
-**Điểm dừng hiện tại** · Nhóm chuyển sang `APPROVED`, outbox ghi sự kiện duyệt. [Scheduler bước 5](group-builds.md) phát job khi đã bật build local cho đúng project và commit. API triển khai đơn vẫn chạy độc lập.
+**Sau khi duyệt** · Nhóm chuyển sang `APPROVED`, outbox ghi sự kiện duyệt. [Scheduler bước 5](group-builds.md) phát job khi đã bật build local cho đúng project và commit. [Bước 6](group-results.md) tổng hợp trạng thái và kiểm tra điều kiện phát lệnh hạ tầng chung. API triển khai đơn vẫn chạy độc lập.
 
 ## Luồng thực thi
 
@@ -84,10 +84,10 @@ Khi nhóm ở `AWAITING_APPROVAL`, đọc `data.proposal.draft.manifestVersion`,
 }
 ```
 
-- [ReleasePolicy](../../deployment-service/src/main/java/com/source2deploy/deploymentservice/domain/model/ReleasePolicy.java) cho phép chỉnh `visibility`, `readiness` và `readyAfter` của service được chọn. Đường dẫn, lệnh build và source được cố định theo kết quả phân tích. Muốn đổi chúng cần tạo nhóm mới. Chưa có API cấp secret.
+- [ReleasePolicy](../../deployment-service/src/main/java/com/source2deploy/deploymentservice/domain/model/ReleasePolicy.java) cho phép chỉnh `visibility`, `readiness`, `readyAfter` và `imageInputs` của service được chọn. Đường dẫn, lệnh build và source được cố định theo kết quả phân tích. Muốn đổi chúng cần tạo nhóm mới. Chưa có API cấp secret.
 - Lựa chọn phải có ít nhất một service, không trùng, đủ dependency bắt buộc sau chỉnh sửa và không có chu trình. Đường dẫn phải chuẩn hóa trong snapshot. Yêu cầu không hợp lệ trả 400, thiếu quyền trả 403, sai phiên bản, sai trạng thái hoặc snapshot hết hạn trả 409.
 - Hạn retry trùng `expiresAt` của source, mặc định 24 giờ từ khi lưu archive, cấu hình qua `SOURCE_ARTIFACT_TTL_HOURS`. Triển khai phiên bản source có trường này trước khi bật nhóm. Snapshot thiếu hạn dùng hoặc hết hạn khi nhận kết quả sẽ làm nhóm thất bại. Duyệt và retry kiểm tra lại hạn.
-- Hủy và retry dùng POST không có body. Retry chỉ áp dụng cho nhóm `BUILD_FAILED` hoặc `FAILED` có bản duyệt và service đã chọn bị lỗi, chưa có digest. Job cũ được giữ trong `release_build_attempts`. Trường hợp đang build, nhóm dừng ở `CANCEL_REQUESTED` để chờ kết quả từ worker của bước 5.
+- Hủy và retry dùng POST không có body. Retry chỉ áp dụng cho nhóm `BUILD_FAILED` hoặc `FAILED` có bản duyệt và service đã chọn bị lỗi, chưa có digest. Job cũ được giữ trong `release_build_attempts`. Trường hợp đang build, nhóm dừng ở `CANCEL_REQUESTED` để chờ worker phản hồi hoặc hết hạn.
 
 ## Giao dịch và khôi phục
 

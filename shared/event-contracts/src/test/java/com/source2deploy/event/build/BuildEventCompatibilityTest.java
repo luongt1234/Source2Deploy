@@ -70,4 +70,26 @@ class BuildEventCompatibilityTest {
         assertThrows(IllegalArgumentException.class, () -> new BuildGroupRef(job, "api", 0, snapshot));
         assertThrows(IllegalArgumentException.class, () -> new BuildGroupRef(job, "../x", 1, snapshot));
     }
+    @Test
+    void imageInputsRequireGroupedDockerfilesAndDigestPinnedReferences() throws Exception {
+        var group = new BuildGroupRef(UUID.randomUUID(), "api", 2, snapshot);
+        var plan = BuildPlanDto.existingDockerfile(snapshot, "api", ".", "api/Dockerfile", 8080);
+        var request = new BuildRequestedEvent(job, deployment, stage, project, snapshot, "repo", "main",
+                "a".repeat(40), "s3://bucket/source", "api/Dockerfile", "docker", plan, now,
+                "f".repeat(64), 500L, now.plusSeconds(30), "user", group);
+        ObjectNode body = json.valueToTree(request);
+        assertFalse(body.has("imageInputs"));
+        var inputs = body.putObject("imageInputs");
+        String repository = "localhost:5000/source2deploy/" + project + "/base";
+        for (String invalid : new String[]{repository + ":latest", repository + "@sha256:abc",
+                "user:password@" + repository + "@sha256:" + "a".repeat(64)}) {
+            inputs.put("S2D_IMAGE_BASE", invalid);
+            assertThrows(JsonProcessingException.class, () -> json.treeToValue(body, BuildRequestedEvent.class));
+        }
+        String image = repository + "@sha256:" + "a".repeat(64);
+        inputs.put("S2D_IMAGE_BASE", image);
+        assertEquals(image, json.treeToValue(body, BuildRequestedEvent.class).imageInputs().get("S2D_IMAGE_BASE"));
+        body.remove("group");
+        assertThrows(JsonProcessingException.class, () -> json.treeToValue(body, BuildRequestedEvent.class));
+    }
 }

@@ -1,6 +1,6 @@
 # Triển khai nhiều service từ một repository
 
-**Trạng thái** · Phân tích ban đầu tại `6e4b4f8` ngày 22/12/2026. Nhánh `feat/microservices-support` đã có [bộ mẫu](baseline.md), [hợp đồng dữ liệu](contracts.md), [phân loại thành phần](discovery.md), [lập kế hoạch build](build-context.md), [duyệt nhóm](release-groups.md) và [build nhóm local](group-builds.md). Xem [kế hoạch triển khai và kiểm thử](implementation-plan.md) và [luồng đang chạy](../deployment-flow.md).
+**Trạng thái** · Phân tích ban đầu tại `6e4b4f8` ngày 22/12/2026. Nhánh `feat/microservices-support` đã có [bộ mẫu](baseline.md), [hợp đồng dữ liệu](contracts.md), [phân loại thành phần](discovery.md), [lập kế hoạch build](build-context.md), [duyệt nhóm](release-groups.md), [build nhóm local](group-builds.md) và [tổng hợp kết quả](group-results.md). Xem [kế hoạch triển khai và kiểm thử](implementation-plan.md) và [luồng đang chạy](../deployment-flow.md).
 
 Source2Deploy có hai luồng. `/api/v1/deployments` chạy pipeline của một ứng dụng. `/api/v1/release-groups` lấy một snapshot, phân tích nhiều ứng dụng và dừng để người dùng chọn service. Sau khi duyệt, mỗi service đã chọn có một deployment con. Khi bật cho fixture đã kiểm soát, scheduler phát job theo giới hạn và lưu digest của từng service.
 
@@ -65,7 +65,7 @@ Số thứ tự bám theo mục 14 của tài liệu *Source2Deploy Microservice
 | 1 | Nhận diện service | Đã phân loại tám nhóm thành phần với Java, Node, Python và Dockerfile. Chưa có detector chuyên biệt cho .NET và Go | 2, 10 |
 | 2 | Dependency | Bản nháp tách source dùng chung, artifact, điều kiện chờ và liên lạc. Chặn artifact chưa có cơ chế bàn giao | 3 |
 | 3 | Job độc lập | Đã liên kết nhóm với các deployment con và có bảng lịch sử job. Scheduler cấp job cho từng service | 4–5 |
-| 4 | Build song song | [BuildQueue](../../build-service/src/main/java/com/source2deploy/buildservice/infrastructure/persistence/BuildQueue.java#L117) cho phép nhiều worker claim job. Đã có giới hạn chung và theo nhóm. Chưa chuyển artifact giữa các job | 5 |
+| 4 | Build song song | [BuildQueue](../../build-service/src/main/java/com/source2deploy/buildservice/infrastructure/persistence/BuildQueue.java#L117) cho phép nhiều worker claim job. Đã có giới hạn chung và theo nhóm. Dockerfile có thể nhận image đầu vào theo digest | 5–6 |
 | 5 | Shared library | Analyzer kiểm tra context của Maven reactor và các module dùng chung. Kiểm soát file gửi thực tế cho builder thuộc bước 5 | 2–3 |
 | 6 | Dockerfile | [DockerRecipe](../../build-service/src/main/java/com/source2deploy/buildservice/infrastructure/runner/DockerRecipe.java#L16) cho phép context riêng với Dockerfile sẵn. Mẫu tự sinh còn yêu cầu context trùng root ứng dụng | 3, 5 |
 | 7 | Image version | [ContainerRunner](../../build-service/src/main/java/com/source2deploy/buildservice/infrastructure/runner/ContainerRunner.java#L54) dùng repository riêng cho từng service trong nhóm và tag kèm commit, job. Mỗi lần build lưu digest và phiên bản manifest | 5 |
@@ -74,8 +74,8 @@ Số thứ tự bám theo mục 14 của tài liệu *Source2Deploy Microservice
 | 10 | Giao tiếp | Chưa cấp DNS nội bộ, network, cổng, TLS và ingress cho service của người dùng | 8 |
 | 11 | Database | Flyway của nền tảng quản lý schema nội bộ. Cần khai báo chủ sở hữu dữ liệu, migration và quyền phê duyệt theo ứng dụng | 8–9 |
 | 12 | Cấu hình | [Adapter hiện tại](../../deployment-service/src/main/java/com/source2deploy/deploymentservice/infrastructure/persistence/JpaEnvironmentVariablesAdapter.java#L27) đưa reference vào event, còn giá trị gốc lưu ở DB. Thiếu phạm vi service, môi trường và cơ chế cấp secret lúc chạy | 4, 8 |
-| 13 | Lỗi một phần | Đã có retry, timeout và hủy từng job. Thiếu trạng thái chờ, bị chặn, tổng hợp lỗi và rollback nhóm | 6, 9 |
-| 14 | Giám sát | Có log sự kiện theo deployment. Cần theo dõi từng service, trạng thái nhóm và sức khỏe runtime | 6, 9 |
+| 13 | Lỗi một phần | Đã xử lý chờ, chặn theo phụ thuộc, tổng hợp lỗi, retry và hủy. Còn rollback khi triển khai | 6, 9 |
+| 14 | Giám sát | Đã có log theo nhóm, service và lần chạy, cùng số đếm trạng thái. Còn sức khỏe runtime | 6, 9 |
 | 15 | Monorepo và polyrepo | Nhóm có bản duyệt riêng cho một snapshot. Nhiều repository thuộc bước mở rộng | 1, 4, 10 |
 | 16 | An toàn khi build | Có kiểm tra archive, đường dẫn và workspace riêng. [Buildx đang tắt SBOM và provenance](../../build-service/src/main/java/com/source2deploy/buildservice/infrastructure/runner/ContainerRunner.java#L82). Cần cô lập worker, giới hạn tài nguyên và kiểm tra image | 5, 7–8 |
 
@@ -114,4 +114,4 @@ flowchart TD
 | Build thật trên máy local | Cùng 1 snapshot, 10 job cho 10 service, 10 ánh xạ service → digest được registry xác nhận. Trường hợp 1 job lỗi phát 0 lệnh hạ tầng với chính sách mặc định |
 | Phát hành trên môi trường thử | Kiểm tra endpoint thật, DNS nội bộ, readiness, giới hạn quyền và rollback về digest trước. URL mô phỏng không đủ để nghiệm thu mốc này |
 
-Đã hoàn thành [bước 0](baseline.md), [bước 1](contracts.md), [bước 2](discovery.md), [bước 3](build-context.md), [bước 4](release-groups.md) và [bước 5 cho fixture local](group-builds.md). Tiếp theo là [bước 6 — Tổng hợp kết quả, xử lý lỗi và hủy](implementation-plan.md#step-6). Kết quả test cho luồng cũ được ghi riêng tại [Build Service](../build-service/README.md).
+Đã hoàn thành [bước 0](baseline.md), [bước 1](contracts.md), [bước 2](discovery.md), [bước 3](build-context.md), [bước 4](release-groups.md), [bước 5 cho fixture local](group-builds.md) và [bước 6](group-results.md). Tiếp theo là [bước 7 — Chạy tích hợp từ API đến registry](implementation-plan.md#step-7). Kết quả test cho luồng cũ được ghi riêng tại [Build Service](../build-service/README.md).

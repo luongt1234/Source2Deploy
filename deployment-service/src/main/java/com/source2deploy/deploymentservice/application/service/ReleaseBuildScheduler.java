@@ -87,13 +87,16 @@ public class ReleaseBuildScheduler {
         if (available <= 0) return 0;
         var plans = approval.manifest().services().stream()
                 .collect(Collectors.toMap(ServiceDefinition::serviceKey, Function.identity()));
+        var images = children.stream().filter(c -> "BUILD_SUCCEEDED".equals(c.status()))
+                .collect(Collectors.toMap(ReleaseGroup.Child::serviceKey, ReleaseGroup.Child::image));
         int sent = 0;
         for (var child : children) {
             if (sent == available) break;
             if (!child.status().equals("PENDING") || !approval.selectedServices().contains(child.serviceKey())) continue;
             var service = plans.get(child.serviceKey());
-            // No artifact handoff adapter yet. Runtime dependencies never block a build.
-            if (!service.buildDependsOn().isEmpty()) continue;
+            if (!images.keySet().containsAll(service.buildDependsOn())) continue;
+            var inputs = service.imageInputs().entrySet().stream()
+                    .collect(Collectors.toMap(entry -> entry.getKey(), entry -> images.get(entry.getValue())));
             var plan = service.buildPlan();
             var ref = new BuildGroupRef(group.id(), child.serviceKey(), group.manifestVersion(), group.fetchCommandId());
             Instant deadline = now.plus(timeout);
@@ -101,7 +104,7 @@ public class ReleaseBuildScheduler {
             var command = new BuildRequestedEvent(UUID.randomUUID(), child.deploymentId(), UUID.randomUUID(),
                     group.projectId(), group.fetchCommandId(), group.repositoryUrl(), group.branch(), group.commitHash(),
                     group.storagePath(), plan.dockerfilePath(), buildTool(plan), plan, now, group.checksum(),
-                    group.size(), deadline, group.owner(), ref);
+                    group.size(), deadline, group.owner(), ref, inputs);
             builds.reserve(command);
             outbox.enqueue(command.buildJobId(), child.deploymentId(), command.stageExecutionId(),
                     KafkaTopics.GROUP_BUILD_EVENTS, child.deploymentId().toString(), "BuildRequestedEvent", command);

@@ -1,5 +1,6 @@
 package com.source2deploy.event.manifest;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
@@ -7,7 +8,13 @@ import java.util.UUID;
 
 /** Immutable approval snapshot. A proposal alone is never a release instruction. */
 public record ApprovedRelease(UUID releaseGroupId, DeploymentManifest manifest, String environment,
-                              List<String> selectedServices, FailurePolicy failurePolicy, int maxParallelBuilds) {
+                              List<String> selectedServices, FailurePolicy failurePolicy, int maxParallelBuilds,
+                              @JsonInclude(JsonInclude.Include.NON_DEFAULT) boolean rollout) {
+    public ApprovedRelease(UUID releaseGroupId, DeploymentManifest manifest, String environment,
+                           List<String> selectedServices, FailurePolicy failurePolicy, int maxParallelBuilds) {
+        this(releaseGroupId, manifest, environment, selectedServices, failurePolicy, maxParallelBuilds, false);
+    }
+
     public enum FailurePolicy { ALL_OR_NOTHING }
 
     public ApprovedRelease {
@@ -24,7 +31,8 @@ public record ApprovedRelease(UUID releaseGroupId, DeploymentManifest manifest, 
         if (!remaining.isEmpty()) throw new IllegalArgumentException("Unknown service in selection");
         var selected = new HashSet<>(selectedServices);
         for (var service : manifest.services()) {
-            if (selected.contains(service.serviceKey()) && !selected.containsAll(ManifestDependencies.waits(service)))
+            if (selected.contains(service.serviceKey()) && (!selected.containsAll(ManifestDependencies.waits(service))
+                    || !selected.containsAll(service.buildDependsOn())))
                 throw new IllegalArgumentException("Missing required service for " + service.serviceKey());
         }
     }

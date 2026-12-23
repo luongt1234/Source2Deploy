@@ -191,11 +191,13 @@ public class ReleaseStore {
 
     public List<Child> children(UUID id) {
         return db.query("""
-                select id,service_key,status,build_job_id,image_repository,image_digest,error_code from deployments
-                where release_group_id=? and service_key is not null order by service_key
+                select d.id,d.service_key,d.status,d.build_job_id,d.image_repository,d.image_digest,d.error_code,
+                       coalesce(a.attempt,0) as attempt
+                from deployments d left join release_build_attempts a on a.job_id=d.build_job_id
+                where d.release_group_id=? and d.service_key is not null order by d.service_key
                 """, (r, i) -> new Child(idAt(r, "id"), r.getString("service_key"), r.getString("status"),
                 idAt(r, "build_job_id"), r.getString("image_repository"), r.getString("image_digest"),
-                r.getString("error_code")), id);
+                r.getString("error_code"), r.getInt("attempt"), List.of()), id);
     }
 
     public record Attempt(UUID deployment, String key, UUID job, UUID stage) {}
@@ -209,7 +211,7 @@ public class ReleaseStore {
                 idAt(r, "build_job_id"), idAt(r, "stage_execution_id")), id);
         db.update("""
                 update deployments set status=case when status='BUILDING' then 'CANCEL_REQUESTED' else 'CANCELLED' end,
-                    updated_at=now() where release_group_id=? and service_key is not null and status in ('PENDING','BUILDING')
+                    updated_at=now() where release_group_id=? and service_key is not null and status in ('PENDING','BLOCKED','BUILDING')
                 """, id);
         return active;
     }

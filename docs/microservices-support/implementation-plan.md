@@ -2,7 +2,7 @@
 
 [Phân tích vấn đề và sơ đồ](README.md) · [Luồng một ứng dụng hiện tại](../deployment-flow.md) · Nhánh `feat/microservices-support` · Mốc `6e4b4f8`
 
-**Trạng thái** · Đã hoàn thành [bước 0](baseline.md), [bước 1](contracts.md), [bước 2](discovery.md), [bước 3](build-context.md), [bước 4](release-groups.md) và [bước 5 cho fixture local](group-builds.md). Tiếp theo là [bước 6 — Tổng hợp kết quả, xử lý lỗi và hủy](#step-6). Tên API, bảng và trạng thái của các bước sau là dự kiến. Bước 0–7 ưu tiên build thật cho monorepo. Bước 8–9 nghiệm thu runtime trên môi trường thử. Bước 10 mở rộng theo nhu cầu.
+**Trạng thái** · Đã hoàn thành [bước 0](baseline.md), [bước 1](contracts.md), [bước 2](discovery.md), [bước 3](build-context.md), [bước 4](release-groups.md), [bước 5 cho fixture local](group-builds.md) và [bước 6](group-results.md). Tiếp theo là [bước 7 — Chạy tích hợp từ API đến registry](#step-7). Tên API, bảng và trạng thái của các bước sau là dự kiến. Bước 0–7 ưu tiên build thật cho monorepo. Bước 8–9 nghiệm thu runtime trên môi trường thử. Bước 10 mở rộng theo nhu cầu.
 
 **Cách làm mỗi bước** · Viết test tái hiện trước, chạy để thấy đúng nguyên nhân thất bại, triển khai phần nhỏ nhất, chạy lại test mới và hồi quy module. Khi thay contract, chạy cả bên gửi lẫn bên nhận. Ghi commit, lệnh, kết quả, số test bỏ qua và phần còn mô phỏng vào PR. Chỉ đánh dấu xong khi có bằng chứng cho tiêu chí đạt.
 
@@ -107,15 +107,15 @@ Xem [API, quyền, giao dịch và kiểm tra tích hợp](release-groups.md). S
 
 **Test và tiêu chí đạt** · Với ba job độc lập và giới hạn hai, chỉ phát hai job đầu. Một job xong mới mở slot tiếp theo. Thử hai scheduler tranh slot, worker mất lease, checksum sai, timeout, push xong mất kết nối, tag xung đột, digest không khớp và đường dẫn ngoài snapshot. Không có job nào ghi đè kết quả service khác.
 
-Xem [cấu hình, thuật toán cấp slot và kiểm tra digest](group-builds.md). Nhóm dừng tại kết quả build. Bước 6 bổ sung inbox, tổng hợp chi tiết, giám sát và điều kiện cấp hạ tầng.
+Xem [cấu hình, thuật toán cấp slot và kiểm tra digest](group-builds.md). Mặc định nhóm dừng tại kết quả build. [Bước 6](group-results.md) bổ sung inbox, tổng hợp chi tiết, giám sát và điều kiện gửi lệnh hạ tầng.
 
 <a id="step-6"></a>
 ## Bước 6 — Tổng hợp kết quả, xử lý lỗi và hủy
 
-- [ ] Tách bước `BUILD_SUCCEEDED` của deployment con khỏi [nhánh cấp hạ tầng ngay lập tức](../../deployment-service/src/main/java/com/source2deploy/deploymentservice/application/service/DeploymentWorkflowService.java#L170). Chỉ nhóm được phát lệnh chuẩn bị hạ tầng chung sau khi kiểm tra chính sách. Giữ nguyên luồng cũ cho deployment độc lập.
-- [ ] Dùng inbox loại sự kiện trùng. Đối chiếu ID nhóm, deployment, stage và job đang hoạt động. Cập nhật kết quả con, tổng hợp nhóm, giải phóng slot và ghi outbox trong cùng transaction. Dùng ràng buộc duy nhất theo nhóm và lần chuyển bước để tránh cấp hạ tầng hai lần.
-- [ ] Phân biệt retry tự động của worker trong cùng job với retry do người dùng yêu cầu sau khi job đã kết thúc. Lần chạy thủ công cấp stage và job mới, giữ lịch sử cũ. Không build lại service đã thành công nếu manifest và digest vẫn hợp lệ.
-- [ ] Thêm ID nhóm, service và lần chạy vào log của `monitoring-service`. Hiển thị số lượng từng trạng thái và service đang chặn nhóm. Lọc thông tin nhạy cảm ở cả log và event.
+- [x] Tách bước `BUILD_SUCCEEDED` của deployment con khỏi [nhánh cấp hạ tầng ngay lập tức](../../deployment-service/src/main/java/com/source2deploy/deploymentservice/application/service/DeploymentWorkflowService.java#L170). Chỉ nhóm được phát lệnh chuẩn bị hạ tầng chung sau khi kiểm tra chính sách. Giữ nguyên luồng cũ cho deployment độc lập.
+- [x] Dùng inbox loại sự kiện trùng. Đối chiếu ID nhóm, deployment, stage và job đang hoạt động. Cập nhật kết quả con, tổng hợp nhóm, giải phóng slot và ghi outbox trong cùng transaction. Dùng ràng buộc duy nhất theo nhóm và lần chuyển bước để tránh cấp hạ tầng hai lần.
+- [x] Phân biệt retry tự động của worker trong cùng job với retry do người dùng yêu cầu sau khi job đã kết thúc. Lần chạy thủ công cấp stage và job mới, giữ lịch sử cũ. Không build lại service đã thành công nếu manifest và digest vẫn hợp lệ.
+- [x] Thêm ID nhóm, service và lần chạy vào log của `monitoring-service`. Hiển thị số lượng từng trạng thái và service đang chặn nhóm. Lọc thông tin nhạy cảm ở cả log và event.
 
 | Tình huống cần test | Kết quả bắt buộc với chính sách mặc định |
 | --- | --- |
@@ -126,6 +126,8 @@ Xem [cấu hình, thuật toán cấp slot và kiểm tra digest](group-builds.m
 | Bản tin lặp, sai job hoặc kết quả cũ sau timeout | Không đếm đôi, không phục hồi nhầm job, không phát thêm lệnh |
 | Hủy trong khi có cả job đợi và đang chạy | Ngừng cấp slot, gửi hủy đúng bộ job/deployment/stage, chờ xác nhận hoặc deadline. Image đã push có thể còn trong registry |
 | Restart sau khi job cuối hoàn tất | Khôi phục từ DB và outbox, không chạy lại service đã xong |
+
+Xem [luồng kết quả, retry, giám sát và điều kiện phát lệnh chung](group-results.md). Bài tích hợp kiểm tra truyền tham chiếu image theo digest cho Dockerfile có sẵn. Các loại artifact khác vẫn bị chặn.
 
 **Đạt khi** các trường hợp trên có test riêng, kể cả hai kết quả cuối đến đồng thời. Chế độ chỉ kiểm tra build luôn dừng tại kết quả build, không cấp tài nguyên.
 

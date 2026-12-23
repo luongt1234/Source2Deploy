@@ -1,5 +1,6 @@
 package com.source2deploy.deploymentservice.domain.model;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.source2deploy.event.manifest.ApprovedRelease;
 import com.source2deploy.event.manifest.DeploymentManifest;
 import com.source2deploy.event.manifest.ServiceDefinition;
@@ -24,10 +25,12 @@ public final class ReleasePolicy {
     }
 
     public record Changes(ServiceDefinition.Visibility visibility, ServiceDefinition.Readiness readiness,
-                          List<String> readyAfter) {}
+                          List<String> readyAfter,
+                          @JsonInclude(JsonInclude.Include.NON_NULL) Map<String, String> imageInputs) {}
 
     public record Approve(long manifestVersion, List<String> selectedServices, Map<String, Changes> overrides,
-                          ApprovedRelease.FailurePolicy failurePolicy, int maxParallelBuilds) {
+                          ApprovedRelease.FailurePolicy failurePolicy, int maxParallelBuilds,
+                          @JsonInclude(JsonInclude.Include.NON_DEFAULT) boolean rollout) {
         public Approve {
             if (manifestVersion < 1 || selectedServices == null || selectedServices.stream().anyMatch(java.util.Objects::isNull)
                     || maxParallelBuilds < 1 || failurePolicy == null)
@@ -55,14 +58,16 @@ public final class ReleasePolicy {
                     throw new IllegalArgumentException("Invalid build context");
                 var changes = overrides.get(service.serviceKey());
                 if (changes == null) return service;
+                var inputs = changes.imageInputs() == null ? service.imageInputs() : changes.imageInputs();
+                var dependencies = inputs.values().stream().distinct().sorted().toList();
                 return new ServiceDefinition(service.serviceKey(), service.kind(), plan, service.sourceModules(),
-                        service.buildDependsOn(), changes.readyAfter() == null ? service.readyAfter() : changes.readyAfter(),
+                        dependencies, changes.readyAfter() == null ? service.readyAfter() : changes.readyAfter(),
                         changes.visibility() == null ? service.visibility() : changes.visibility(),
                         changes.readiness() == null ? service.readiness() : changes.readiness(),
-                        service.configRefs(), service.runtimeLinks());
+                        service.configRefs(), service.runtimeLinks(), inputs);
             }).toList();
             var approved = new DeploymentManifest(draft.schemaVersion(), manifestVersion, draft.source(), services);
-            return new ApprovedRelease(id, approved, environment, selectedServices, failurePolicy, maxParallelBuilds);
+            return new ApprovedRelease(id, approved, environment, selectedServices, failurePolicy, maxParallelBuilds, rollout);
         }
     }
 

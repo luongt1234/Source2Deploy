@@ -537,6 +537,7 @@ class BuildPipelineIT {
         assertEquals(1, db.queryForObject("select count(*) from it_source.sources where deployment_id=?", Integer.class, coordinator));
         String approval = """
                 {"manifestVersion":1,"selectedServices":["app-1","app-2","app-3"],
+                 "overrides":{"app-3":{"imageInputs":{"S2D_IMAGE_BASE":"app-1"}}},
                  "failurePolicy":"ALL_OR_NOTHING","maxParallelBuilds":2}
                 """;
         var approve = groupRequest(url + "/" + group + "/approve", "approve-group", approval);
@@ -571,7 +572,8 @@ class BuildPipelineIT {
         var end2 = (java.sql.Timestamp) second.get("finished_at");
         assertTrue(start1.before(end2) && start2.before(end1), "First two builds must overlap");
         var third = (java.sql.Timestamp) jobs.get(2).get("created_at");
-        assertFalse(third.before(end1) && third.before(end2), "Third command reserved too early");
+        assertFalse(third.before(end1), "Image consumer reserved before producer completed");
+        assertEquals(3, built.at("/statusCounts/BUILD_SUCCEEDED").asInt());
         var digests = new java.util.HashSet<String>();
         for (var row : jobs) {
             String repository = "localhost:" + registry.getMappedPort(5000) + "/source2deploy/" + project
@@ -587,13 +589,26 @@ class BuildPipelineIT {
             String digest = "sha256:" + HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(verified.body()));
             assertEquals(row.get("image_digest"), digest);
             assertTrue(digests.add(digest));
+            if ("app-3".equals(row.get("service_key"))) {
+                String blob = json.readTree(verified.body()).at("/config/digest").asText();
+                var config = client.send(HttpRequest.newBuilder(URI.create(
+                        manifest.substring(0, manifest.indexOf("/manifests/")) + "/blobs/" + blob)).build(),
+                        HttpResponse.BodyHandlers.ofByteArray());
+                assertEquals(200, config.statusCode());
+                assertEquals(first.get("image_repository") + "@" + first.get("image_digest"),
+                        json.readTree(config.body()).at("/config/Labels/base").asText());
+            }
         }
         assertEquals(0, db.queryForObject("""
                 select count(*) from it_deployment.deployment_outbox_events o
                 join it_deployment.deployments d on d.id=o.deployment_id
-                where d.release_group_id=? and o.topic='infrastructure.events'
+                where d.release_group_id=? and o.topic in ('infrastructure.events','group.infrastructure.events')
                 """, Integer.class, group));
-        System.out.println("Workflow release-group: 10 plans, 1 snapshot, 3 verified digests, concurrency 2");
+        await().atMost(Duration.ofSeconds(30)).until(() -> db.queryForObject("""
+                select count(distinct deployment_id) from it_monitoring.deployment_logs
+                where source_service='ReleaseBuild' and message like ?
+                """, Integer.class, "group=" + group + " service=app-% attempt=1 % status=BUILD_SUCCEEDED %") == 3);
+        System.out.println("Workflow release-group: 10 plans, 1 snapshot, 3 verified digests, concurrency 2, image input and monitoring verified");
     }
 
     private static HttpRequest groupRequest(String path, String key, String body) {

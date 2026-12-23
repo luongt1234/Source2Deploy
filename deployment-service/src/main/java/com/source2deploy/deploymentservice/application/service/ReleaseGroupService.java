@@ -31,9 +31,12 @@ public class ReleaseGroupService {
     private final DeploymentOutboxPort outbox;
     private final Clock clock;
     private final Duration timeout;
+    private final boolean rolloutEnabled;
 
     public ReleaseGroupService(ReleaseStore store, DeploymentOutboxPort outbox, Clock clock,
-                               @Value("${deployment.timeout.stage-minutes:15}") long minutes) {
+                               @Value("${deployment.timeout.stage-minutes:15}") long minutes,
+                               @Value("${RELEASE_ROLLOUT_ENABLED:false}") boolean rolloutEnabled) {
+        this.rolloutEnabled = rolloutEnabled;
         this.store = store;
         this.outbox = outbox;
         this.clock = clock;
@@ -81,6 +84,7 @@ public class ReleaseGroupService {
             if (g.status() != AWAITING_APPROVAL || g.manifestVersion() != input.manifestVersion())
                 throw new ReleaseException(CONFLICT, "STALE_RELEASE");
             requireLiveSource(g);
+            if (input.rollout() && !rolloutEnabled) throw new ReleaseException(CONFLICT, "ROLLOUT_DISABLED");
             var draft = store.proposal(g).draft();
             if (!g.source().equals(draft.source())) throw new ReleaseException(CONFLICT, "SOURCE_MISMATCH");
             var approval = input.validate(id, g.environment(), draft);

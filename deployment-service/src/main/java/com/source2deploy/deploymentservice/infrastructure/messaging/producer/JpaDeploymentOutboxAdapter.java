@@ -57,7 +57,7 @@ public class JpaDeploymentOutboxAdapter implements DeploymentOutboxPort {
                     || !cancel.stageExecutionId().equals(stageExecutionId) || !"BuildCancelRequestedEvent".equals(eventType))
                 throw new IllegalArgumentException("Invalid group cancel route or identity");
             correlationId = cancel.group().releaseGroupId();
-        } else if (KafkaTopics.RELEASE_GROUP_EVENTS.equals(topic)) {
+        } else if (KafkaTopics.RELEASE_GROUP_EVENTS.equals(topic) || KafkaTopics.GROUP_INFRASTRUCTURE_EVENTS.equals(topic)) {
             correlationId = UUID.fromString(partitionKey);
         }
         UUID stableEventId = commandId != null ? commandId : UUID.randomUUID();

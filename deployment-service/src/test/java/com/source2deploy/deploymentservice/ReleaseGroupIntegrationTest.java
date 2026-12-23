@@ -5,6 +5,9 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.source2deploy.deploymentservice.infrastructure.messaging.consumer.ReleaseEventConsumer;
 import com.source2deploy.deploymentservice.infrastructure.messaging.producer.DeploymentOutboxPublisher;
 import com.source2deploy.event.build.*;
+import com.source2deploy.deploymentservice.application.service.ReleaseGroupService;
+import com.source2deploy.deploymentservice.domain.exception.ReleaseException;
+import com.source2deploy.deploymentservice.domain.model.ReleasePolicy;
 import com.source2deploy.deploymentservice.application.port.output.DeploymentOutboxPort;
 import com.source2deploy.deploymentservice.application.service.ReleaseBuildScheduler;
 import com.source2deploy.deploymentservice.infrastructure.persistence.ReleaseBuildStore;
@@ -51,7 +54,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @Testcontainers(disabledWithoutDocker = true)
 @org.springframework.test.annotation.DirtiesContext
 @SpringBootTest(properties = {"spring.kafka.listener.auto-startup=false",
-        "release.build.poll-ms=3600000", "BUILD_REGISTRY=http://localhost:5000", "RELEASE_BUILD_TRUSTED_SOURCE=",
+        "RELEASE_ROLLOUT_ENABLED=true", "release.build.poll-ms=3600000", "BUILD_REGISTRY=http://localhost:5000", "RELEASE_BUILD_TRUSTED_SOURCE=",
         "deployment.outbox.poll-interval-ms=3600000", "deployment.timeout.poll-interval-ms=3600000"})
 @AutoConfigureMockMvc
 class ReleaseGroupIntegrationTest {
@@ -469,5 +472,197 @@ class ReleaseGroupIntegrationTest {
                         "BUILD_CANCELLED", null, null, Instant.now(), running.group())));
         read(id, owner).andExpect(jsonPath("$.data.status").value("CANCELLED"));
         assertEquals(1, jobs(id).size());
+    }
+
+    private static final String IMAGE_DEPENDENCY = """
+            {"manifestVersion":1,"selectedServices":["app-1","app-2","app-3"],
+             "failurePolicy":"ALL_OR_NOTHING","maxParallelBuilds":2,
+             "overrides":{"app-2":{"imageInputs":{"S2D_IMAGE_BASE":"app-1"}}}}
+            """;
+
+    int infrastructure(UUID id) {
+        return db.queryForObject("""
+                select count(*) from deployment_outbox_events where partition_key=?
+                  and topic='group.infrastructure.events' and event_type='GroupInfrastructureRequestedEvent'
+                """, Integer.class, id.toString());
+    }
+
+    @Test
+    void failureBlocksOnlyDependentsAndManualRetrySuppliesVerifiedImage() throws Exception {
+        var id = draft();
+        var path = "/" + id + "/approve";
+        command(path, "bad", IMAGE_DEPENDENCY.replace("S2D_IMAGE_BASE", "SECRET"))
+                .andExpect(status().isBadRequest());
+        command(path, "missing", IMAGE_DEPENDENCY.replace(":\"app-1\"", ":\"app-10\""))
+                .andExpect(status().isBadRequest());
+        command(path, "approve", IMAGE_DEPENDENCY).andExpect(status().isAccepted());
+        assertEquals(2, scheduler(3).dispatch());
+        var batch = jobs(id);
+        assertEquals(List.of("app-1", "app-3"), batch.stream().map(j -> j.group().serviceKey()).toList());
+        var a = batch.getFirst();
+        var failure = DomainEvent.of("BuildFailedEvent", a.deploymentId(), id,
+                new BuildFailedEvent(a.buildJobId(), a.deploymentId(), a.stageExecutionId(), project,
+                        "DOCKER_BUILD_FAILED", "password=never-export", "TOKEN=never-export", Instant.now(), a.group()));
+        results.receive(failure);
+        results.receive(failure);
+        read(id, owner).andExpect(jsonPath("$.data.status").value("BUILDING"))
+                .andExpect(jsonPath("$.data.statusCounts.BLOCKED").value(1))
+                .andExpect(jsonPath("$.data.children[1].blockedBy[0]").value("app-1"));
+        results.receive(success(batch.getLast(), DIGEST));
+        read(id, owner).andExpect(jsonPath("$.data.status").value("BUILD_FAILED"))
+                .andExpect(jsonPath("$.data.blockingServices[0]").value("app-1"));
+        assertEquals(0, scheduler(3).dispatch());
+        assertEquals(0, infrastructure(id));
+        assertEquals(0, db.queryForObject("""
+                select count(*) from deployment_outbox_events where payload like '%never-export%'
+                """, Integer.class));
+
+        command("/" + id + "/services/app-1/retry", "again", "").andExpect(status().isAccepted());
+        assertEquals(1, scheduler(3).dispatch());
+        var retry = jobs(id).stream().filter(j -> j.deploymentId().equals(a.deploymentId())
+                && !j.buildJobId().equals(a.buildJobId())).findFirst().orElseThrow();
+        results.receive(success(a, DIGEST));
+        assertEquals(0, scheduler(3).dispatch());
+        results.receive(success(retry, DIGEST));
+        assertEquals(1, scheduler(3).dispatch());
+        var b = jobs(id).stream().filter(j -> j.group().serviceKey().equals("app-2")).findFirst().orElseThrow();
+        assertEquals(Map.of("S2D_IMAGE_BASE", "localhost:5000/source2deploy/" + project + "/app-1@" + DIGEST),
+                b.imageInputs());
+        results.receive(success(b, DIGEST));
+        read(id, owner).andExpect(jsonPath("$.data.status").value("BUILD_SUCCEEDED"))
+                .andExpect(jsonPath("$.data.statusCounts.BUILD_SUCCEEDED").value(3))
+                .andExpect(jsonPath("$.data.children[0].attempt").value(2))
+                .andExpect(jsonPath("$.data.children[2].attempt").value(1));
+        assertEquals(0, infrastructure(id));
+    }
+
+    @Test
+    void concurrentFinalResultsAndRelayRestartProduceOneSharedCommand() throws Exception {
+        var id = draft();
+        String request = APPROVE.replace("\"manifestVersion\"", "\"rollout\":true,\"manifestVersion\"");
+        command("/" + id + "/approve", "deploy", request).andExpect(status().isAccepted());
+        assertEquals(2, scheduler(2).dispatch());
+        var batch = jobs(id);
+        var a = success(batch.getFirst(), DIGEST);
+        var b = success(batch.getLast(), DIGEST);
+        var gate = new CyclicBarrier(3);
+        try (var pool = Executors.newFixedThreadPool(3)) {
+            var calls = List.of(a, b, a).stream().map(event -> pool.submit(() -> {
+                gate.await();
+                results.receive(event);
+                return true;
+            })).toList();
+            for (var call : calls) assertTrue(call.get());
+        }
+        assertEquals(2, db.queryForObject("""
+                select count(*) from deployment_inbox_events where consumer_name='release-build-results'
+                and event_id in (?,?)
+                """, Integer.class, a.eventId(), b.eventId()));
+        assertEquals(1, infrastructure(id));
+        assertEquals(0, scheduler(2).dispatch());
+        results.receive(success(batch.getFirst(), DIGEST));
+        assertEquals(1, infrastructure(id));
+        var payload = outbox(id, "GroupInfrastructureRequestedEvent", JsonNode.class);
+        assertEquals(2, payload.path("images").size());
+        assertTrue(payload.at("/images/app-1").asText().endsWith("@" + DIGEST));
+        assertFalse(payload.toString().contains("s3://"));
+        var relay = new DeploymentOutboxPublisher(outbox, kafka, json, transactions, 500, 30, 5);
+        assertTrue(relay.claimAndPublishBatch() > 0);
+        var restarted = new DeploymentOutboxPublisher(outbox, kafka, json, transactions, 500, 30, 5);
+        assertEquals(0, restarted.claimAndPublishBatch());
+        assertEquals(2, jobs(id).size());
+    }
+
+    @Test
+    void cancellationCanFinishAtDeadlineWithoutWorkerResponse() throws Exception {
+        var id = draft();
+        command("/" + id + "/approve", "approve", APPROVE).andExpect(status().isAccepted());
+        assertEquals(1, scheduler(1).dispatch());
+        var job = jobs(id).getFirst();
+        command("/" + id + "/cancel", "stop", "").andExpect(status().isAccepted());
+        db.update("update release_build_attempts set deadline_at=now()-interval '1 minute' where job_id=?",
+                job.buildJobId());
+        assertEquals(0, scheduler(1).dispatch());
+        results.receive(success(job, DIGEST));
+        read(id, owner).andExpect(jsonPath("$.data.status").value("CANCELLED"))
+                .andExpect(jsonPath("$.data.statusCounts.CANCELLED").value(2));
+        assertEquals(0, infrastructure(id));
+    }
+    @Test
+    void rollbackLosesNeitherLastResultNorSlotAndRedeliveryCommitsOnce() throws Exception {
+        UUID id = draft();
+        String request = APPROVE.replace("\"manifestVersion\"", "\"rollout\":true,\"manifestVersion\"");
+        command("/" + id + "/approve", "approve", request).andExpect(status().isAccepted());
+        assertEquals(2, scheduler(2).dispatch());
+        var batch = jobs(id);
+        results.receive(success(batch.getFirst(), DIGEST));
+        assertEquals(0, infrastructure(id));
+        var last = success(batch.getLast(), DIGEST);
+        transactions.executeWithoutResult(tx -> {
+            results.receive(last);
+            assertEquals(1, db.queryForObject("select count(*) from release_transitions where release_group_id=?",
+                    Integer.class, id));
+            tx.setRollbackOnly();
+        });
+        assertEquals(0, db.queryForObject("select count(*) from deployment_inbox_events where event_id=?",
+                Integer.class, last.eventId()));
+        assertEquals(0, infrastructure(id));
+        read(id, owner).andExpect(jsonPath("$.data.statusCounts.BUILDING").value(1))
+                .andExpect(jsonPath("$.data.statusCounts.BUILD_SUCCEEDED").value(1));
+        results.receive(last);
+        assertEquals(1, infrastructure(id));
+    }
+
+    @Test
+    void failedProducerBlocksTransitiveConsumersAndNeverRequestsRollout() throws Exception {
+        UUID id = draft();
+        String path = "/" + id + "/approve";
+        String chain = IMAGE_DEPENDENCY.replace("\"manifestVersion\"", "\"rollout\":true,\"manifestVersion\"")
+                .replace("\"overrides\":{", "\"overrides\":{\"app-3\":{\"imageInputs\":{\"S2D_IMAGE_API\":\"app-2\"}},");
+        String cycle = chain.replace("\"overrides\":{", "\"overrides\":{\"app-1\":{\"imageInputs\":{\"S2D_IMAGE_C\":\"app-3\"}},");
+        command(path, "cycle", cycle).andExpect(status().isBadRequest());
+        command(path, "approve", chain).andExpect(status().isAccepted());
+        assertEquals(1, scheduler(2).dispatch());
+        var job = jobs(id).getFirst();
+        results.receive(DomainEvent.of("BuildFailedEvent", job.deploymentId(), id,
+                new BuildFailedEvent(job.buildJobId(), job.deploymentId(), job.stageExecutionId(), project,
+                        "PRIVATE_TOKEN", null, null, Instant.now(), job.group())));
+        read(id, owner).andExpect(jsonPath("$.data.status").value("BUILD_FAILED"))
+                .andExpect(jsonPath("$.data.children[0].errorCode").value("BUILD_FAILED"))
+                .andExpect(jsonPath("$.data.statusCounts.BLOCKED").value(2))
+                .andExpect(jsonPath("$.data.children[2].blockedBy[0]").value("app-2"));
+        assertEquals(0, infrastructure(id));
+        command("/" + id + "/cancel", "stop", "").andExpect(status().isAccepted());
+        read(id, owner).andExpect(jsonPath("$.data.statusCounts.CANCELLED").value(2));
+    }
+    @Test
+    void rolloutDisabledRejectsApprovalAndInvalidResultsCannotReleaseCapacity() throws Exception {
+        var id = draft();
+        var disabled = new ReleaseGroupService(releases, commands, java.time.Clock.systemUTC(), 15, false);
+        var approval = json.readValue(APPROVE.replace("\"manifestVersion\"", "\"rollout\":true,\"manifestVersion\""),
+                ReleasePolicy.Approve.class);
+        var error = assertThrows(ReleaseException.class, () -> transactions.execute(tx ->
+                disabled.approve(id, owner, "disabled", approval)));
+        assertEquals("ROLLOUT_DISABLED", error.getMessage());
+        read(id, owner).andExpect(jsonPath("$.data.status").value("AWAITING_APPROVAL"));
+        command("/" + id + "/approve", "approve", APPROVE).andExpect(status().isAccepted());
+        assertEquals(1, scheduler(1).dispatch());
+        var job = jobs(id).getFirst();
+        var payload = success(job, DIGEST).payload();
+        for (String field : List.of("buildJobId", "stageExecutionId", "projectId")) {
+            com.fasterxml.jackson.databind.node.ObjectNode altered = json.valueToTree(payload);
+            altered.put(field, UUID.randomUUID().toString());
+            var wrong = DomainEvent.of("BuildCompletedEvent", job.deploymentId(), id, altered);
+            results.receive(wrong);
+            assertEquals("IGNORED", db.queryForObject(
+                    "select outcome from deployment_inbox_events where event_id=?", String.class, wrong.eventId()));
+        }
+        results.receive(DomainEvent.of("BuildFailedEvent", job.deploymentId(), id,
+                Map.of("buildJobId", "TOKEN=private")));
+        assertEquals(0, scheduler(1).dispatch());
+        results.receive(success(job, DIGEST));
+        assertEquals(1, scheduler(1).dispatch());
+        results.receive(success(jobs(id).getLast(), DIGEST));
+        assertEquals(0, infrastructure(id));
     }
 }

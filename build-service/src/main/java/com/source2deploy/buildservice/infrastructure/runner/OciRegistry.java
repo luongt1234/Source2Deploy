@@ -27,6 +27,10 @@ final class OciRegistry {
     private final URI endpoint;
     private final Supplier<String> token;
 
+    String authority() {
+        return endpoint.getAuthority();
+    }
+
     OciRegistry(ObjectMapper mapper, URI endpoint, Supplier<String> token) {
         this.mapper = mapper;
         this.endpoint = endpoint;
