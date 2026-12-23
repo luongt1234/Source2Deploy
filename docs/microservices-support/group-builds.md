@@ -65,7 +65,7 @@ Repository nhóm có dạng `<registry>/<prefix>/<projectId>/<serviceKey>`. Khó
 
 `mvn verify` qua 186 test trên 14 module. Hai lượt riêng `BuildPipelineIT` và `Source2DeployBaselineIT` lần lượt qua 8 và 5 test. Không có test bị bỏ qua. `docker compose config --quiet` thành công.
 
-Bài tích hợp lấy một snapshot, sinh 10 plan, duyệt 3 service và xác minh 3 digest khác nhau. Hai job đầu chạy chồng thời gian. Job thứ ba được cấp khi có slot và digest của job đầu tiên. Test đọc cấu hình OCI để đối chiếu label `base` với tham chiếu image đã truyền vào Dockerfile. Không có lệnh hạ tầng cho nhóm. Đây là fixture thử, mốc nghiệm thu build cả 10 service của chính Source2Deploy thuộc bước 7.
+Bài tích hợp lấy một snapshot, sinh 10 plan, duyệt 3 service và xác minh 3 digest khác nhau. Hai job đầu chạy chồng thời gian. Job thứ ba được cấp khi có slot và digest của job đầu tiên. Test đọc cấu hình OCI để đối chiếu label `base` với tham chiếu image đã truyền vào Dockerfile. Không có lệnh hạ tầng cho nhóm. Bài chạy riêng trên Source2Deploy đã [xác minh đủ 10 image](self-build-results.md).
 
 ## Chạy lại kiểm thử
 

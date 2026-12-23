@@ -38,6 +38,35 @@ Kiểm tra log ở `build-service/target/workflow-logs` và báo cáo trong `bui
 
 Image Alpine đầu tiên build và push thành công nhưng Docker trả mã 127 vì không tìm thấy `httpd`. Fixture hiện dùng `python:3.12-alpine` và chạy `python -m http.server` với thư mục riêng `/www`. Kiểm tra HTTP giúp xác nhận lệnh khởi động thực sự có trong image, cũng như phân biệt hai service dùng chung base image.
 
-## Phạm vi còn lại
+## Khôi phục worker và xử lý lỗi
 
-Hai nhóm dùng các ứng dụng HTTP tối giản. Mốc [nghiệm thu bước 7](implementation-plan.md#step-7) còn yêu cầu chạy các tình huống lỗi và khôi phục xuyên qua worker thật, kiểm tra dữ liệu nhạy cảm và ghi nhận riêng từng job khi build đủ 10 service của chính Source2Deploy. Các ca kiểm thử [tổng hợp kết quả](group-results.md) với worker mô phỏng được theo dõi riêng.
+Chạy riêng từng chế độ sau khi đóng gói các JAR. Bộ kiểm thử thay phần lấy Git, dùng các tiến trình Spring thật, Kafka, PostgreSQL, MinIO, Docker Buildx và registry tạm. Lệnh PowerShell cần giữ dấu nháy quanh bộ lọc phương thức.
+
+```powershell
+mvn -B -ntp -DskipTests package
+mvn -B -ntp -pl build-service -am test "-Dtest=BuildPipelineIT#deploymentThroughAllWorkers" "-Dsurefire.failIfNoSpecifiedTests=false" "-Ds2d.workflow=true" "-Ds2d.recovery=true"
+```
+
+Lượt chạy ngày 23/12/2026 hoàn tất trong 246,6 giây. Job `421baa3a-3917-4c82-b8df-9fe0ce1ebaf2` được worker thứ hai nhận lại sau khi worker đầu dừng. Tất cả các ca dưới đây đều đạt và tổng số lệnh hạ tầng bằng 0.
+
+Chế độ này giữ consumer Kafka và outbox của build-service trong JVM kiểm thử. Scheduler trong JVM đó chỉ poll lúc khởi động khi hàng đợi còn trống, sau đó chờ một giờ. JVM worker riêng dùng cùng DB, tắt listener Kafka và giữ lease 10 giây. Xem log tại `build-service/target/recovery-logs`.
+
+| Tình huống | Kiểm tra |
+| --- | --- |
+| Restart khi `app-8` đang build | Dừng cưỡng bức JVM đang giữ job ở bước `BUILDING_IMAGE`, mở JVM mới. Sau khi lease hết hạn, cùng job đạt `SUCCESS` với attempt 2, một kết quả chính và nhóm `BUILD_SUCCEEDED` |
+| Dockerfile của `app-4` thoát mã 19 | `app-2` bị chặn, `app-1` vẫn có digest. Gửi retry hai lần cùng khóa chỉ tạo một stage và job mới. Lỗi Dockerfile lặp lại đúng dự kiến trên cùng snapshot. Digest và job của `app-1` giữ nguyên |
+| Kafka phát lại | Gửi lại hai lần kết quả cũ qua Kafka, sau đó gửi cùng payload với event ID mới. Inbox chỉ có một dòng cho ID gốc, kết quả cũ mang ID mới bị đánh dấu `IGNORED` |
+| Hủy `app-5` | Gọi API khi worker đã bắt đầu build. Kiểm tra trạng thái `CANCELLED` ở cả job và nhóm |
+| Deadline của `app-9` | Đưa deadline của attempt tại deployment-service về quá khứ bằng SQL trong DB thử nghiệm. Worker thật vẫn chạy. Kết quả muộn bị bỏ qua, service không nhận digest và `app-7` bị chặn |
+| Retry sau timeout | API tạo job mới cho `app-9`. Sau khi có digest, `app-7` được mở lại. Kiểm tra label `base` từ image đã nạp theo digest và gọi HTTP tới container |
+| Dữ liệu nhạy cảm | Fixture có giá trị đánh dấu giả trong `.env` và output của lệnh lỗi. `.dockerignore` loại `.env`, Dockerfile dùng mount chỉ đọc để kiểm tra context. Kiểm tra file ứng dụng trong container, log job, outbox build và deployment cùng log monitoring trong DB. Phạm vi này không bao gồm quét toàn bộ lịch sử layer của image bất kỳ |
+
+## Build Source2Deploy
+
+```powershell
+mvn -B -ntp -pl build-service -am test "-Dtest=BuildPipelineIT#deploymentThroughAllWorkers" "-Dsurefire.failIfNoSpecifiedTests=false" "-Ds2d.workflow=true" "-Ds2d.self=true"
+```
+
+Cần có Git và commit `b13809d0c855216deb7d34d954a85f6a79651d1c` trong repository local. `PipelineSource` xuất đúng cây mã bằng `git archive`. Cặp project UUID tạm và commit này được cấu hình tại cả scheduler lẫn worker. Các thay đổi chưa commit không đi vào snapshot. Test duyệt cả 10 service, xác nhận mỗi service có đúng một job, một kết quả đã xử lý, log monitoring và không có lệnh hạ tầng. Test tải manifest theo tag và theo digest, băm lại dữ liệu rồi đối chiếu với DB. Registry được Testcontainers thu hồi khi kết thúc.
+
+Xem [bảng job và digest của lần chạy](self-build-results.md). Phạm vi nghiệm thu là build và xác minh image. Khởi động đồng bộ cả hệ thống với database, broker và các secret runtime thuộc các bước sau.

@@ -50,7 +50,10 @@ import java.util.zip.GZIPOutputStream;
         })
 class BuildPipelineIT {
     static final UUID GROUP_PROJECT = UUID.randomUUID();
-    static final String PIN = GROUP_PROJECT + "@" + "a".repeat(40);
+    static final boolean RECOVERY = Boolean.getBoolean("s2d.recovery");
+    static final boolean SELF = Boolean.getBoolean("s2d.self");
+    static final String COMMIT = SELF ? "b13809d0c855216deb7d34d954a85f6a79651d1c" : "a".repeat(40);
+    static final String PIN = GROUP_PROJECT + "@" + COMMIT;
     @Container
     static final PostgreSQLContainer<?> pg = new PostgreSQLContainer<>("postgres:16-alpine");
 
@@ -88,6 +91,7 @@ class BuildPipelineIT {
         r.add("spring.kafka.bootstrap-servers", broker::getBootstrapServers);
         r.add("STORAGE_S3_ENDPOINT", () -> "http://localhost:" + minio.getMappedPort(9000));
         r.add("RELEASE_BUILD_TRUSTED_SOURCE", () -> PIN);
+        if (RECOVERY) r.add("build.poll-ms", () -> "3600000");
         r.add("BUILD_WORKER_CONCURRENCY", () -> "2");
         r.add("BUILD_REGISTRY", () -> "http://localhost:" + registry.getMappedPort(5000));
     }
@@ -301,16 +305,18 @@ class BuildPipelineIT {
             named = "s2d.workflow",
             matches = "true")
     void deploymentThroughAllWorkers() throws Exception {
+        assertFalse(RECOVERY && SELF, "Run self-build and worker recovery in separate invocations");
         var processes = new ArrayList<Process>();
         var logs =
                 java.nio.file.Files.createDirectories(
-                        java.nio.file.Path.of("target", "workflow-logs").toAbsolutePath());
+                        java.nio.file.Path.of("target", RECOVERY ? "recovery-logs" : "workflow-logs").toAbsolutePath());
         var keyFile = java.nio.file.Files.writeString(tmp.resolve("gateway.key"), "e".repeat(64));
         int port;
         try (var socket = new ServerSocket(0)) {
             port = socket.getLocalPort();
         }
         try {
+            ProcessBuilder worker = null;
             for (String service :
                     List.of(
                             "deployment",
@@ -319,6 +325,7 @@ class BuildPipelineIT {
                             "infrastructure",
                             "deploy",
                             "monitoring")) {
+                if (RECOVERY && (service.equals("deploy") || service.equals("infrastructure"))) continue;
                 String schema = "it_" + service;
                 db.execute("CREATE SCHEMA " + schema);
                 var target =
@@ -344,6 +351,7 @@ class BuildPipelineIT {
                                 .redirectErrorStream(true)
                                 .redirectOutput(logs.resolve(service + ".log").toFile());
                 var env = proc.environment();
+                if (RECOVERY && service.equals("source")) env.put("S2D_FIXTURE_RUN", GROUP_PROJECT.toString());
                 env.put("SERVER_ADDRESS", "127.0.0.1");
                 env.put("SERVER_PORT", service.equals("deployment") ? "" + port : "0");
                 env.put("GATEWAY_KEY_FILE", keyFile.toString());
@@ -360,6 +368,14 @@ class BuildPipelineIT {
                 env.put("RELEASE_BUILD_CAPACITY", "3");
                 env.put("DEPLOYMENT_OUTBOX_POLL_MS", "200");
                 env.put("SOURCE_OUTBOX_POLL_MS", "200");
+                if (RECOVERY && service.equals("deployment")) {
+                    worker = new ProcessBuilder("java", "-XX:ActiveProcessorCount=2", "-Xmx256m",
+                            "-Djava.io.tmpdir=" + tmp.toAbsolutePath(), "-jar", "target/build-service-1.0.0-SNAPSHOT.jar")
+                            .redirectErrorStream(true).redirectOutput(logs.resolve("worker.log").toFile());
+                    worker.environment().putAll(env);
+                    worker.environment().putAll(Map.of("SERVER_PORT","0","SPRING_DATASOURCE_URL", pg.getJdbcUrl(),
+                            "BUILD_MODE","local","BUILD_LEASE_SECONDS","10","SPRING_KAFKA_LISTENER_AUTO_STARTUP","false"));
+                }
                 processes.add(proc.start());
             }
             var client = HttpClient.newHttpClient();
@@ -384,6 +400,20 @@ class BuildPipelineIT {
                                     return false;
                                 }
                             });
+            if (RECOVERY) {
+                db.update("insert into it_deployment.release_project_grants values (?, 'dev', 'fixture', ?)",
+                        GROUP_PROJECT, "https://github.com/example/fixture.git");
+                recovery(client, host, Objects.requireNonNull(worker), processes);
+                return;
+            }
+            if (SELF) {
+                db.update("insert into it_deployment.release_project_grants values (?, 'dev', 'fixture', ?)",
+                        GROUP_PROJECT, "https://github.com/example/fixture.git");
+                verifyReleaseGroup(client, host, List.of("analyzer-service", "auth-service", "build-service",
+                        "deploy-service", "deployment-service", "gateway-service", "infrastructure-service",
+                        "monitoring-service", "project-service", "source-service"), Map.of());
+                return;
+            }
             for (String branch : List.of("main", "bad", "cancel", "no-app", "node")) {
                 var json = new com.fasterxml.jackson.databind.ObjectMapper();
                 var body =
@@ -512,15 +542,146 @@ class BuildPipelineIT {
         }
     }
 
-    private void verifyReleaseGroup(HttpClient client, String host, List<String> selected,
-                                    Map<String, ?> overrides) throws Exception {
+    private void recovery(HttpClient client, String host, ProcessBuilder worker, List<Process> processes)
+            throws Exception {
+        Process first = worker.start();
+        processes.add(first);
+        var restart = approveGroup(client, host, List.of("app-8"), Map.of());
+        UUID job = runningJob(restart.id());
+        assertTrue(first.isAlive());
+        var descendants = first.descendants().toList();
+        first.destroyForcibly();
+        assertTrue(first.waitFor(15, TimeUnit.SECONDS));
+        descendants.forEach(p -> { if (p.isAlive()) p.destroyForcibly(); });
+        var replacement = worker.redirectOutput(worker.redirectOutput().file().toPath()
+                .resolveSibling("worker-restarted.log").toFile()).start();
+        processes.add(replacement);
+        expectGroup(restart.id(), "BUILD_SUCCEEDED");
+        assertTrue(replacement.isAlive());
+        assertEquals(2, db.queryForObject("select attempt from build_jobs where id=?", Integer.class, job));
+        assertEquals(1, db.queryForObject("select count(*) from build_outbox where job_id=? and topic='group.build.events'",
+                Integer.class, job));
+        System.out.println("Recovery restarted worker reclaimed " + job);
+
+        var failed = approveGroup(client, host, List.of("app-4", "app-2", "app-1"),
+                Map.of("app-2", Map.of("imageInputs", Map.of("S2D_IMAGE_BASE", "app-4"))));
+        expectGroup(failed.id(), "BUILD_FAILED");
+        var sibling = child(failed.id(), "app-1");
+        assertNotNull(sibling.get("image_digest"));
+        assertEquals("BLOCKED", child(failed.id(), "app-2").get("status"));
+        var old = child(failed.id(), "app-4");
+        assertEquals("DOCKER_BUILD_FAILED", old.get("error_code"));
+        var retry = groupRequest(failed.url() + "/services/app-4/retry", "retry-4", "");
+        for (int i = 0; i < 2; i++)
+            assertEquals(202, client.send(retry, HttpResponse.BodyHandlers.discarding()).statusCode());
+        expectGroup(failed.id(), "BUILD_FAILED");
+        assertEquals(sibling, child(failed.id(), "app-1"));
+        assertNotEquals(old.get("build_job_id"), child(failed.id(), "app-4").get("build_job_id"));
+        assertEquals(2, db.queryForObject("select count(distinct stage_execution_id) from it_deployment.release_build_attempts where deployment_id=?",
+                Integer.class, old.get("id")));
+        // A deterministic Dockerfile error must fail again on the same approved snapshot.
+        var mapper = new com.fasterxml.jackson.databind.ObjectMapper().findAndRegisterModules();
+        var event = mapper.readValue(db.queryForObject(
+                "select envelope::text from build_outbox where job_id=? and topic='group.build.events'",
+                String.class, old.get("build_job_id")), DomainEvent.class);
+        var stale = DomainEvent.of(event.eventType(), event.aggregateId(), event.correlationId(), event.payload());
+        for (var replay : List.of(event, event, stale))
+            kafka.send(KafkaTopics.GROUP_BUILD_EVENTS, event.aggregateId().toString(), replay).get(20, TimeUnit.SECONDS);
+        await().atMost(Duration.ofSeconds(30)).until(() -> db.queryForObject("""
+                select count(*) from it_deployment.deployment_inbox_events where event_id=? and outcome='IGNORED'
+                """, Integer.class, stale.eventId()) == 1);
+        assertEquals(1, db.queryForObject("select count(*) from it_deployment.deployment_inbox_events where event_id=?",
+                Integer.class, event.eventId()));
+        System.out.println("Recovery retry kept sibling digest and rejected replay");
+
+        var cancel = approveGroup(client, host, List.of("app-5"), Map.of());
+        UUID cancelled = runningJob(cancel.id());
+        assertEquals(202, client.send(groupRequest(cancel.url() + "/cancel", "cancel-group", ""),
+                HttpResponse.BodyHandlers.discarding()).statusCode());
+        expectGroup(cancel.id(), "CANCELLED");
+        assertEquals("CANCELLED", db.queryForObject("select status from build_jobs where id=?", String.class, cancelled));
+
+        var timeout = approveGroup(client, host, List.of("app-9", "app-7"),
+                Map.of("app-7", Map.of("imageInputs", Map.of("S2D_IMAGE_BASE", "app-9"))));
+        UUID late = runningJob(timeout.id());
+        db.update("update it_deployment.release_build_attempts set deadline_at=now()-interval '1 second' where job_id=?", late);
+        expectGroup(timeout.id(), "BUILD_FAILED");
+        await().atMost(Duration.ofSeconds(100)).until(() -> db.queryForObject("""
+                select count(*) from build_outbox o join it_deployment.deployment_inbox_events i on i.event_id=o.event_id
+                where o.job_id=? and i.outcome='IGNORED' and i.event_type='BuildCompletedEvent'
+                """, Integer.class, late) == 1);
+        assertEquals("BUILD_TIMEOUT", child(timeout.id(), "app-9").get("error_code"));
+        assertNull(child(timeout.id(), "app-9").get("image_digest"));
+        assertEquals("BLOCKED", child(timeout.id(), "app-7").get("status"));
+        assertEquals(202, client.send(groupRequest(timeout.url() + "/services/app-9/retry", "retry-9", ""),
+                HttpResponse.BodyHandlers.discarding()).statusCode());
+        expectGroup(timeout.id(), "BUILD_SUCCEEDED");
+        assertNotEquals(late, child(timeout.id(), "app-9").get("build_job_id"));
+        var unblocked = (UUID) child(timeout.id(), "app-7").get("build_job_id");
+        assertNotNull(unblocked);
+        var producer = child(timeout.id(), "app-9");
+        String repository = db.queryForObject("select repository_name from container_images where build_job_id=?",
+                String.class, producer.get("build_job_id"));
+        runRecoveredImage(unblocked, repository + "@" + producer.get("image_digest"));
+        System.out.println("Recovery retry after timeout unblocked dependent and verified HTTP");
+        assertEquals(0, db.queryForObject("""
+                select count(*) from it_deployment.deployment_outbox_events
+                where topic in ('infrastructure.events','group.infrastructure.events')
+                """, Integer.class));
+        assertEquals(0, db.queryForObject("""
+                select count(*) from (
+                    select build_logs as data from build_jobs union all select envelope::text from build_outbox
+                    union all select payload from it_deployment.deployment_outbox_events
+                    union all select message from it_monitoring.deployment_logs
+                ) logs where data like '%s2d-private-canary%' or data like '%s2d-output-canary%'
+                """, Integer.class));
+        System.out.println("Recovery cancellation, timeout, late success and redaction verified");
+    }
+
+    private void runRecoveredImage(UUID id, String expectedInput) throws Exception {
+        var image = db.queryForMap("select repository_name, image_digest from container_images where build_job_id=?", id);
+        String ref = "s2d-canary:" + id;
+        importVerified((String) image.get("repository_name"), (String) image.get("image_digest"), ref);
+        try {
+            assertEquals(expectedInput, docker("image", "inspect", "--format", "{{.Config.Labels.base}}", ref).trim());
+            assertEquals("", docker("run", "--rm", "--network=none", "--entrypoint", "sh", ref,
+                    "-c", "test ! -e /fixture/.env && ! grep -r -l s2d-private-canary /www /common.txt").trim());
+        } finally {
+            docker("image", "rm", ref);
+        }
+        checkHttp(id, (String) image.get("repository_name"), (String) image.get("image_digest"), "app-7");
+    }
+
+    private Map<String,Object> child(UUID group, String key) {
+        return db.queryForMap("""
+                select id,status,build_job_id,image_digest,error_code from it_deployment.deployments
+                where release_group_id=? and service_key=?
+                """, group, key);
+    }
+
+    private UUID runningJob(UUID group) {
+        return await().atMost(Duration.ofSeconds(110)).until(() -> db.queryForList("""
+                select j.id from build_jobs j join it_deployment.deployments d on d.build_job_id=j.id
+                where d.release_group_id=? and j.status='BUILDING' and j.build_logs like '%BUILDING_IMAGE%'
+                """, UUID.class, group).stream().findFirst().orElse(null), Objects::nonNull);
+    }
+
+    private void expectGroup(UUID group, String expected) {
+        await().atMost(Duration.ofSeconds(150)).until(() -> expected.equals(db.queryForObject(
+                "select status from it_deployment.release_groups where id=?", String.class, group)));
+    }
+
+    private record Group(UUID id, String url, HttpRequest get, com.fasterxml.jackson.databind.JsonNode draft) {}
+
+    private Group approveGroup(HttpClient client, String host, List<String> selected,
+                               Map<String, ?> overrides) throws Exception {
         int count = selected.size();
         String key = "group-" + selected.getFirst();
         UUID project = GROUP_PROJECT;
         String repo = "https://github.com/example/fixture.git";
         String url = host + "/api/v1/release-groups";
         var json = new com.fasterxml.jackson.databind.ObjectMapper();
-        var create = json.writeValueAsString(Map.of("projectId", project, "branch", "release-group",
+        var create = json.writeValueAsString(Map.of("projectId", project, "branch", SELF ? "self-build" : "release-group",
                 "repositoryUrl", repo, "environment", "dev"));
         var request = groupRequest(url, "create-" + key, create);
         var response = client.send(request, HttpResponse.BodyHandlers.ofString());
@@ -554,10 +715,33 @@ class BuildPipelineIT {
                 on d.source_snapshot_id=s.id and d.archive_checksum=s.archive_checksum
                 where d.release_group_id=? and d.service_key is not null and s.deployment_id=?
                 """, Integer.class, group, coordinator));
-        await().atMost(Duration.ofSeconds(150)).until(() -> db.queryForObject(
+        return new Group(group, url + "/" + group, get, draft);
+    }
+
+    private void verifyReleaseGroup(HttpClient client, String host, List<String> selected,
+                                    Map<String, ?> overrides) throws Exception {
+        var approved = approveGroup(client, host, selected, overrides);
+        var group = approved.id();
+        var draft = approved.draft();
+        var get = approved.get();
+        var project = GROUP_PROJECT;
+        var json = new com.fasterxml.jackson.databind.ObjectMapper();
+        int count = selected.size();
+        await().atMost(Duration.ofSeconds(SELF ? 3600 : 150)).until(() -> db.queryForObject(
                 "select status from it_deployment.release_groups where id=?", String.class, group)
                 .matches("BUILD_SUCCEEDED|BUILD_FAILED|FAILED"));
         var built = json.readTree(client.send(get, HttpResponse.BodyHandlers.ofString()).body()).required("data");
+        if (SELF) {
+            assertEquals(COMMIT, draft.at("/proposal/draft/source/commitHash").asText());
+            System.out.println("Self snapshot " + draft.at("/proposal/draft/source/sourceSnapshotId") + " group " + group);
+            for (var row : db.queryForList("""
+                    select d.service_key, j.id, j.attempt, j.started_at, j.finished_at, j.status,
+                           j.error_code, j.image_digest, j.command::jsonb->'buildPlan'->>'appRoot' as root,
+                           j.command::jsonb->'buildPlan'->>'buildContext' as context
+                    from it_deployment.deployments d join build_jobs j on j.id=d.build_job_id
+                    where d.release_group_id=? order by d.service_key
+                    """, group)) System.out.println("Self job " + row);
+        }
         assertEquals("BUILD_SUCCEEDED", built.path("status").asText(), built.path("children").toString());
         var jobs = db.queryForList("""
                 select d.service_key,d.image_repository,d.image_tag,d.image_digest,j.id,
@@ -595,7 +779,7 @@ class BuildPipelineIT {
             String repository = "localhost:" + registry.getMappedPort(5000) + "/source2deploy/" + project
                     + "/" + row.get("service_key");
             assertEquals(repository, row.get("image_repository"));
-            String tag = "sha-aaaaaaaaaaaa-job-" + row.get("id");
+            String tag = "sha-" + COMMIT.substring(0, 12) + "-job-" + row.get("id");
             assertEquals(tag, row.get("image_tag"));
             String manifest = "http://" + repository.replace("/source2deploy/", "/v2/source2deploy/") + "/manifests/" + tag;
             var verified = client.send(HttpRequest.newBuilder(URI.create(manifest))
@@ -604,6 +788,15 @@ class BuildPipelineIT {
             assertEquals(200, verified.statusCode());
             String digest = "sha256:" + HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(verified.body()));
             assertEquals(row.get("image_digest"), digest);
+            if (SELF) {
+                var pinned = client.send(HttpRequest.newBuilder(URI.create(
+                        manifest.substring(0, manifest.lastIndexOf('/') + 1) + digest))
+                        .header("Accept", "application/vnd.oci.image.manifest.v1+json").build(),
+                        HttpResponse.BodyHandlers.ofByteArray());
+                assertEquals(200, pinned.statusCode());
+                assertArrayEquals(verified.body(), pinned.body());
+                continue;
+            }
             assertTrue(digests.add(digest));
             checkHttp((UUID) row.get("id"), repository, digest, (String) row.get("service_key"));
             if ("app-3".equals(row.get("service_key"))) {
@@ -624,8 +817,8 @@ class BuildPipelineIT {
         await().atMost(Duration.ofSeconds(30)).until(() -> db.queryForObject("""
                 select count(distinct deployment_id) from it_monitoring.deployment_logs
                 where source_service='ReleaseBuild' and message like ?
-                """, Integer.class, "group=" + group + " service=app-% attempt=1 % status=BUILD_SUCCEEDED %") == count);
-        System.out.println("Workflow release-group " + selected + " verified by digest and HTTP, concurrency 2, logs OK");
+                """, Integer.class, "group=" + group + " service=% attempt=1 % status=BUILD_SUCCEEDED %") == count);
+        System.out.println("Workflow release-group " + selected + (SELF ? " verified by digest" : " verified by digest and HTTP") + ", concurrency 2, logs OK");
     }
 
     private static HttpRequest groupRequest(String path, String key, String body) {

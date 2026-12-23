@@ -24,8 +24,36 @@ public class PipelineSource {
         return (url, branch, hash, token, dir) -> {
             try {
                 Files.createDirectories(dir);
+                if ("self-build".equals(branch)) {
+                    String commit = "b13809d0c855216deb7d34d954a85f6a79651d1c";
+                    var archive = Files.createTempFile("self-build-", ".zip");
+                    try {
+                        var git = new ProcessBuilder("git", "-C", "..", "archive", "--format=zip",
+                                "-o", archive.toString(), commit).inheritIO().start();
+                        if (git.waitFor() != 0) throw new IOException("Git archive failed");
+                        try (var zip = new java.util.zip.ZipInputStream(Files.newInputStream(archive))) {
+                            for (var entry = zip.getNextEntry(); entry != null; entry = zip.getNextEntry()) {
+                                var target = dir.resolve(entry.getName()).normalize();
+                                if (!target.startsWith(dir)) throw new IOException("Invalid Git path");
+                                if (entry.isDirectory()) Files.createDirectories(target);
+                                else {
+                                    Files.createDirectories(target.getParent());
+                                    Files.copy(zip, target);
+                                }
+                            }
+                        }
+                        return commit;
+                    } catch (InterruptedException ex) {
+                        Thread.currentThread().interrupt();
+                        throw new IOException(ex);
+                    } finally {
+                        Files.deleteIfExists(archive);
+                    }
+                }
                 if ("release-group".equals(branch)) {
-                    Files.writeString(dir.resolve("common.txt"), "shared by each build");
+                    Files.writeString(dir.resolve("common.txt"), "shared by each build " + System.getenv().getOrDefault("S2D_FIXTURE_RUN", ""));
+                    Files.writeString(dir.resolve(".env"), "PASSWORD=s2d-private-canary");
+                    Files.writeString(dir.resolve(".dockerignore"), ".env\n");
                     var compose = new StringBuilder("services:\n");
                     for (int i = 1; i <= 10; i++) {
                         String key = "app-" + i;
@@ -33,6 +61,13 @@ public class PipelineSource {
                                 "FROM python:3.12-alpine\nCOPY common.txt /common.txt\n"
                                         + (i == 3 ? "ARG S2D_IMAGE_BASE\nRUN echo \"$S2D_IMAGE_BASE\" | "
                                                 + "grep -Eq '/app-1@sha256:[a-f0-9]{64}$'\nLABEL base=$S2D_IMAGE_BASE\n" : "")
+                                        + "RUN --mount=type=bind,target=/fixture test ! -e /fixture/.env\n"
+                                        + (switch (i) {
+                                            case 4 -> "RUN echo s2d-output-canary && exit 19\n";
+                                            case 7 -> "ARG S2D_IMAGE_BASE\nLABEL base=$S2D_IMAGE_BASE\n";
+                                            case 5, 8, 9 -> "RUN sleep " + (i == 5 ? 45 : 10) + "\n";
+                                            default -> "";
+                                        })
                                         + "LABEL app=" + key
                                         + "\nRUN sleep 2\nEXPOSE 8080\n"
                                         + "RUN mkdir /www && echo " + key + " > /www/index.html\n"
