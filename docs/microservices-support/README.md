@@ -46,7 +46,7 @@ Ví dụ một phần tử trong manifest đề xuất. Trích đoạn lược b
 
 Các module trong `sourceModules` được Maven biên dịch trong job này. Chúng không tạo image hay job độc lập. Hai mảng rỗng minh họa trường hợp chưa khai báo điều kiện chờ bên ngoài. Khi phát hành cần xác nhận các phụ thuộc runtime.
 
-**Rủi ro riêng của bộ mẫu** · [Dockerfile của source-service](../../source-service/Dockerfile#L6) copy POM gốc lên thư mục cha, chỉ copy một phần reactor và đặt POM service trong `/build`. [POM gốc](../../pom.xml#L30) khai báo 13 module, còn [POM service](../../source-service/pom.xml#L27) cần cả `service-base`. Phải build trực tiếp để xác nhận và xử lý lỗi của mẫu trước khi dùng mốc 10/10 để đánh giá scheduler.
+**Đã kiểm chứng ở bước 0** · Tại `ba92ab6`, Dockerfile của source-service chỉ copy một phần reactor. Maven báo thiếu 12 module. Commit `b011408` sửa [Dockerfile](../../source-service/Dockerfile#L6) để build từ gốc repo. [Build đối chứng](baseline.md) đã thành công với cả 10 service. Mốc này chỉ xác nhận đầu vào cho scheduler.
 
 ## 2. Đối chiếu 16 vấn đề
 
@@ -106,4 +106,4 @@ flowchart TD
 | Build thật trên máy local | Cùng 1 snapshot, 10 job cho 10 service, 10 ánh xạ service → digest được registry xác nhận. Trường hợp 1 job lỗi phát 0 lệnh hạ tầng với chính sách mặc định |
 | Phát hành trên môi trường thử | Kiểm tra endpoint thật, DNS nội bộ, readiness, giới hạn quyền và rollback về digest trước. URL mô phỏng không đủ để nghiệm thu mốc này |
 
-Bắt đầu từ [bước 0 của kế hoạch](implementation-plan.md#step-0). Kết quả test cho luồng cũ được ghi riêng tại [Build Service](../build-service/README.md).
+Đã hoàn thành [bước 0](baseline.md). Tiếp theo là [bước 1 — hợp đồng dữ liệu](implementation-plan.md#step-1). Kết quả test cho luồng cũ được ghi riêng tại [Build Service](../build-service/README.md).

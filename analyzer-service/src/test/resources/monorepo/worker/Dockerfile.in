@@ -1,0 +1,11 @@
+FROM maven:3.9.9-eclipse-temurin-21-alpine AS builder
+WORKDIR /build
+COPY . .
+RUN --mount=type=cache,target=/root/.m2 mvn -B -pl worker -am package
+
+FROM eclipse-temurin:21-jre-alpine
+WORKDIR /app
+COPY --from=builder /build/common/target/common-*.jar common.jar
+COPY --from=builder /build/worker/target/worker-*.jar app.jar
+EXPOSE 8080
+ENTRYPOINT ["java", "-cp", "app.jar:common.jar", "example.Worker"]

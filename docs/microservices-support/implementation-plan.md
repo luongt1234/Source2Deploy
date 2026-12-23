@@ -2,7 +2,7 @@
 
 [Phân tích vấn đề và sơ đồ](README.md) · [Luồng một ứng dụng hiện tại](../deployment-flow.md) · Nhánh `feat/microservices-support` · Mốc `6e4b4f8`
 
-**Trạng thái** · Đề xuất. Tên API, sự kiện, bảng và trạng thái mới dưới đây là dự kiến. Bước 0–7 ưu tiên build thật cho monorepo. Bước 8–9 nghiệm thu runtime trên môi trường thử. Bước 10 mở rộng theo nhu cầu.
+**Trạng thái** · Đã hoàn thành [bước 0](baseline.md). Tiếp theo là [bước 1](#step-1). Tên API, sự kiện, bảng và trạng thái mới dưới đây là dự kiến. Bước 0–7 ưu tiên build thật cho monorepo. Bước 8–9 nghiệm thu runtime trên môi trường thử. Bước 10 mở rộng theo nhu cầu.
 
 **Cách làm mỗi bước** · Viết test tái hiện trước, chạy để thấy đúng nguyên nhân thất bại, triển khai phần nhỏ nhất, chạy lại test mới và hồi quy module. Khi thay contract, chạy cả bên gửi lẫn bên nhận. Ghi commit, lệnh, kết quả, số test bỏ qua và phần còn mô phỏng vào PR. Chỉ đánh dấu xong khi có bằng chứng cho tiêu chí đạt.
 
@@ -24,14 +24,9 @@
 ## Bước 0 — Chốt bộ mẫu và kết quả ban đầu
 
 - [x] Chạy hồi quy nhanh trên `6e4b4f8` ngày 22/12/2026 theo lệnh ở cuối tài liệu. Cả 21 test đều đạt, không có test bỏ qua. Gồm 7 test analyzer, 9 workflow và 5 recipe. Giữ [test báo lỗi khi có nhiều root](../../analyzer-service/src/test/java/com/source2deploy/analyzerservice/ProjectAnalysisEngineTest.java#L151) cho chế độ cũ.
-- [ ] Tạo mẫu nhỏ trong test resources gồm một POM tổng hợp, hai ứng dụng `api` và `worker`, một thư viện `common`, một module test và Compose. Hai Dockerfile phải dùng mã trong `common`. Thêm biến thể một Dockerfile lỗi, một service khởi động chậm, một thư mục chưa đủ bằng chứng.
-- [ ] Dùng bản checkout sạch tại commit cố định làm mẫu lớn. Đối chiếu [POM](../../pom.xml#L30), [Compose](../../docker-compose.yml#L115) và [.dockerignore](../../.dockerignore). Ghi danh sách mong đợi bằng tay trong test để tránh lấy chính kết quả scanner làm đáp án.
-- [ ] Build trực tiếp hai mẫu đối chứng từ gốc repo. Kiểm tra riêng đường dẫn reactor trong [source-service/Dockerfile](../../source-service/Dockerfile). Nếu lỗi, xử lý Dockerfile trong thay đổi riêng, ghi lại commit mới và chạy lại trực tiếp trước khi so với pipeline. Kiểm tra tương tự cho các Dockerfile còn lại trước mốc 10/10.
-
-```powershell
-docker buildx build --load -f build-service/Dockerfile -t s2d-check/build-service:baseline .
-docker buildx build --load -f source-service/Dockerfile -t s2d-check/source-service:baseline .
-```
+- [x] Tạo [mẫu nhỏ](../../analyzer-service/src/test/resources/monorepo) gồm POM tổng hợp, `api`, `worker`, thư viện `common`, module test và Compose. Kiểm tra Dockerfile lỗi, worker khởi động chậm và thư mục chưa đủ bằng chứng.
+- [x] Xuất mã sạch từ `ba92ab6`. [Test mẫu lớn](../../analyzer-service/src/test/java/com/source2deploy/analyzerservice/Source2DeployBaselineIT.java) khai báo độc lập 10 service và 3 thư viện, đối chiếu [POM](../../pom.xml#L30), [Compose](../../docker-compose.yml#L115) và [.dockerignore](../../.dockerignore).
+- [x] Build đối chứng `build-service` với hai context, tái hiện lỗi Maven của `source-service`, sửa riêng [Dockerfile](../../source-service/Dockerfile) trong `b011408`. Build trực tiếp thành công 10/10 Dockerfile. Xem [kết quả và lệnh chạy lại](baseline.md). Nghiệm thu qua scheduler và registry ở bước 7.
 
 **Đạt khi** test phân biệt được ba lỗi độc lập gồm nhận nhầm thư viện, chọn sai context và lỗi vốn có của Dockerfile. Ghi riêng lỗi tải base image hay Maven dependency nếu môi trường thiếu kết nối.
 
