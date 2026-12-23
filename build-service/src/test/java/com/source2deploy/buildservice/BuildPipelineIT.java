@@ -249,8 +249,12 @@ class BuildPipelineIT {
                         "select repository_name from container_images where build_job_id=?",
                         String.class,
                         job);
+        checkHttp(job, repo, (String) row.get("image_digest"), "s2d-ready");
+    }
+
+    private void checkHttp(UUID job, String repo, String digest, String expected) throws Exception {
         String ref = "s2d-test:" + job;
-        importVerified(repo, (String) row.get("image_digest"), ref);
+        importVerified(repo, digest, ref);
         String name = "s2d-smoke-" + job;
         try {
             docker("run", "--pull=never", "--name", name, "--detach", "-p", "127.0.0.1::8080", ref);
@@ -258,18 +262,11 @@ class BuildPipelineIT {
             var client = HttpClient.newHttpClient();
             await().ignoreExceptions()
                     .atMost(Duration.ofSeconds(25))
-                    .until(
-                            () ->
-                                    client.send(
-                                                    HttpRequest.newBuilder(
-                                                                    URI.create(
-                                                                            "http://" + addr + "/"))
-                                                            .timeout(Duration.ofSeconds(3))
-                                                            .GET()
-                                                            .build(),
-                                                    HttpResponse.BodyHandlers.ofString())
-                                            .body()
-                                            .contains("s2d-ready"));
+                    .until(() -> {
+                        var response = client.send(HttpRequest.newBuilder(URI.create("http://" + addr + "/"))
+                                .timeout(Duration.ofSeconds(3)).GET().build(), HttpResponse.BodyHandlers.ofString());
+                        return response.statusCode() == 200 && expected.equals(response.body().trim());
+                    });
         } finally {
             docker("rm", "-f", name);
             docker("image", "rm", ref);
@@ -504,24 +501,34 @@ class BuildPipelineIT {
                                     Integer.class,
                                     dep));
             }
-            verifyReleaseGroup(client, host);
+            db.update("insert into it_deployment.release_project_grants values (?, 'dev', 'fixture', ?)",
+                    GROUP_PROJECT, "https://github.com/example/fixture.git");
+            verifyReleaseGroup(client, host, List.of("app-6", "app-7"), Map.of());
+            verifyReleaseGroup(client, host, List.of("app-1", "app-2", "app-3"),
+                    Map.of("app-3", Map.of("imageInputs", Map.of("S2D_IMAGE_BASE", "app-1"))));
         } finally {
             for (Process p : processes) p.destroy();
             for (Process p : processes) if (!p.waitFor(5, TimeUnit.SECONDS)) p.destroyForcibly();
         }
     }
 
-    private void verifyReleaseGroup(HttpClient client, String host) throws Exception {
+    private void verifyReleaseGroup(HttpClient client, String host, List<String> selected,
+                                    Map<String, ?> overrides) throws Exception {
+        int count = selected.size();
+        String key = "group-" + selected.getFirst();
         UUID project = GROUP_PROJECT;
         String repo = "https://github.com/example/fixture.git";
         String url = host + "/api/v1/release-groups";
-        db.update("insert into it_deployment.release_project_grants values (?, 'dev', 'fixture', ?)", project, repo);
         var json = new com.fasterxml.jackson.databind.ObjectMapper();
         var create = json.writeValueAsString(Map.of("projectId", project, "branch", "release-group",
                 "repositoryUrl", repo, "environment", "dev"));
-        var response = client.send(groupRequest(url, "create-group", create), HttpResponse.BodyHandlers.ofString());
+        var request = groupRequest(url, "create-" + key, create);
+        var response = client.send(request, HttpResponse.BodyHandlers.ofString());
         assertEquals(202, response.statusCode(), response.body());
         var group = UUID.fromString(json.readTree(response.body()).at("/data/id").asText());
+        var replay = client.send(request, HttpResponse.BodyHandlers.ofString());
+        assertEquals(202, replay.statusCode(), replay.body());
+        assertEquals(group.toString(), json.readTree(replay.body()).at("/data/id").asText());
         UUID coordinator = db.queryForObject(
                 "select coordinator_id from it_deployment.release_groups where id=?", UUID.class, group);
         await().atMost(Duration.ofSeconds(60)).until(() -> db.queryForObject(
@@ -535,17 +542,14 @@ class BuildPipelineIT {
         assertEquals(0, draft.path("children").size());
         assertEquals(0, db.queryForObject("select count(*) from build_jobs where deployment_id=?", Integer.class, coordinator));
         assertEquals(1, db.queryForObject("select count(*) from it_source.sources where deployment_id=?", Integer.class, coordinator));
-        String approval = """
-                {"manifestVersion":1,"selectedServices":["app-1","app-2","app-3"],
-                 "overrides":{"app-3":{"imageInputs":{"S2D_IMAGE_BASE":"app-1"}}},
-                 "failurePolicy":"ALL_OR_NOTHING","maxParallelBuilds":2}
-                """;
-        var approve = groupRequest(url + "/" + group + "/approve", "approve-group", approval);
+        String approval = json.writeValueAsString(Map.of("manifestVersion", 1, "selectedServices", selected,
+                "overrides", overrides, "failurePolicy", "ALL_OR_NOTHING", "maxParallelBuilds", 2));
+        var approve = groupRequest(url + "/" + group + "/approve", "approve-" + key, approval);
         var accepted = client.send(approve, HttpResponse.BodyHandlers.ofString());
         assertEquals(202, accepted.statusCode(), accepted.body());
         assertEquals(json.readTree(accepted.body()).required("data"),
                 json.readTree(client.send(approve, HttpResponse.BodyHandlers.ofString()).body()).required("data"));
-        assertEquals(3, db.queryForObject("""
+        assertEquals(count, db.queryForObject("""
                 select count(*) from it_deployment.deployments d join it_source.sources s
                 on d.source_snapshot_id=s.id and d.archive_checksum=s.archive_checksum
                 where d.release_group_id=? and d.service_key is not null and s.deployment_id=?
@@ -563,7 +567,17 @@ class BuildPipelineIT {
                 where d.release_group_id=? and d.image_digest=a.image_digest and a.manifest_version=1
                 order by d.service_key
                 """, group);
-        assertEquals(3, jobs.size());
+        assertEquals(selected, jobs.stream().map(row -> row.get("service_key")).toList());
+        assertEquals(count, db.queryForObject("""
+                select count(*) from build_jobs j join it_deployment.deployments d on d.id=j.deployment_id
+                where d.release_group_id=?
+                """, Integer.class, group));
+        assertEquals(count, db.queryForObject("""
+                select count(*) from build_outbox o join it_deployment.deployments d on d.build_job_id=o.job_id
+                join it_deployment.deployment_inbox_events i on i.event_id=o.event_id
+                where d.release_group_id=? and o.topic='group.build.events' and i.outcome='APPLIED'
+                and i.event_type='BuildCompletedEvent' and i.consumer_name='release-build-results'
+                """, Integer.class, group));
         var first = jobs.get(0);
         var second = jobs.get(1);
         var start1 = (java.sql.Timestamp) first.get("started_at");
@@ -571,9 +585,11 @@ class BuildPipelineIT {
         var end1 = (java.sql.Timestamp) first.get("finished_at");
         var end2 = (java.sql.Timestamp) second.get("finished_at");
         assertTrue(start1.before(end2) && start2.before(end1), "First two builds must overlap");
-        var third = (java.sql.Timestamp) jobs.get(2).get("created_at");
-        assertFalse(third.before(end1), "Image consumer reserved before producer completed");
-        assertEquals(3, built.at("/statusCounts/BUILD_SUCCEEDED").asInt());
+        if (selected.contains("app-3")) {
+            var third = (java.sql.Timestamp) jobs.get(2).get("created_at");
+            assertFalse(third.before(end1), "Image consumer reserved before producer completed");
+        }
+        assertEquals(count, built.at("/statusCounts/BUILD_SUCCEEDED").asInt());
         var digests = new java.util.HashSet<String>();
         for (var row : jobs) {
             String repository = "localhost:" + registry.getMappedPort(5000) + "/source2deploy/" + project
@@ -589,6 +605,7 @@ class BuildPipelineIT {
             String digest = "sha256:" + HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(verified.body()));
             assertEquals(row.get("image_digest"), digest);
             assertTrue(digests.add(digest));
+            checkHttp((UUID) row.get("id"), repository, digest, (String) row.get("service_key"));
             if ("app-3".equals(row.get("service_key"))) {
                 String blob = json.readTree(verified.body()).at("/config/digest").asText();
                 var config = client.send(HttpRequest.newBuilder(URI.create(
@@ -607,8 +624,8 @@ class BuildPipelineIT {
         await().atMost(Duration.ofSeconds(30)).until(() -> db.queryForObject("""
                 select count(distinct deployment_id) from it_monitoring.deployment_logs
                 where source_service='ReleaseBuild' and message like ?
-                """, Integer.class, "group=" + group + " service=app-% attempt=1 % status=BUILD_SUCCEEDED %") == 3);
-        System.out.println("Workflow release-group: 10 plans, 1 snapshot, 3 verified digests, concurrency 2, image input and monitoring verified");
+                """, Integer.class, "group=" + group + " service=app-% attempt=1 % status=BUILD_SUCCEEDED %") == count);
+        System.out.println("Workflow release-group " + selected + " verified by digest and HTTP, concurrency 2, logs OK");
     }
 
     private static HttpRequest groupRequest(String path, String key, String body) {

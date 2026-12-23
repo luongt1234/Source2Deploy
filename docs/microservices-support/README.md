@@ -114,4 +114,4 @@ flowchart TD
 | Build thật trên máy local | Cùng 1 snapshot, 10 job cho 10 service, 10 ánh xạ service → digest được registry xác nhận. Trường hợp 1 job lỗi phát 0 lệnh hạ tầng với chính sách mặc định |
 | Phát hành trên môi trường thử | Kiểm tra endpoint thật, DNS nội bộ, readiness, giới hạn quyền và rollback về digest trước. URL mô phỏng không đủ để nghiệm thu mốc này |
 
-Đã hoàn thành [bước 0](baseline.md), [bước 1](contracts.md), [bước 2](discovery.md), [bước 3](build-context.md), [bước 4](release-groups.md), [bước 5 cho fixture local](group-builds.md) và [bước 6](group-results.md). Tiếp theo là [bước 7 — Chạy tích hợp từ API đến registry](implementation-plan.md#step-7). Kết quả test cho luồng cũ được ghi riêng tại [Build Service](../build-service/README.md).
+Đã hoàn thành [bước 0](baseline.md), [bước 1](contracts.md), [bước 2](discovery.md), [bước 3](build-context.md), [bước 4](release-groups.md), [bước 5 cho fixture local](group-builds.md) và [bước 6](group-results.md). Đang thực hiện [bước 7 — Chạy tích hợp từ API đến registry](implementation-plan.md#step-7). Kết quả test cho luồng cũ được ghi riêng tại [Build Service](../build-service/README.md).

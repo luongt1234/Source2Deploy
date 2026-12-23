@@ -2,7 +2,7 @@
 
 [Phân tích vấn đề và sơ đồ](README.md) · [Luồng một ứng dụng hiện tại](../deployment-flow.md) · Nhánh `feat/microservices-support` · Mốc `6e4b4f8`
 
-**Trạng thái** · Đã hoàn thành [bước 0](baseline.md), [bước 1](contracts.md), [bước 2](discovery.md), [bước 3](build-context.md), [bước 4](release-groups.md), [bước 5 cho fixture local](group-builds.md) và [bước 6](group-results.md). Tiếp theo là [bước 7 — Chạy tích hợp từ API đến registry](#step-7). Tên API, bảng và trạng thái của các bước sau là dự kiến. Bước 0–7 ưu tiên build thật cho monorepo. Bước 8–9 nghiệm thu runtime trên môi trường thử. Bước 10 mở rộng theo nhu cầu.
+**Trạng thái** · Đã hoàn thành [bước 0](baseline.md), [bước 1](contracts.md), [bước 2](discovery.md), [bước 3](build-context.md), [bước 4](release-groups.md), [bước 5 cho fixture local](group-builds.md) và [bước 6](group-results.md). Đang thực hiện [bước 7 — Chạy tích hợp từ API đến registry](#step-7). Tên API, bảng và trạng thái của các bước sau là dự kiến. Bước 0–7 ưu tiên build thật cho monorepo. Bước 8–9 nghiệm thu runtime trên môi trường thử. Bước 10 mở rộng theo nhu cầu.
 
 **Cách làm mỗi bước** · Viết test tái hiện trước, chạy để thấy đúng nguyên nhân thất bại, triển khai phần nhỏ nhất, chạy lại test mới và hồi quy module. Khi thay contract, chạy cả bên gửi lẫn bên nhận. Ghi commit, lệnh, kết quả, số test bỏ qua và phần còn mô phỏng vào PR. Chỉ đánh dấu xong khi có bằng chứng cho tiêu chí đạt.
 
@@ -134,8 +134,10 @@ Xem [luồng kết quả, retry, giám sát và điều kiện phát lệnh chun
 <a id="step-7"></a>
 ## Bước 7 — Chạy tích hợp từ API đến registry
 
-- [ ] Mở rộng [PipelineSource](../../source-service/src/test/java/com/source2deploy/fixtures/PipelineSource.java) và [BuildPipelineIT](../../build-service/src/test/java/com/source2deploy/buildservice/BuildPipelineIT.java). Chỉ thay phần lấy Git cho bộ mẫu. Dùng PostgreSQL, Kafka, MinIO, BuildKit và registry tạm. Chạy lại các ca cũ trước khi thêm luồng nhóm.
-- [ ] Chạy mẫu hai service với hai worker. Gọi API tạo nhóm, duyệt, gửi lặp cùng khóa, kiểm tra số snapshot, plan, job, kết quả, log và số lệnh hạ tầng. Lấy lại image theo digest từ registry, chạy từng image và kiểm tra HTTP hoặc tín hiệu hoạt động của worker.
+Đã xác minh [hai nhóm với hai worker và kiểm tra HTTP từng container](pipeline-validation.md). Còn các ca khôi phục qua worker thật và bài build đủ 10 service của Source2Deploy.
+
+- [x] Mở rộng [PipelineSource](../../source-service/src/test/java/com/source2deploy/fixtures/PipelineSource.java) và [BuildPipelineIT](../../build-service/src/test/java/com/source2deploy/buildservice/BuildPipelineIT.java). Chỉ thay phần lấy Git cho bộ mẫu. Dùng PostgreSQL, Kafka, MinIO, BuildKit và registry tạm. Chạy lại các ca cũ trước khi thêm luồng nhóm.
+- [x] Chạy mẫu hai service với hai worker. Gọi API tạo nhóm, duyệt, gửi lặp cùng khóa, kiểm tra số snapshot, plan, job, kết quả, log và số lệnh hạ tầng. Lấy lại image theo digest từ registry, chạy từng image và kiểm tra HTTP hoặc tín hiệu hoạt động của worker.
 - [ ] Lặp lại với một Dockerfile lỗi, một job bị hủy, retry thủ công, Kafka gửi lặp, deadline hết và worker restart. Đối chiếu từng ca với bảng bước 6. Xác nhận không lộ secret trong log, event, build context và image.
 - [ ] Chạy mẫu lớn ở chế độ chỉ build trên commit đã qua bước 0. Lưu bảng `serviceKey → appRoot → context → jobId → digest → trạng thái` cùng commit, manifest version, số lần thử và thời gian. Ghi rõ nếu có service chưa build được.
 

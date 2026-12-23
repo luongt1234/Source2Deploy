@@ -34,7 +34,8 @@ mvn -B -ntp -pl build-service -am test "-Dtest=BuildPipelineIT" "-Dsurefire.fail
 | Build thật | Dockerfile ở `api/docker/Dockerfile`, Java 21, Node 22 và Python 3.12. Mỗi lệnh được gửi hai lần. Tải lại manifest và blob từ registry, kiểm tra digest, nạp vào Docker và gọi HTTP đến ứng dụng trên cổng 8080 |
 | Dừng sớm | Checksum sai, Dockerfile lỗi, lệnh hủy đến trước yêu cầu build. Kiểm tra mã lỗi hoặc trạng thái cuối trong PostgreSQL |
 | Luồng liên service | Gọi API tạo deployment hai lần với cùng khóa. Kiểm tra source, analyzer, build, infrastructure, deploy và monitoring. Hai luồng thành công dùng Dockerfile có sẵn và Node tự tạo cấu hình. Ba luồng còn lại gồm lỗi build, hủy khi đang chạy và stack không hỗ trợ |
-| Số lệnh hạ tầng | Mỗi lần thành công phát đúng một `InfrastructureRequestedEvent` và ghi URL gắn digest vào bản phát hành. Các nhánh lỗi và hủy phát 0 lệnh |
+| [Build theo nhóm](../microservices-support/pipeline-validation.md) | Duyệt hai hoặc ba service từ cùng một snapshot mỗi nhóm. Chạy hai worker, xác minh image theo digest, gọi HTTP từng container và kiểm tra log. Chế độ chỉ build phát 0 lệnh hạ tầng |
+| Số lệnh hạ tầng khi triển khai đơn | Mỗi lần thành công phát đúng một `InfrastructureRequestedEvent` và ghi URL gắn digest vào bản phát hành. Các nhánh lỗi và hủy phát 0 lệnh |
 
 Bài liên service gọi thẳng HTTP của deployment trên loopback với khóa gateway tạm. [PipelineSource](../../source-service/src/test/java/com/source2deploy/fixtures/PipelineSource.java) thay riêng `GitFetchPort` để chủ động tạo từng tình huống. Source vẫn tự nén, tính checksum, upload và phát sự kiện. Không gọi GitHub, không đăng nhập OAuth, không tạo tài nguyên AWS. Infrastructure và deploy hiện trả kết quả mô phỏng. Bài chạy HTTP độc lập ở trên xác minh ứng dụng trong Docker, không dựa vào URL mô phỏng.
 
