@@ -1,5 +1,7 @@
 # Build service
 
+[Build nhiều service từ một snapshot](../microservices-support/group-builds.md) có cấu hình worker, giới hạn job và cách kiểm chứng digest riêng. Các ví dụ triển khai đơn dưới đây vẫn dùng topic cũ.
+
 Service nhận lệnh Kafka, tải đúng snapshot mà analyzer đã đọc, tạo image OCI và phát kết quả cho deployment. Mặc định ứng dụng dùng mô phỏng. Có thể kiểm thử đường build thật với Docker và registry cục bộ mà không cần tài khoản AWS.
 
 ## Kết quả kiểm thử ngày 22/12/2026

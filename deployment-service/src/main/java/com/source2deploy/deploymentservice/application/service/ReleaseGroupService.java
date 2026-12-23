@@ -95,7 +95,7 @@ public class ReleaseGroupService {
         return store.once(subject, key, List.of("cancel", id), () -> {
             if (g.status() == CANCELLED || g.status() == CANCEL_REQUESTED)
                 return new Receipt(id, g.status(), g.manifestVersion());
-            if (g.status() == COMPLETED) throw new ReleaseException(CONFLICT, "RELEASE_COMPLETED");
+            if (g.status() == COMPLETED || g.status() == BUILD_SUCCEEDED) throw new ReleaseException(CONFLICT, "RELEASE_COMPLETED");
             outbox.cancelPendingForDeployment(g.coordinatorId());
             var running = store.cancelChildren(id);
             for (var attempt : running) {
@@ -114,7 +114,7 @@ public class ReleaseGroupService {
         var g = authorized(id, subject, true);
         return store.once(subject, key, List.of("retry", id, service), () -> {
             var approval = store.approval(g);
-            if (g.status() != FAILED || approval == null || !approval.selectedServices().contains(service))
+            if ((g.status() != FAILED && g.status() != BUILD_FAILED) || approval == null || !approval.selectedServices().contains(service))
                 throw new ReleaseException(CONFLICT, "RETRY_NOT_ALLOWED");
             requireLiveSource(g);
             if (!store.retry(g, service)) throw new ReleaseException(CONFLICT, "RETRY_NOT_ALLOWED");

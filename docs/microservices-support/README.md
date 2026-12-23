@@ -1,8 +1,8 @@
 # Triển khai nhiều service từ một repository
 
-**Trạng thái** · Phân tích ban đầu tại `6e4b4f8` ngày 22/12/2026. Nhánh `feat/microservices-support` đã có [bộ mẫu](baseline.md), [hợp đồng dữ liệu](contracts.md), [phân loại thành phần](discovery.md), [lập kế hoạch build](build-context.md) và [duyệt nhóm](release-groups.md). Xem [kế hoạch triển khai và kiểm thử](implementation-plan.md) và [luồng đang chạy](../deployment-flow.md).
+**Trạng thái** · Phân tích ban đầu tại `6e4b4f8` ngày 22/12/2026. Nhánh `feat/microservices-support` đã có [bộ mẫu](baseline.md), [hợp đồng dữ liệu](contracts.md), [phân loại thành phần](discovery.md), [lập kế hoạch build](build-context.md), [duyệt nhóm](release-groups.md) và [build nhóm local](group-builds.md). Xem [kế hoạch triển khai và kiểm thử](implementation-plan.md) và [luồng đang chạy](../deployment-flow.md).
 
-Source2Deploy có hai luồng. `/api/v1/deployments` chạy pipeline của một ứng dụng. `/api/v1/release-groups` lấy một snapshot, phân tích nhiều ứng dụng và dừng để người dùng chọn service. Sau khi duyệt, mỗi service đã chọn có một deployment con. Lập lịch build nhóm là bước kế tiếp.
+Source2Deploy có hai luồng. `/api/v1/deployments` chạy pipeline của một ứng dụng. `/api/v1/release-groups` lấy một snapshot, phân tích nhiều ứng dụng và dừng để người dùng chọn service. Sau khi duyệt, mỗi service đã chọn có một deployment con. Khi bật cho fixture đã kiểm soát, scheduler phát job theo giới hạn và lưu digest của từng service.
 
 **Mục tiêu đầu tiên** là dùng chính Source2Deploy làm đầu vào. Từ một snapshot, hệ thống phải phân biệt 10 service với 3 thư viện, cho phép chọn tập con, build từng service và đối chiếu từng digest với registry. Một nhóm chỉ được chuyển sang triển khai khi đạt chính sách phát hành. Việc xác nhận ứng dụng hoạt động trên môi trường đích có tiêu chí riêng.
 
@@ -64,11 +64,11 @@ Số thứ tự bám theo mục 14 của tài liệu *Source2Deploy Microservice
 | --- | --- | --- | --- |
 | 1 | Nhận diện service | Đã phân loại tám nhóm thành phần với Java, Node, Python và Dockerfile. Chưa có detector chuyên biệt cho .NET và Go | 2, 10 |
 | 2 | Dependency | Bản nháp tách source dùng chung, artifact, điều kiện chờ và liên lạc. Chặn artifact chưa có cơ chế bàn giao | 3 |
-| 3 | Job độc lập | Đã liên kết nhóm với các deployment con và có bảng lịch sử job. Chờ scheduler phát job | 4–5 |
-| 4 | Build song song | [BuildQueue](../../build-service/src/main/java/com/source2deploy/buildservice/infrastructure/persistence/BuildQueue.java#L117) cho phép nhiều worker claim job. Chưa giới hạn số job theo nhóm và điều kiện phụ thuộc | 5 |
+| 3 | Job độc lập | Đã liên kết nhóm với các deployment con và có bảng lịch sử job. Scheduler cấp job cho từng service | 4–5 |
+| 4 | Build song song | [BuildQueue](../../build-service/src/main/java/com/source2deploy/buildservice/infrastructure/persistence/BuildQueue.java#L117) cho phép nhiều worker claim job. Đã có giới hạn chung và theo nhóm. Chưa chuyển artifact giữa các job | 5 |
 | 5 | Shared library | Analyzer kiểm tra context của Maven reactor và các module dùng chung. Kiểm soát file gửi thực tế cho builder thuộc bước 5 | 2–3 |
 | 6 | Dockerfile | [DockerRecipe](../../build-service/src/main/java/com/source2deploy/buildservice/infrastructure/runner/DockerRecipe.java#L16) cho phép context riêng với Dockerfile sẵn. Mẫu tự sinh còn yêu cầu context trùng root ứng dụng | 3, 5 |
-| 7 | Image version | [ContainerRunner](../../build-service/src/main/java/com/source2deploy/buildservice/infrastructure/runner/ContainerRunner.java#L54) gắn tag theo job trong repository của project. Cần truy ngược từ digest tới service, commit và release | 5 |
+| 7 | Image version | [ContainerRunner](../../build-service/src/main/java/com/source2deploy/buildservice/infrastructure/runner/ContainerRunner.java#L54) dùng repository riêng cho từng service trong nhóm và tag kèm commit, job. Mỗi lần build lưu digest và phiên bản manifest | 5 |
 | 8 | Registry | Có local và ECR. Cần kiểm tra quyền, lưu giữ image để rollback và đối chiếu digest. Harbor là lựa chọn adapter khi cần | 5, 8, 10 |
 | 9 | Triển khai theo nhóm | [Infrastructure](../../infrastructure-service/src/main/java/com/source2deploy/infrastructureservice/application/service/InfrastructureApplicationService.java#L35) tạo ARN mô phỏng. [Deploy](../../deploy-service/src/main/java/com/source2deploy/deployservice/application/service/DeployApplicationService.java#L65) ghi URL rồi kích hoạt release. Cần kiểm tra workload thực | 6, 8–9 |
 | 10 | Giao tiếp | Chưa cấp DNS nội bộ, network, cổng, TLS và ingress cho service của người dùng | 8 |
@@ -114,4 +114,4 @@ flowchart TD
 | Build thật trên máy local | Cùng 1 snapshot, 10 job cho 10 service, 10 ánh xạ service → digest được registry xác nhận. Trường hợp 1 job lỗi phát 0 lệnh hạ tầng với chính sách mặc định |
 | Phát hành trên môi trường thử | Kiểm tra endpoint thật, DNS nội bộ, readiness, giới hạn quyền và rollback về digest trước. URL mô phỏng không đủ để nghiệm thu mốc này |
 
-Đã hoàn thành [bước 0](baseline.md), [bước 1](contracts.md), [bước 2](discovery.md), [bước 3](build-context.md) và [bước 4](release-groups.md). Tiếp theo là [bước 5 — Lập lịch và build từng service](implementation-plan.md#step-5). Kết quả test cho luồng cũ được ghi riêng tại [Build Service](../build-service/README.md).
+Đã hoàn thành [bước 0](baseline.md), [bước 1](contracts.md), [bước 2](discovery.md), [bước 3](build-context.md), [bước 4](release-groups.md) và [bước 5 cho fixture local](group-builds.md). Tiếp theo là [bước 6 — Tổng hợp kết quả, xử lý lỗi và hủy](implementation-plan.md#step-6). Kết quả test cho luồng cũ được ghi riêng tại [Build Service](../build-service/README.md).

@@ -94,6 +94,10 @@ public class ReleaseStore {
         return find("g.coordinator_id=?", coordinator, true);
     }
 
+    public Optional<ReleaseGroup> lockGroup(UUID id) {
+        return find("g.id=?", id, true);
+    }
+
     public ReleaseGroup byId(UUID id, boolean lock) {
         return find("g.id=?", id, lock).orElseThrow(() -> new ReleaseException(NOT_FOUND, "RELEASE_NOT_FOUND"));
     }

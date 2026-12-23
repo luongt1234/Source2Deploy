@@ -111,6 +111,7 @@ final class OciRegistry {
         String repository = endpoint.getAuthority() + "/" + name;
         URI base = endpoint.resolve("/v2/" + name + "/");
         URI target = base.resolve("manifests/" + tag);
+        if (!context.active()) throw new Failure("BUILD_INTERRUPTED", false);
         String existing = remoteDigest(target);
         if (existing != null) {
             if (context.intent() != null
@@ -157,6 +158,13 @@ final class OciRegistry {
         var intent = context.intent();
         if (!context.active()) throw new Failure("BUILD_INTERRUPTED", false);
         URI uri = base.resolve("manifests/" + tag);
+        // Recheck after uploading layers. Never overwrite a tag observed with a different digest.
+        String existing = remoteDigest(uri);
+        if (existing != null) {
+            if (!digest.equals(existing)) throw new Failure("IMAGE_TAG_CONFLICT", false);
+            return new Image(intent.repository(), tag, digest, intent.size(), "Recovered verified image");
+        }
+        if (!context.active()) throw new Failure("BUILD_INTERRUPTED", false);
         var result = send(uri, "PUT", BodyPublishers.ofByteArray(intent.manifest()), MIME);
         if (!digest.equals(remoteDigest(uri)))
             throw new Failure("IMAGE_VERIFY_FAILED", result.statusCode() < 400);

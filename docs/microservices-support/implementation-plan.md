@@ -2,7 +2,7 @@
 
 [Phân tích vấn đề và sơ đồ](README.md) · [Luồng một ứng dụng hiện tại](../deployment-flow.md) · Nhánh `feat/microservices-support` · Mốc `6e4b4f8`
 
-**Trạng thái** · Đã hoàn thành [bước 0](baseline.md), [bước 1](contracts.md), [bước 2](discovery.md), [bước 3](build-context.md) và [bước 4](release-groups.md). Tiếp theo là [bước 5 — Lập lịch và build từng service](#step-5). Tên API, bảng và trạng thái của các bước sau là dự kiến. Bước 0–7 ưu tiên build thật cho monorepo. Bước 8–9 nghiệm thu runtime trên môi trường thử. Bước 10 mở rộng theo nhu cầu.
+**Trạng thái** · Đã hoàn thành [bước 0](baseline.md), [bước 1](contracts.md), [bước 2](discovery.md), [bước 3](build-context.md), [bước 4](release-groups.md) và [bước 5 cho fixture local](group-builds.md). Tiếp theo là [bước 6 — Tổng hợp kết quả, xử lý lỗi và hủy](#step-6). Tên API, bảng và trạng thái của các bước sau là dự kiến. Bước 0–7 ưu tiên build thật cho monorepo. Bước 8–9 nghiệm thu runtime trên môi trường thử. Bước 10 mở rộng theo nhu cầu.
 
 **Cách làm mỗi bước** · Viết test tái hiện trước, chạy để thấy đúng nguyên nhân thất bại, triển khai phần nhỏ nhất, chạy lại test mới và hồi quy module. Khi thay contract, chạy cả bên gửi lẫn bên nhận. Ghi commit, lệnh, kết quả, số test bỏ qua và phần còn mô phỏng vào PR. Chỉ đánh dấu xong khi có bằng chứng cho tiêu chí đạt.
 
@@ -93,18 +93,21 @@ Xem [cách chọn context, tạo manifest và kiểm tra dependency](build-conte
 
 **Test và tiêu chí đạt** · Migration chạy được trên DB trống và DB có deployment cũ. Hai yêu cầu duyệt đồng thời cho cùng bản chỉ tạo một tập con. Chọn hai trong mười service có một snapshot, hai deployment con, không phát job trước duyệt. Thử sai chủ sở hữu, bản cũ, snapshot hết hạn, hủy trước duyệt và khởi động lại sau khi commit nhưng chưa phát Kafka.
 
-Xem [API, quyền, giao dịch và kiểm tra tích hợp](release-groups.md). Nhóm đã duyệt chờ scheduler ở bước 5. Lệnh hủy job đang chạy được ghi vào outbox, phần xử lý ở worker và tổng hợp trạng thái sẽ đi cùng luồng build nhóm.
+Xem [API, quyền, giao dịch và kiểm tra tích hợp](release-groups.md). Scheduler xử lý nhóm đã duyệt khi có cấu hình cho phép chạy fixture local.
 
 <a id="step-5"></a>
 ## Bước 5 — Lập lịch và build từng service
 
-- [ ] Đặt scheduler trong `deployment-service`. Khóa nhóm khi chọn job, tính số slot còn trống sau khi trừ cả job đã phát và đang chạy. Chỉ phát các job đã có đủ đầu vào. Đặt giới hạn dương theo nhóm và trần theo tài nguyên worker. Ghi trạng thái và outbox cùng transaction.
-- [ ] Dùng lại [BuildQueue](../../build-service/src/main/java/com/source2deploy/buildservice/infrastructure/persistence/BuildQueue.java) và [BuildWorker](../../build-service/src/main/java/com/source2deploy/buildservice/application/service/BuildWorker.java). Mỗi job có workspace riêng, cùng đọc snapshot bất biến. Kiểm tra lease, heartbeat, checksum và deadline trước các thao tác tốn tài nguyên.
-- [ ] Kiểm tra Dockerfile có sẵn với context khác app root. Với cấu hình tự sinh chưa hỗ trợ layout, từ chối sớm kèm hướng dẫn cung cấp Dockerfile. Chỉ mở rộng template khi có test tạo image và gọi được ứng dụng.
-- [ ] Đặt repository theo `<prefix>/<projectId>/<serviceKey>`, tag theo commit và job. Kiểm tra tên sau chuẩn hóa để tránh xung đột. Xác minh digest sau push, lưu cùng job và phiên bản manifest. Chỉ dùng kết quả build chính để chuyển bước. `ImagePushedEvent` phục vụ audit.
-- [ ] Trong giai đoạn local chỉ dùng fixture đã kiểm soát. Trước khi nhận source chưa tin cậy, cô lập builder, giới hạn CPU, RAM, disk, thời gian và egress. Không cấp Docker socket, secret runtime hoặc quyền deploy cho mã trong build.
+- [x] Đặt scheduler trong `deployment-service`. Khóa nhóm khi chọn job, tính số slot còn trống sau khi trừ cả job đã phát và đang chạy. Chỉ phát các job đã có đủ đầu vào. Đặt giới hạn dương theo nhóm và trần theo tài nguyên worker. Ghi trạng thái và outbox cùng transaction.
+- [x] Dùng lại [BuildQueue](../../build-service/src/main/java/com/source2deploy/buildservice/infrastructure/persistence/BuildQueue.java) và [BuildWorker](../../build-service/src/main/java/com/source2deploy/buildservice/application/service/BuildWorker.java). Mỗi job có workspace riêng, cùng đọc snapshot bất biến. Kiểm tra lease, heartbeat, checksum và deadline trước các thao tác tốn tài nguyên.
+- [x] Kiểm tra Dockerfile có sẵn với context khác app root. Với cấu hình tự sinh chưa hỗ trợ layout, từ chối sớm kèm hướng dẫn cung cấp Dockerfile. Chỉ mở rộng template khi có test tạo image và gọi được ứng dụng.
+- [x] Đặt repository theo `<prefix>/<projectId>/<serviceKey>`, tag theo commit và job. Kiểm tra tên sau chuẩn hóa để tránh xung đột. Xác minh digest sau push, lưu cùng job và phiên bản manifest. Chỉ dùng kết quả build chính để chuyển bước. `ImagePushedEvent` phục vụ audit.
+- [x] Trong giai đoạn local chỉ dùng fixture đã kiểm soát. Không cấp Docker socket, secret runtime hoặc quyền deploy cho mã trong build.
+- [ ] Điều kiện trước khi nhận source chưa tin cậy ngoài phạm vi local gồm cô lập builder, giới hạn CPU, RAM, disk, thời gian và egress.
 
 **Test và tiêu chí đạt** · Với ba job độc lập và giới hạn hai, chỉ phát hai job đầu. Một job xong mới mở slot tiếp theo. Thử hai scheduler tranh slot, worker mất lease, checksum sai, timeout, push xong mất kết nối, tag xung đột, digest không khớp và đường dẫn ngoài snapshot. Không có job nào ghi đè kết quả service khác.
+
+Xem [cấu hình, thuật toán cấp slot và kiểm tra digest](group-builds.md). Nhóm dừng tại kết quả build. Bước 6 bổ sung inbox, tổng hợp chi tiết, giám sát và điều kiện cấp hạ tầng.
 
 <a id="step-6"></a>
 ## Bước 6 — Tổng hợp kết quả, xử lý lỗi và hủy

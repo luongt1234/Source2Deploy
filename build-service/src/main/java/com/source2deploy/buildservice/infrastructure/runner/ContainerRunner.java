@@ -2,6 +2,7 @@ package com.source2deploy.buildservice.infrastructure.runner;
 
 import com.source2deploy.buildservice.application.port.output.BuildRunner;
 import com.source2deploy.event.build.BuildRequestedEvent;
+import com.source2deploy.event.build.BuildGroupRef;
 
 import org.springframework.util.FileSystemUtils;
 
@@ -37,24 +38,28 @@ public final class ContainerRunner implements BuildRunner {
     public Image run(BuildRequestedEvent request, Context context) {
         Path dir = null;
         try {
+            context.checkpoint();
+            var group = request.group();
+            String repository = group == null ? prefix + "/" + request.projectId()
+                    : group.repository(prefix, request.projectId());
+            String tag = group == null ? "job-" + request.buildJobId()
+                    : BuildGroupRef.tag(request.commitHash(), request.buildJobId());
             dir = Files.createTempDirectory("s2d-build-");
             Files.writeString(dir.resolve(".s2d-job"), request.buildJobId().toString());
             Path tar = dir.resolve("image.tar");
             String logs = "Resumed registry publication";
             if (context.intent() == null) {
                 context.log("FETCHING_SNAPSHOT");
+                context.checkpoint();
                 reader.fetch(request, dir, context::active);
                 var recipe = DockerRecipe.prepare(request, dir);
                 context.log("BUILDING_IMAGE");
+                context.checkpoint();
                 logs = build(recipe, tar, context);
             }
             context.log("PUBLISHING_IMAGE");
-            return registry.publish(
-                    tar,
-                    prefix + "/" + request.projectId(),
-                    "job-" + request.buildJobId(),
-                    context,
-                    logs);
+            context.checkpoint();
+            return registry.publish(tar, repository, tag, context, logs);
         } catch (IOException ex) {
             throw new Failure("BUILD_IO_ERROR", true);
         } catch (InterruptedException ex) {

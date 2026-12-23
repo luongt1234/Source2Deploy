@@ -24,6 +24,12 @@ public final class BuildValidation {
                 || !relative(plan.buildContext())
                 || plan.targetPort() < 1
                 || plan.targetPort() > 65535) return "BUILD_PLAN_INVALID";
+        if (!plan.buildContext().equals(plan.appRoot())) {
+            if (plan.mode() != BuildPlanMode.EXISTING_DOCKERFILE)
+                return "GENERATED_CONTEXT_REQUIRES_DOCKERFILE";
+            if (!plan.buildContext().equals(".") && !plan.appRoot().startsWith(plan.buildContext() + "/"))
+                return "BUILD_CONTEXT_INVALID";
+        }
         if (plan.mode() == BuildPlanMode.EXISTING_DOCKERFILE) {
             return relative(plan.dockerfilePath()) && plan.buildConfiguration() == null
                     ? null

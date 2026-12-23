@@ -49,6 +49,8 @@ import java.util.zip.GZIPOutputStream;
             "STORAGE_S3_BUCKET=snapshots"
         })
 class BuildPipelineIT {
+    static final UUID GROUP_PROJECT = UUID.randomUUID();
+    static final String PIN = GROUP_PROJECT + "@" + "a".repeat(40);
     @Container
     static final PostgreSQLContainer<?> pg = new PostgreSQLContainer<>("postgres:16-alpine");
 
@@ -85,6 +87,8 @@ class BuildPipelineIT {
         r.add("spring.datasource.password", pg::getPassword);
         r.add("spring.kafka.bootstrap-servers", broker::getBootstrapServers);
         r.add("STORAGE_S3_ENDPOINT", () -> "http://localhost:" + minio.getMappedPort(9000));
+        r.add("RELEASE_BUILD_TRUSTED_SOURCE", () -> PIN);
+        r.add("BUILD_WORKER_CONCURRENCY", () -> "2");
         r.add("BUILD_REGISTRY", () -> "http://localhost:" + registry.getMappedPort(5000));
     }
 
@@ -355,6 +359,8 @@ class BuildPipelineIT {
                 env.put("STORAGE_S3_SECRET_KEY", "buildtest123");
                 env.put("STORAGE_S3_BUCKET", "snapshots");
                 env.put("BUILD_REGISTRY", "http://localhost:" + registry.getMappedPort(5000));
+                env.put("RELEASE_BUILD_TRUSTED_SOURCE", PIN);
+                env.put("RELEASE_BUILD_CAPACITY", "3");
                 env.put("DEPLOYMENT_OUTBOX_POLL_MS", "200");
                 env.put("SOURCE_OUTBOX_POLL_MS", "200");
                 processes.add(proc.start());
@@ -506,6 +512,7 @@ class BuildPipelineIT {
     }
 
     private void verifyReleaseGroup(HttpClient client, String host) throws Exception {
+        UUID project = GROUP_PROJECT;
         String repo = "https://github.com/example/fixture.git";
         String url = host + "/api/v1/release-groups";
         db.update("insert into it_deployment.release_project_grants values (?, 'dev', 'fixture', ?)", project, repo);
@@ -529,7 +536,7 @@ class BuildPipelineIT {
         assertEquals(0, db.queryForObject("select count(*) from build_jobs where deployment_id=?", Integer.class, coordinator));
         assertEquals(1, db.queryForObject("select count(*) from it_source.sources where deployment_id=?", Integer.class, coordinator));
         String approval = """
-                {"manifestVersion":1,"selectedServices":["app-1","app-2"],
+                {"manifestVersion":1,"selectedServices":["app-1","app-2","app-3"],
                  "failurePolicy":"ALL_OR_NOTHING","maxParallelBuilds":2}
                 """;
         var approve = groupRequest(url + "/" + group + "/approve", "approve-group", approval);
@@ -537,12 +544,56 @@ class BuildPipelineIT {
         assertEquals(202, accepted.statusCode(), accepted.body());
         assertEquals(json.readTree(accepted.body()).required("data"),
                 json.readTree(client.send(approve, HttpResponse.BodyHandlers.ofString()).body()).required("data"));
-        assertEquals(2, db.queryForObject("""
+        assertEquals(3, db.queryForObject("""
                 select count(*) from it_deployment.deployments d join it_source.sources s
                 on d.source_snapshot_id=s.id and d.archive_checksum=s.archive_checksum
                 where d.release_group_id=? and d.service_key is not null and s.deployment_id=?
                 """, Integer.class, group, coordinator));
-        System.out.println("Workflow release-group: 10 plans, 1 snapshot, 2 approved services");
+        await().atMost(Duration.ofSeconds(150)).until(() -> db.queryForObject(
+                "select status from it_deployment.release_groups where id=?", String.class, group)
+                .matches("BUILD_SUCCEEDED|BUILD_FAILED|FAILED"));
+        var built = json.readTree(client.send(get, HttpResponse.BodyHandlers.ofString()).body()).required("data");
+        assertEquals("BUILD_SUCCEEDED", built.path("status").asText(), built.path("children").toString());
+        var jobs = db.queryForList("""
+                select d.service_key,d.image_repository,d.image_tag,d.image_digest,j.id,
+                       j.started_at,j.finished_at,a.created_at from it_deployment.deployments d
+                join it_deployment.release_build_attempts a on a.job_id=d.build_job_id
+                join build_jobs j on j.id=a.job_id and j.image_digest=a.image_digest
+                where d.release_group_id=? and d.image_digest=a.image_digest and a.manifest_version=1
+                order by d.service_key
+                """, group);
+        assertEquals(3, jobs.size());
+        var first = jobs.get(0);
+        var second = jobs.get(1);
+        var start1 = (java.sql.Timestamp) first.get("started_at");
+        var start2 = (java.sql.Timestamp) second.get("started_at");
+        var end1 = (java.sql.Timestamp) first.get("finished_at");
+        var end2 = (java.sql.Timestamp) second.get("finished_at");
+        assertTrue(start1.before(end2) && start2.before(end1), "First two builds must overlap");
+        var third = (java.sql.Timestamp) jobs.get(2).get("created_at");
+        assertFalse(third.before(end1) && third.before(end2), "Third command reserved too early");
+        var digests = new java.util.HashSet<String>();
+        for (var row : jobs) {
+            String repository = "localhost:" + registry.getMappedPort(5000) + "/source2deploy/" + project
+                    + "/" + row.get("service_key");
+            assertEquals(repository, row.get("image_repository"));
+            String tag = "sha-aaaaaaaaaaaa-job-" + row.get("id");
+            assertEquals(tag, row.get("image_tag"));
+            String manifest = "http://" + repository.replace("/source2deploy/", "/v2/source2deploy/") + "/manifests/" + tag;
+            var verified = client.send(HttpRequest.newBuilder(URI.create(manifest))
+                    .header("Accept", "application/vnd.oci.image.manifest.v1+json").build(),
+                    HttpResponse.BodyHandlers.ofByteArray());
+            assertEquals(200, verified.statusCode());
+            String digest = "sha256:" + HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(verified.body()));
+            assertEquals(row.get("image_digest"), digest);
+            assertTrue(digests.add(digest));
+        }
+        assertEquals(0, db.queryForObject("""
+                select count(*) from it_deployment.deployment_outbox_events o
+                join it_deployment.deployments d on d.id=o.deployment_id
+                where d.release_group_id=? and o.topic='infrastructure.events'
+                """, Integer.class, group));
+        System.out.println("Workflow release-group: 10 plans, 1 snapshot, 3 verified digests, concurrency 2");
     }
 
     private static HttpRequest groupRequest(String path, String key, String body) {

@@ -102,16 +102,18 @@ VALUES (?,?,?,'QUEUED',?,?::jsonb,?,?) ON CONFLICT DO NOTHING
     @Transactional
     public void cancel(BuildCancelRequestedEvent request) {
         db.update(
-                "INSERT INTO build_cancellations VALUES (?,?,?) ON CONFLICT DO NOTHING",
+                "INSERT INTO build_cancellations(job_id,deployment_id,stage_id,group_ref) VALUES (?,?,?,?::jsonb) ON CONFLICT DO NOTHING",
                 request.buildJobId(),
                 request.deploymentId(),
-                request.stageExecutionId());
+                request.stageExecutionId(), encode(request.group()));
         db.update(
                 "UPDATE build_jobs SET available_at=now() WHERE id=? AND status='QUEUED' AND"
-                        + " deployment_id=? AND stage_execution_id=?",
+                        + " deployment_id=? AND stage_execution_id=?"
+                        + " AND coalesce(command->'group','null'::jsonb)=?::jsonb",
                 request.buildJobId(),
                 request.deploymentId(),
-                request.stageExecutionId());
+                request.stageExecutionId(),
+                encode(request.group()));
     }
 
     public Claim claim(String mode) {
@@ -162,7 +164,8 @@ FROM next WHERE j.id=next.id RETURNING j.*
                         UPDATE build_jobs j SET lease_until=now()+?*interval '1 second'
                         WHERE id=? AND claim_token=? AND lease_until>now() AND deadline_at>now()
                         AND NOT EXISTS (SELECT 1 FROM build_cancellations c WHERE c.job_id=j.id
-                           AND c.deployment_id=j.deployment_id AND c.stage_id=j.stage_execution_id)
+                           AND c.deployment_id=j.deployment_id AND c.stage_id=j.stage_execution_id
+                           AND c.group_ref=coalesce(j.command->'group','null'::jsonb))
                         """,
                         lease,
                         claim.id(),
@@ -219,12 +222,12 @@ AND lease_until>now() FOR UPDATE
                 Boolean.TRUE.equals(
                         db.queryForObject(
                                 """
-SELECT EXISTS(SELECT 1 FROM build_cancellations WHERE job_id=? AND deployment_id=? AND stage_id=?)
+SELECT EXISTS(SELECT 1 FROM build_cancellations WHERE job_id=? AND deployment_id=? AND stage_id=? AND group_ref=?::jsonb)
 """,
                                 Boolean.class,
                                 id,
                                 cmd.deploymentId(),
-                                cmd.stageExecutionId()));
+                                cmd.stageExecutionId(), encode(cmd.group())));
         if (cancelled) error = "BUILD_CANCELLED";
         else if (!now.isBefore(claim.deadline())) error = "BUILD_TIMEOUT";
         else if (retry && now.plusSeconds(1).isBefore(claim.deadline())) {

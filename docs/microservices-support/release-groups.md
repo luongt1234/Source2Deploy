@@ -2,7 +2,7 @@
 
 Một lần gọi `POST /api/v1/release-groups` tạo nhóm và một deployment điều phối. Source lấy đúng một snapshot cho nhóm. Analyzer đề xuất các service có thể build từ snapshot đó. Sau khi duyệt, mỗi service đã chọn có một deployment con ở trạng thái `PENDING`.
 
-**Điểm dừng hiện tại** · Nhóm chuyển sang `APPROVED`, outbox ghi sự kiện duyệt. [Bước 5](implementation-plan.md#step-5) sẽ quyết định khi nào phát lệnh build. API triển khai đơn vẫn chạy độc lập.
+**Điểm dừng hiện tại** · Nhóm chuyển sang `APPROVED`, outbox ghi sự kiện duyệt. [Scheduler bước 5](group-builds.md) phát job khi đã bật build local cho đúng project và commit. API triển khai đơn vẫn chạy độc lập.
 
 ## Luồng thực thi
 
@@ -87,7 +87,7 @@ Khi nhóm ở `AWAITING_APPROVAL`, đọc `data.proposal.draft.manifestVersion`,
 - [ReleasePolicy](../../deployment-service/src/main/java/com/source2deploy/deploymentservice/domain/model/ReleasePolicy.java) cho phép chỉnh `visibility`, `readiness` và `readyAfter` của service được chọn. Đường dẫn, lệnh build và source được cố định theo kết quả phân tích. Muốn đổi chúng cần tạo nhóm mới. Chưa có API cấp secret.
 - Lựa chọn phải có ít nhất một service, không trùng, đủ dependency bắt buộc sau chỉnh sửa và không có chu trình. Đường dẫn phải chuẩn hóa trong snapshot. Yêu cầu không hợp lệ trả 400, thiếu quyền trả 403, sai phiên bản, sai trạng thái hoặc snapshot hết hạn trả 409.
 - Hạn retry trùng `expiresAt` của source, mặc định 24 giờ từ khi lưu archive, cấu hình qua `SOURCE_ARTIFACT_TTL_HOURS`. Triển khai phiên bản source có trường này trước khi bật nhóm. Snapshot thiếu hạn dùng hoặc hết hạn khi nhận kết quả sẽ làm nhóm thất bại. Duyệt và retry kiểm tra lại hạn.
-- Hủy và retry dùng POST không có body. Retry chỉ áp dụng cho nhóm `FAILED` có bản duyệt và service đã chọn bị lỗi, chưa có digest. Job cũ được giữ trong `release_build_attempts`. Trường hợp đang build, nhóm dừng ở `CANCEL_REQUESTED` để chờ kết quả từ worker của bước 5.
+- Hủy và retry dùng POST không có body. Retry chỉ áp dụng cho nhóm `BUILD_FAILED` hoặc `FAILED` có bản duyệt và service đã chọn bị lỗi, chưa có digest. Job cũ được giữ trong `release_build_attempts`. Trường hợp đang build, nhóm dừng ở `CANCEL_REQUESTED` để chờ kết quả từ worker của bước 5.
 
 ## Giao dịch và khôi phục
 
@@ -110,5 +110,5 @@ mvn -B -ntp -pl build-service -am test "-Dtest=BuildPipelineIT" "-Dsurefire.fail
 ```
 
 - [ReleaseMigrationTest](../../deployment-service/src/test/java/com/source2deploy/deploymentservice/ReleaseMigrationTest.java) nâng DB V5 có deployment cũ. [ReleaseGroupIntegrationTest](../../deployment-service/src/test/java/com/source2deploy/deploymentservice/ReleaseGroupIntegrationTest.java) khởi tạo DB trống và kiểm tra tranh chấp duyệt, phát lại outbox với relay mới, quyền, phiên bản, thiếu dependency, snapshot hết hạn, timeout, hủy và retry.
-- [GatewayServiceApplicationTests](../../gateway-service/src/test/java/com/source2deploy/gateway/GatewayServiceApplicationTests.java) dùng gateway thật với upstream thử. [BuildPipelineIT](../../build-service/src/test/java/com/source2deploy/buildservice/BuildPipelineIT.java) gửi HTTP trực tiếp tới deployment với header gateway thử, dùng PostgreSQL, Kafka và MinIO thật trong Testcontainers. Phần checkout Git dùng [fixture](../../source-service/src/test/java/com/source2deploy/fixtures/PipelineSource.java). Kết quả nhóm gồm 10 plan, 1 snapshot, 0 job trước duyệt và 2 deployment con sau duyệt.
-- Trạng thái job đang chạy và job lỗi trong test hủy, retry được dựng trong DB. Chưa chạy scheduler hay worker cho nhóm, chưa triển khai workload thật.
+- [GatewayServiceApplicationTests](../../gateway-service/src/test/java/com/source2deploy/gateway/GatewayServiceApplicationTests.java) dùng gateway thật với upstream thử. [BuildPipelineIT](../../build-service/src/test/java/com/source2deploy/buildservice/BuildPipelineIT.java) gửi HTTP trực tiếp tới deployment với header gateway thử, dùng PostgreSQL, Kafka và MinIO thật trong Testcontainers. Phần checkout Git dùng [fixture](../../source-service/src/test/java/com/source2deploy/fixtures/PipelineSource.java). Kết quả nhóm gồm 10 plan, 1 snapshot, 0 job trước duyệt và 2 deployment con sau duyệt ở bước 4. Từ [bước 5](group-builds.md), bài tích hợp chọn 3 service để kiểm tra hai slot.
+- Trạng thái job đang chạy và job lỗi trong test hủy, retry được dựng trong DB. Chưa triển khai workload thật.

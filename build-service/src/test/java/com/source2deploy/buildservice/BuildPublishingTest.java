@@ -129,11 +129,59 @@ class BuildPublishingTest {
                 "SELECT count(*) FROM build_rejections WHERE reason='WRONG_BUILD_TOPIC'", Integer.class));
     }
 
+    @Test
+    void groupListenerRequiresConsistentEnvelopeAndFencesCancellationByGroup() {
+        var cmd = groupedRequest();
+        var group = cmd.group();
+        var listener = new BuildRequestedConsumer(queue, runner, json);
+        listener.handleGroupCommand(DomainEvent.of("BuildRequestedEvent", deployment, deployment, request()));
+        listener.handleGroupCommand(DomainEvent.of("BuildRequestedEvent", deployment, UUID.randomUUID(), cmd));
+        assertEquals(0, count("build_jobs"));
+        assertEquals(2, count("build_rejections"));
+        var other = new BuildGroupRef(UUID.randomUUID(), "api", 2, group.sourceSnapshotId());
+        listener.handleGroupCommand(DomainEvent.of("BuildCancelRequestedEvent", deployment, other.releaseGroupId(),
+                new BuildCancelRequestedEvent(id, deployment, stage, other)));
+        var event = DomainEvent.of("BuildRequestedEvent", deployment, group.releaseGroupId(), cmd);
+        listener.handleGroupCommand(event);
+        listener.handleGroupCommand(event);
+        assertEquals(1, count("build_jobs"));
+        var claim = queue.claim(runner.mode());
+        assertTrue(queue.renew(claim));
+        listener.handleGroupCommand(DomainEvent.of("BuildCancelRequestedEvent", deployment, group.releaseGroupId(),
+                new BuildCancelRequestedEvent(id, deployment, stage, group)));
+        assertFalse(queue.renew(claim));
+        queue.finish(claim, null, "BUILD_INTERRUPTED", false);
+        assertEquals("CANCELLED", status());
+    }
+
+    @Test
+    void untrustedGroupCanNeverUseTheSimulatorAsProofOfBuild() {
+        submit(groupedRequest());
+        work();
+        assertEquals("FAILED", status());
+        assertEquals(0, count("container_images"));
+        assertEquals("GROUP_BUILD_NOT_TRUSTED", db.queryForObject("select error_code from build_jobs", String.class));
+    }
+
+    @Test
+    void groupedImagesUseCanonicalServiceKeyAndUniqueJobTag() {
+        var cmd = groupedRequest();
+        assertEquals("test/" + project + "/api", cmd.group().repository("test", project));
+        assertEquals("sha-aaaaaaaaaaaa-job-" + id, BuildGroupRef.tag(cmd.commitHash(), id));
+        assertNotEquals(BuildGroupRef.tag(cmd.commitHash(), id), BuildGroupRef.tag(cmd.commitHash(), UUID.randomUUID()));
+        for (String invalid : java.util.List.of("Api", "a--b", "a/b", "a b")) {
+            assertThrows(IllegalArgumentException.class,
+                    () -> new BuildGroupRef(UUID.randomUUID(), invalid, 1, cmd.sourceSnapshotId()));
+        }
+        assertTrue(BuildGroupRef.trusted(project + "@" + cmd.commitHash(), project, cmd.commitHash()));
+        assertFalse(BuildGroupRef.trusted(project + "@" + cmd.commitHash(), project, "b".repeat(40)));
+    }
+
     @ParameterizedTest
     @ValueSource(booleans = {true, false})
     void groupResultsRetainAttemptAndNeverReachLegacyTopics(boolean success) throws Exception {
         var cmd = groupedRequest();
-        // Exercise storage and outbox directly. There is no live group command listener yet.
+        // Exercise durable storage and outbox independently from Kafka.
         submit(cmd);
         submit(cmd);
         var claim = queue.claim(runner.mode());

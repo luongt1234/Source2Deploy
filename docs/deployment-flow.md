@@ -86,7 +86,7 @@ sequenceDiagram
 
 Kafka chuyển **tham chiếu đến snapshot** qua `storagePath`. Analyzer đọc nội dung từ kho lưu trữ. Với build thật, analyzer và build cùng kiểm tra checksum của archive. Build worker tạo image, push vào registry và xác minh digest. Bộ điều phối gửi URI gắn digest sang deploy-service.
 
-Tại bước `ANALYZING`, analyzer [phân loại thành phần](microservices-support/discovery.md) trước khi chọn ứng dụng. POM tổng hợp, thư viện, test, migration và công cụ không nhận BuildPlan. Nếu có nhiều ứng dụng hoặc bằng chứng mâu thuẫn, luồng một ứng dụng dừng ở `AMBIGUOUS_PROJECT` trước khi tạo job. Với ứng dụng đã chọn, analyzer [xác định context](microservices-support/build-context.md) riêng với thư mục ứng dụng. Ví dụ `build-service` dùng Dockerfile trong thư mục service và context ở gốc snapshot. Luồng [release group](microservices-support/release-groups.md) dùng API riêng để lưu bản nháp và duyệt nhiều service từ cùng snapshot. Mỗi service được chọn có một deployment con chờ lập lịch.
+Tại bước `ANALYZING`, analyzer [phân loại thành phần](microservices-support/discovery.md) trước khi chọn ứng dụng. POM tổng hợp, thư viện, test, migration và công cụ không nhận BuildPlan. Nếu có nhiều ứng dụng hoặc bằng chứng mâu thuẫn, luồng một ứng dụng dừng ở `AMBIGUOUS_PROJECT` trước khi tạo job. Với ứng dụng đã chọn, analyzer [xác định context](microservices-support/build-context.md) riêng với thư mục ứng dụng. Ví dụ `build-service` dùng Dockerfile trong thư mục service và context ở gốc snapshot. Luồng [release group](microservices-support/release-groups.md) dùng API riêng để lưu bản nháp và duyệt nhiều service từ cùng snapshot. Mỗi service được chọn có một deployment con. [Scheduler build nhóm](microservices-support/group-builds.md) cấp job cho fixture local được phép, giữ slot đến khi nhận kết quả chính hoặc hết hạn và chưa phát lệnh hạ tầng.
 
 Xem [cách vận hành và kiểm thử build-service](build-service/README.md) để theo dõi cách xử lý snapshot, BuildPlan, image và sự kiện khi gửi lại lệnh.
 
@@ -97,6 +97,8 @@ Xem [cách vận hành và kiểm thử build-service](build-service/README.md) 
 | `source.events` | `SourceFetchRequestedEvent` | `SourceFetchedEvent` | `SourceFetchFailedEvent` |
 | `manifest.analysis.events` | `ManifestAnalysisRequestedEvent` | `ManifestProposedEvent` | `ManifestAnalysisFailedEvent` |
 | `analysis.events` | `AnalysisRequestedEvent` | `AnalysisCompletedEvent` | `AnalysisFailedEvent` |
+| `group.build.events` | `BuildRequestedEvent`, `BuildCancelRequestedEvent` | `BuildCompletedEvent` | `BuildFailedEvent` |
+| `group.registry.events` | Audit image của nhóm | `ImagePushedEvent` | Không chuyển trạng thái |
 | `build.events` | `BuildRequestedEvent` | `BuildCompletedEvent` | `BuildFailedEvent` |
 | `infrastructure.events` | `InfrastructureRequestedEvent` | `InfrastructureReadyEvent` | `InfrastructureFailedEvent` |
 | `deploy.events` | `ApplicationDeployRequestedEvent` | `ReleaseCompletedEvent` | `ReleaseFailedEvent` |

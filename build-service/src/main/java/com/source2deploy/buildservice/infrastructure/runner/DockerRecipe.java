@@ -14,16 +14,20 @@ record DockerRecipe(Path context, Path dockerfile) {
         Path repo = workspace.resolve("repo");
         var plan = cmd.buildPlan();
         Path context = plan == null ? repo : repo.resolve(plan.buildContext()).normalize();
+        Path app = plan == null ? repo : repo.resolve(plan.appRoot()).normalize();
         if (!context.startsWith(repo)
                 || !Files.isDirectory(context)
-                || (plan != null && !Files.isDirectory(repo.resolve(plan.appRoot())))) {
+                || !app.startsWith(context) || !Files.isDirectory(app)
+                || !app.toRealPath().startsWith(repo.toRealPath())
+                || !context.toRealPath().startsWith(repo.toRealPath())) {
             throw new Failure("BUILD_CONTEXT_INVALID", false);
         }
         if (plan == null || plan.mode() == BuildPlanMode.EXISTING_DOCKERFILE) {
             Path file =
                     repo.resolve(plan == null ? cmd.dockerfilePath() : plan.dockerfilePath())
                             .normalize();
-            if (!file.startsWith(repo) || !Files.isRegularFile(file))
+            if (!file.startsWith(repo) || !Files.isRegularFile(file)
+                    || !file.toRealPath().startsWith(repo.toRealPath()))
                 throw new Failure("DOCKERFILE_MISSING", false);
             return new DockerRecipe(context, file);
         }

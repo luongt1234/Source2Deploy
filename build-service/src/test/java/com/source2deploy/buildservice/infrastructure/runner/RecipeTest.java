@@ -75,6 +75,23 @@ class RecipeTest {
     }
 
     @Test
+    void reactorContextAndGeneratedRecipesHaveDifferentRequirements() throws Exception {
+        var api = Files.createDirectories(dir.resolve("repo/api"));
+        Files.writeString(api.resolve("Dockerfile"), "FROM alpine\nCOPY common /common");
+        var plan = BuildPlanDto.existingDockerfile(snapshot, "api", ".", "api/Dockerfile", 80);
+        var recipe = DockerRecipe.prepare(request(plan), dir);
+        assertEquals(dir.resolve("repo"), recipe.context());
+        assertEquals(api.resolve("Dockerfile"), recipe.dockerfile());
+        var cfg = new BuildConfigurationDto("node:22-alpine", "npm ci", "npm start", 80, Map.of());
+        assertEquals("GENERATED_CONTEXT_REQUIRES_DOCKERFILE",
+                BuildValidation.error(request(BuildPlanDto.generatedConfig(snapshot, "api", ".", cfg, 80)), true));
+        assertNotNull(BuildValidation.error(request(BuildPlanDto.existingDockerfile(
+                snapshot, "api", "other", "api/Dockerfile", 80)), true));
+        assertThrows(Failure.class, () -> DockerRecipe.prepare(request(BuildPlanDto.existingDockerfile(
+                snapshot, "../outside", ".", "api/Dockerfile", 80)), dir));
+    }
+
+    @Test
     void rejectsUnknownTemplateAndMissingLock() throws Exception {
         Files.createDirectories(dir.resolve("repo"));
         for (String image : List.of("node:22-alpine", "node:22-alpine\nCOPY . /")) {

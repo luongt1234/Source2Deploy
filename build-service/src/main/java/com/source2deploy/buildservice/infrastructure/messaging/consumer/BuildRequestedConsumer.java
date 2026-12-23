@@ -25,6 +25,15 @@ public class BuildRequestedConsumer {
 
     @KafkaListener(topics = KafkaTopics.BUILD_EVENTS, groupId = "build-service-group")
     public void handleBuildRequested(DomainEvent<?> event) {
+        consume(event, false);
+    }
+
+    @KafkaListener(topics = KafkaTopics.GROUP_BUILD_EVENTS, groupId = "build-service-group")
+    public void handleGroupCommand(DomainEvent<?> event) {
+        consume(event, true);
+    }
+
+    private void consume(DomainEvent<?> event, boolean grouped) {
         if (event == null
                 || !("BuildRequestedEvent".equals(event.eventType())
                         || "BuildCancelRequestedEvent".equals(event.eventType()))) return;
@@ -36,7 +45,9 @@ public class BuildRequestedConsumer {
             if ("BuildRequestedEvent".equals(event.eventType())) {
                 var request = mapper.convertValue(event.payload(), BuildRequestedEvent.class);
                 if (request == null) throw new IllegalArgumentException();
-                if (request.group() != null) {
+                if (grouped != (request.group() != null) || grouped &&
+                        (!request.group().releaseGroupId().equals(event.correlationId())
+                                || !request.deploymentId().equals(event.aggregateId()))) {
                     queue.reject(event.eventId(), request.buildJobId(), "WRONG_BUILD_TOPIC");
                     return;
                 }
@@ -47,13 +58,15 @@ public class BuildRequestedConsumer {
                         || cancel.buildJobId() == null
                         || cancel.deploymentId() == null
                         || cancel.stageExecutionId() == null) throw new IllegalArgumentException();
-                if (cancel.group() != null) {
+                if (grouped != (cancel.group() != null) || grouped &&
+                        (!cancel.group().releaseGroupId().equals(event.correlationId())
+                                || !cancel.deploymentId().equals(event.aggregateId()))) {
                     queue.reject(event.eventId(), cancel.buildJobId(), "WRONG_BUILD_TOPIC");
                     return;
                 }
                 queue.cancel(cancel);
             }
-        } catch (IllegalArgumentException invalid) {
+        } catch (IllegalArgumentException | NullPointerException invalid) {
             queue.reject(event.eventId(), null, "MALFORMED_COMMAND");
         }
     }

@@ -12,7 +12,7 @@ public record ReleaseGroup(UUID id, UUID coordinatorId, Status status, UUID stag
                            UUID analysisCommandId, Long manifestVersion, Instant snapshotExpiresAt,
                            String errorCode, UUID projectId, String owner, String environment, String repositoryUrl,
                            String branch, String commitHash, String storagePath, String checksum, Long size) {
-    public enum Status { FETCHING_SOURCE, ANALYZING, AWAITING_APPROVAL, APPROVED, BUILDING,
+    public enum Status { FETCHING_SOURCE, ANALYZING, AWAITING_APPROVAL, APPROVED, BUILDING, BUILD_SUCCEEDED, BUILD_FAILED,
                          CANCEL_REQUESTED, CANCELLED, FAILED, COMPLETED }
 
     public ManifestSource source() {

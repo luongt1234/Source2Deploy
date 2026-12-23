@@ -25,11 +25,13 @@ public class PipelineSource {
             try {
                 Files.createDirectories(dir);
                 if ("release-group".equals(branch)) {
+                    Files.writeString(dir.resolve("common.txt"), "shared by each build");
                     var compose = new StringBuilder("services:\n");
                     for (int i = 1; i <= 10; i++) {
                         String key = "app-" + i;
                         Files.writeString(Files.createDirectories(dir.resolve(key)).resolve("Dockerfile"),
-                                "FROM alpine\nEXPOSE 8080\n");
+                                "FROM alpine\nCOPY common.txt /common.txt\nLABEL app=" + key
+                                        + "\nRUN sleep 2\nEXPOSE 8080\n");
                         compose.append("  ").append(key).append(":\n    build: {context: ., dockerfile: ")
                                 .append(key).append("/Dockerfile}\n");
                     }
