@@ -1,14 +1,14 @@
 # Triển khai nhiều service từ một repository
 
-**Trạng thái** · Phân tích ban đầu tại `6e4b4f8` ngày 22/12/2026. Nhánh `feat/microservices-support` đã có [bộ mẫu](baseline.md), [hợp đồng dữ liệu](contracts.md) và [phân loại thành phần](discovery.md). Xem [kế hoạch triển khai và kiểm thử](implementation-plan.md) và [luồng đang chạy](../deployment-flow.md).
+**Trạng thái** · Phân tích ban đầu tại `6e4b4f8` ngày 22/12/2026. Nhánh `feat/microservices-support` đã có [bộ mẫu](baseline.md), [hợp đồng dữ liệu](contracts.md), [phân loại thành phần](discovery.md) và [lập kế hoạch build](build-context.md). Xem [kế hoạch triển khai và kiểm thử](implementation-plan.md) và [luồng đang chạy](../deployment-flow.md).
 
 Source2Deploy gồm nhiều microservice, nhưng mỗi lần deploy của người dùng hiện chỉ chọn được một ứng dụng. Với monorepo có nhiều ứng dụng, pipeline có thể dừng trước khi tạo job đầu tiên. Nếu bỏ kiểm tra này, bộ điều phối vẫn chỉ nhận kết quả của một job và sẽ yêu cầu hạ tầng ngay khi job đó hoàn thành.
 
 **Mục tiêu đầu tiên** là dùng chính Source2Deploy làm đầu vào. Từ một snapshot, hệ thống phải phân biệt 10 service với 3 thư viện, cho phép chọn tập con, build từng service và đối chiếu từng digest với registry. Một nhóm chỉ được chuyển sang triển khai khi đạt chính sách phát hành. Việc xác nhận ứng dụng hoạt động trên môi trường đích có tiêu chí riêng.
 
-## 1. Nhận diện trước và sau bước 2
+## 1. Kết quả phân tích monorepo
 
-**Kết quả mới ngày 23/12/2026** · Trên bản xuất Git `ba92ab6` và cây mã hiện tại, analyzer phân loại đúng 10 ứng dụng, 3 thư viện và 1 POM tổng hợp. Luồng một ứng dụng trả `AMBIGUOUS_PROJECT` với đúng 10 ứng viên. Chọn riêng thư viện trả `UNSUPPORTED_STACK`. [Bước 2](discovery.md) chưa thay đổi cách chọn build context.
+**Kết quả mới ngày 23/12/2026** · Trên bản xuất Git `ba92ab6` và cây mã hiện tại, analyzer phân loại đúng 10 ứng dụng, 3 thư viện và 1 POM tổng hợp. Luồng một ứng dụng trả `AMBIGUOUS_PROJECT` với đúng 10 ứng viên. Chọn riêng thư viện trả `UNSUPPORTED_STACK`. [Bước 3](build-context.md) đã tạo 10 plan khớp Compose và tách các module nguồn khỏi điều kiện chờ giữa service.
 
 ### Số liệu ban đầu
 
@@ -24,12 +24,12 @@ Kết quả dưới đây ghi nhận khi gọi trực tiếp `ProjectAnalysisEng
 
 ### Vì sao chọn được ứng dụng vẫn chưa đủ?
 
-1. [JavaProjectDetector](../../analyzer-service/src/main/java/com/source2deploy/analyzerservice/domain/detector/JavaProjectDetector.java#L141) vẫn có thể nhận diện Java từ POM và cây source. Từ bước 2, detector kiểm tra thêm entry point trước khi đề xuất ứng dụng Java. Dockerfile có đường nhận diện riêng.
-2. [ProjectAnalysisEngine](../../analyzer-service/src/main/java/com/source2deploy/analyzerservice/domain/detector/ProjectAnalysisEngine.java#L109) báo lỗi khi có nhiều root. [CreateDeploymentRequest](../../deployment-service/src/main/java/com/source2deploy/deploymentservice/presentation/request/CreateDeploymentRequest.java) chưa có trường chọn root. [Workflow](../../deployment-service/src/main/java/com/source2deploy/deploymentservice/application/service/DeploymentWorkflowService.java#L82) truyền `null` khi yêu cầu phân tích.
-3. Analyzer [gán cùng giá trị cho hai đường dẫn](../../analyzer-service/src/main/java/com/source2deploy/analyzerservice/domain/detector/ProjectAnalysisEngine.java#L183). Cả 10 mục build trong [Compose](../../docker-compose.yml#L295) dùng context gốc. [Dockerfile của build-service](../../build-service/Dockerfile#L3) cần chạy `mvn -pl build-service -am` từ gốc Maven reactor.
+1. [JavaProjectDetector](../../analyzer-service/src/main/java/com/source2deploy/analyzerservice/domain/detector/JavaProjectDetector.java#L134) vẫn có thể nhận diện Java từ POM và cây source. Từ bước 2, detector kiểm tra thêm entry point trước khi đề xuất ứng dụng Java. Dockerfile có đường nhận diện riêng.
+2. [ProjectAnalysisEngine](../../analyzer-service/src/main/java/com/source2deploy/analyzerservice/domain/detector/ProjectAnalysisEngine.java) báo lỗi khi có nhiều root. [CreateDeploymentRequest](../../deployment-service/src/main/java/com/source2deploy/deploymentservice/presentation/request/CreateDeploymentRequest.java) chưa có trường chọn root. [Workflow](../../deployment-service/src/main/java/com/source2deploy/deploymentservice/application/service/DeploymentWorkflowService.java#L82) truyền `null` khi yêu cầu phân tích.
+3. Analyzer đã [tách thư mục ứng dụng khỏi build context](../../analyzer-service/src/main/java/com/source2deploy/analyzerservice/domain/detector/BuildLayoutResolver.java). Cả 10 mục build trong [Compose](../../docker-compose.yml#L295) dùng context gốc. [Dockerfile của build-service](../../build-service/Dockerfile#L3) cần chạy `mvn -pl build-service -am` từ gốc Maven reactor.
 4. [Deployment](../../deployment-service/src/main/java/com/source2deploy/deploymentservice/domain/model/Deployment.java#L31) giữ một snapshot, một plan, một job hiện hành và một image. [Khi nhận BuildCompletedEvent](../../deployment-service/src/main/java/com/source2deploy/deploymentservice/application/service/DeploymentWorkflowService.java#L162), workflow kiểm tra ID job rồi chuyển ngay sang hạ tầng. Phát nhiều lệnh cho cùng một deployment sẽ làm sai điều kiện chuyển bước.
 
-Ví dụ một phần tử trong manifest đề xuất. Trích đoạn lược bỏ ID snapshot, commit và các trường chung của nhóm. Ba module nguồn được lấy từ [POM của build-service](../../build-service/pom.xml#L37).
+Ví dụ một phần tử trong manifest đề xuất. Trích đoạn lược bỏ ID snapshot, commit, `runtimeLinks` và các trường chung của nhóm. Ba module nguồn được lấy từ [POM của build-service](../../build-service/pom.xml#L37).
 
 ```json
 {
@@ -52,7 +52,7 @@ Ví dụ một phần tử trong manifest đề xuất. Trích đoạn lược b
 }
 ```
 
-Các module trong `sourceModules` được Maven biên dịch trong job này. Chúng không tạo image hay job độc lập. Hai mảng rỗng minh họa trường hợp chưa khai báo điều kiện chờ bên ngoài. Khi phát hành cần xác nhận các phụ thuộc runtime.
+Các module trong `sourceModules` được Maven biên dịch trong job này. Chúng không tạo image hay job độc lập. Hai mảng rỗng cho biết service có thể build độc lập và không yêu cầu service nội bộ nào healthy trước. Khi phát hành cần xác nhận các phụ thuộc runtime.
 
 **Đã kiểm chứng ở bước 0** · Tại `ba92ab6`, Dockerfile của source-service chỉ copy một phần reactor. Maven báo thiếu 12 module. Commit `b011408` sửa [Dockerfile](../../source-service/Dockerfile#L6) để build từ gốc repo. [Build đối chứng](baseline.md) đã thành công với cả 10 service. Mốc này chỉ xác nhận đầu vào cho scheduler.
 
@@ -63,10 +63,10 @@ Số thứ tự bám theo mục 14 của tài liệu *Source2Deploy Microservice
 | # | Vấn đề | Hiện trạng và khoảng trống cần xử lý | Bước |
 | --- | --- | --- | --- |
 | 1 | Nhận diện service | Đã phân loại tám nhóm thành phần với Java, Node, Python và Dockerfile. Chưa có detector chuyên biệt cho .NET và Go | 2, 10 |
-| 2 | Dependency | Chưa lưu quan hệ giữa các thành phần. Cần phân biệt source dùng chung, artifact cần build trước, điều kiện readiness và tài nguyên ngoài | 3 |
+| 2 | Dependency | Bản nháp tách source dùng chung, artifact, điều kiện chờ và liên lạc. Chặn artifact chưa có cơ chế bàn giao | 3 |
 | 3 | Job độc lập | Đã có workspace, checksum, lease và outbox. Thiếu liên kết một nhóm với nhiều deployment con | 4–5 |
 | 4 | Build song song | [BuildQueue](../../build-service/src/main/java/com/source2deploy/buildservice/infrastructure/persistence/BuildQueue.java#L117) cho phép nhiều worker claim job. Chưa giới hạn số job theo nhóm và điều kiện phụ thuộc | 5 |
-| 5 | Shared library | Context thư mục con có thể bỏ sót module. Cần kiểm tra đường dẫn và tập file được phép gửi vào builder | 2–3 |
+| 5 | Shared library | Analyzer kiểm tra context của Maven reactor và các module dùng chung. Kiểm soát file gửi thực tế cho builder thuộc bước 5 | 2–3 |
 | 6 | Dockerfile | [DockerRecipe](../../build-service/src/main/java/com/source2deploy/buildservice/infrastructure/runner/DockerRecipe.java#L16) cho phép context riêng với Dockerfile sẵn. Mẫu tự sinh còn yêu cầu context trùng root ứng dụng | 3, 5 |
 | 7 | Image version | [ContainerRunner](../../build-service/src/main/java/com/source2deploy/buildservice/infrastructure/runner/ContainerRunner.java#L54) gắn tag theo job trong repository của project. Cần truy ngược từ digest tới service, commit và release | 5 |
 | 8 | Registry | Có local và ECR. Cần kiểm tra quyền, lưu giữ image để rollback và đối chiếu digest. Harbor là lựa chọn adapter khi cần | 5, 8, 10 |
@@ -114,4 +114,4 @@ flowchart TD
 | Build thật trên máy local | Cùng 1 snapshot, 10 job cho 10 service, 10 ánh xạ service → digest được registry xác nhận. Trường hợp 1 job lỗi phát 0 lệnh hạ tầng với chính sách mặc định |
 | Phát hành trên môi trường thử | Kiểm tra endpoint thật, DNS nội bộ, readiness, giới hạn quyền và rollback về digest trước. URL mô phỏng không đủ để nghiệm thu mốc này |
 
-Đã hoàn thành [bước 0](baseline.md), [bước 1](contracts.md) và [bước 2](discovery.md). Tiếp theo là [bước 3 — Docker context và phụ thuộc](implementation-plan.md#step-3). Kết quả test cho luồng cũ được ghi riêng tại [Build Service](../build-service/README.md).
+Đã hoàn thành [bước 0](baseline.md), [bước 1](contracts.md), [bước 2](discovery.md) và [bước 3](build-context.md). Tiếp theo là [bước 4 — Tạo nhóm và duyệt manifest](implementation-plan.md#step-4). Kết quả test cho luồng cũ được ghi riêng tại [Build Service](../build-service/README.md).

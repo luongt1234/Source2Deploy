@@ -26,11 +26,14 @@ class LegacyWorkflowRoutingTest {
     @Test
     void manifestAnalysisUsesItsOwnTopicAndReleaseCorrelation() throws Exception {
         var repo = mock(SpringDataDeploymentOutboxRepository.class);
-        var mapper = new ObjectMapper().findAndRegisterModules();
+        var mapper = new ObjectMapper().findAndRegisterModules()
+                // readTree would otherwise round fractional epoch seconds to a double.
+                .enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS);
         var outbox = new JpaDeploymentOutboxAdapter(repo, mapper);
         var ref = new ManifestAnalysisRef(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID());
         var source = new ManifestSource(UUID.randomUUID(), UUID.randomUUID(), "a".repeat(40), "b".repeat(64), 10);
-        var request = new ManifestAnalysisRequestedEvent(ref, source, "s3://bucket/key", Instant.now());
+        var request = new ManifestAnalysisRequestedEvent(ref, source, "s3://bucket/key",
+                Instant.parse("2026-12-23T07:34:48.912579700Z"));
         assertThrows(IllegalArgumentException.class, () -> outbox.enqueue(
                 ref.commandId(), ref.deploymentId(), ref.stageExecutionId(), KafkaTopics.ANALYSIS_EVENTS,
                 null, "AnalysisRequestedEvent", request));

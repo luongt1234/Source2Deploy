@@ -21,5 +21,6 @@ public record DeploymentManifest(int schemaVersion, long manifestVersion,
             if (!source.sourceSnapshotId().equals(service.buildPlan().sourceSnapshotId()))
                 throw new IllegalArgumentException("Build plan refers to another snapshot");
         }
+        ManifestDependencies.validate(services);
     }
 }

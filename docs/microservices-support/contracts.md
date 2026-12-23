@@ -62,6 +62,12 @@ Dữ liệu minh họa dưới đây dùng một service. [ManifestContractTest]
 - `serviceKey` dùng chữ thường và số, có thể ngăn bằng dấu chấm, gạch ngang hoặc gạch dưới. `kind` nhận `APPLICATION`, `WORKER`, `GATEWAY`. Cổng lấy từ `buildPlan.targetPort`. `readiness` có thể để null. `sourceModules`, `buildDependsOn`, `readyAfter` luôn là các mảng riêng.
 - `configRefs` chỉ nhận tham chiếu dạng `s2d-secret://<UUID>/<key>` có tên trùng khóa. Kiểm tra hình thức chưa chứng minh người dùng có quyền đọc secret. Với mẫu tự sinh, `buildArgs` chỉ nhận phiên bản Java, Node, Python dạng số hoặc trình quản lý gói npm, yarn, pnpm. Không đưa giá trị bí mật vào command, evidence hoặc cảnh báo.
 
+## Quan hệ trong bản nháp
+
+Từ [bước 3](build-context.md), `ServiceDefinition` có thêm `runtimeLinks` tùy chọn. Mỗi mục gồm `target`, `relation`, `evidencePath` và `requiredStart`. Bản ghi cũ thiếu trường này được đọc thành danh sách rỗng. Khi rỗng, trường được lược bỏ khỏi JSON. Schema của `BuildPlanDto` giữ nguyên.
+
+`DeploymentManifest` kiểm tra đích và chu trình riêng cho build và runtime. Phiên bản hiện tại từ chối `buildDependsOn` khác rỗng vì worker chưa chuyển giao artifact giữa các job. `ApprovedRelease` kiểm tra tập service được chọn có đủ các đích chờ bắt buộc.
+
 ## Định tuyến Kafka
 
 | Topic | Mục đích | Bảo vệ luồng cũ |

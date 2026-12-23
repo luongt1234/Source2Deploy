@@ -26,13 +26,29 @@ public class RepositoryIndex {
 
     private final Path root;
     private final List<String> allFiles;
+    private final List<String> links;
     private final long totalReadBudget;
     private final AtomicLong bytesRead = new AtomicLong(0L);
 
     public RepositoryIndex(Path root, List<String> sortedRelativeFiles, long totalReadBudget) {
+        this(root, sortedRelativeFiles, totalReadBudget, List.of());
+    }
+
+    RepositoryIndex(Path root, List<String> sortedRelativeFiles, long totalReadBudget, List<String> links) {
+        this.links = List.copyOf(links);
         this.root = root.toAbsolutePath().normalize();
         this.allFiles = Collections.unmodifiableList(sortedRelativeFiles);
         this.totalReadBudget = totalReadBudget;
+    }
+
+    boolean hasLink(String context, String dockerfile) {
+        return links.stream().anyMatch(link -> SnapshotPaths.contains(context, link)
+                || SnapshotPaths.contains(link, context)
+                || (dockerfile != null && SnapshotPaths.contains(link, dockerfile)));
+    }
+
+    boolean containsFile(String path) {
+        return Collections.binarySearch(allFiles, path) >= 0;
     }
 
     public Path root() {
@@ -119,6 +135,12 @@ public class RepositoryIndex {
         private final RepositoryIndex index;
         private final String appRoot;
         private final List<String> repoRelativeFiles;
+        private MavenPom pom;
+
+        MavenPom mavenPom() {
+            if (pom == null) pom = MavenPom.parse(readAppFile("pom.xml").orElse(""));
+            return pom;
+        }
 
         AppView(RepositoryIndex index, String appRoot, List<String> repoRelativeFiles) {
             this.index = index;

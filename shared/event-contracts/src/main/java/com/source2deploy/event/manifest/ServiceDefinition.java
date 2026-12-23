@@ -1,5 +1,6 @@
 package com.source2deploy.event.manifest;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.source2deploy.event.analysis.BuildPlanDto;
 import com.source2deploy.event.analysis.BuildPlanMode;
 
@@ -12,7 +13,31 @@ import java.util.regex.Pattern;
 public record ServiceDefinition(
         String serviceKey, Kind kind, BuildPlanDto buildPlan, List<String> sourceModules,
         List<String> buildDependsOn, List<String> readyAfter, Visibility visibility,
-        Readiness readiness, Map<String, String> configRefs) {
+        Readiness readiness, Map<String, String> configRefs,
+        @JsonInclude(JsonInclude.Include.NON_EMPTY) List<RuntimeLink> runtimeLinks) {
+
+    public ServiceDefinition(String serviceKey, Kind kind, BuildPlanDto buildPlan, List<String> sourceModules,
+                             List<String> buildDependsOn, List<String> readyAfter, Visibility visibility,
+                             Readiness readiness, Map<String, String> configRefs) {
+        this(serviceKey, kind, buildPlan, sourceModules, buildDependsOn, readyAfter, visibility,
+                readiness, configRefs, List.of());
+    }
+
+    /** Only a host or service name is retained. Credentials and raw environment values are excluded. */
+    public record RuntimeLink(String target, String relation, String evidencePath, boolean requiredStart) {
+        public RuntimeLink {
+            if (target == null || !target.matches("[a-zA-Z0-9._:\\[\\]-]+")
+                    || !Set.of("api", "database", "broker", "cache", "optional", "service_started",
+                    "service_healthy", "service_completed_successfully").contains(relation))
+                throw new IllegalArgumentException("Invalid runtime link");
+            if (requiredStart) {
+                validateKey(target);
+                if (!relation.equals("service_started") && !relation.equals("service_completed_successfully"))
+                    throw new IllegalArgumentException("Invalid start condition");
+            }
+            validatePath(evidencePath);
+        }
+    }
 
     private static final Pattern SECRET_REF = Pattern.compile(
             "s2d-secret://[a-fA-F0-9]{8}-(?:[a-fA-F0-9]{4}-){3}[a-fA-F0-9]{12}/([A-Za-z_][A-Za-z0-9_]*)");
@@ -29,6 +54,7 @@ public record ServiceDefinition(
 
     public ServiceDefinition {
         validateKey(serviceKey);
+        runtimeLinks = runtimeLinks == null ? List.of() : List.copyOf(runtimeLinks);
         Objects.requireNonNull(kind, "kind");
         Objects.requireNonNull(visibility, "visibility");
         validatePlan(buildPlan);

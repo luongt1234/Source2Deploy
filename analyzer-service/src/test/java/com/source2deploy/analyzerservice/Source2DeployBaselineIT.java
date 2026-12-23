@@ -67,7 +67,23 @@ class Source2DeployBaselineIT {
     }
 
     @Test
-    void singleAppModeExcludesSharedLibrariesButStillNeedsRootContext() {
+    void allTenBuildPlansMatchCompose() throws Exception {
+        var discovery = new ProjectAnalysisEngine().discover(repo);
+        var services = MonorepoBaselineTest.services(repo);
+        var snapshot = UUID.randomUUID();
+        for (String name : SERVICES) {
+            var selected = discovery.select(snapshot, name);
+            assertTrue(selected.success(), () -> name + ": " + selected.errorMessage());
+            var plan = selected.result().buildPlan();
+            assertEquals(name, plan.appRoot());
+            var build = services.required(name).required("build");
+            assertEquals(build.required("context").asText(), plan.buildContext(), name);
+            assertEquals(build.required("dockerfile").asText(), plan.dockerfilePath(), name);
+        }
+    }
+
+    @Test
+    void singleAppModeExcludesSharedLibrariesAndUsesRootContext() {
         var engine = new ProjectAnalysisEngine();
         var snapshot = UUID.randomUUID();
         var outcome = engine.analyze(repo, snapshot, null);
@@ -79,9 +95,22 @@ class Source2DeployBaselineIT {
         assertTrue(selected.success(), selected.errorMessage());
         var plan = selected.result().buildPlan();
         assertEquals("build-service/Dockerfile", plan.dockerfilePath());
-        assertEquals("build-service", plan.buildContext());
+        assertEquals(".", plan.buildContext());
         assertEquals(8084, plan.targetPort());
-        assertFalse(Files.exists(repo.resolve(plan.buildContext()).resolve("shared/service-base/pom.xml")));
+        assertTrue(Files.exists(repo.resolve(plan.buildContext()).resolve("shared/service-base/pom.xml")));
+    }
+
+    @Test
+    void draftKeepsSharedInputsAndRuntimeDependenciesSeparate() {
+        var draft = ManifestPlanningTest.propose(new ProjectAnalysisEngine().discover(repo)).draft();
+        assertEquals(10, draft.services().size());
+        assertTrue(draft.services().stream().allMatch(s -> s.buildDependsOn().isEmpty()));
+        var build = draft.services().stream().filter(s -> s.serviceKey().equals("build-service")).findFirst().orElseThrow();
+        assertEquals(LIBRARIES, Set.copyOf(build.sourceModules()));
+        var gateway = draft.services().stream().filter(s -> s.serviceKey().equals("gateway-service")).findFirst().orElseThrow();
+        assertTrue(gateway.readyAfter().isEmpty());
+        assertTrue(gateway.runtimeLinks().stream().anyMatch(link -> link.requiredStart()
+                && link.relation().equals("service_started")));
     }
 
     private static Set<String> allModules() {

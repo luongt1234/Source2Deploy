@@ -3,6 +3,9 @@ package com.source2deploy.analyzerservice.domain.detector;
 import com.source2deploy.analyzerservice.domain.model.AnalysisResult;
 import com.source2deploy.analyzerservice.domain.model.AnalysisSignal;
 import com.source2deploy.analyzerservice.domain.model.BuildPlan;
+import com.source2deploy.analyzerservice.domain.model.BuildLayout;
+import com.source2deploy.analyzerservice.domain.model.BuildSettings;
+import com.source2deploy.analyzerservice.domain.model.PlanningException;
 import com.source2deploy.analyzerservice.domain.model.CandidateApplication;
 import com.source2deploy.analyzerservice.domain.model.RepositoryComponent;
 
@@ -10,6 +13,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
@@ -51,14 +55,31 @@ public class ProjectAnalysisEngine {
     }
 
     public AnalysisOutcome analyze(Path workspaceRoot, UUID sourceSnapshotId, String requestedAppRoot) {
-        return discover(workspaceRoot).select(sourceSnapshotId, requestedAppRoot);
+        try {
+            return discover(workspaceRoot).select(sourceSnapshotId, requestedAppRoot);
+        } catch (PlanningException failure) {
+            return planningFailure(failure);
+        }
+    }
+
+    private static AnalysisOutcome planningFailure(PlanningException failure) {
+        return AnalysisOutcome.failure(failure.code(), failure.getMessage(), List.of(), List.of(), List.of());
     }
 
     public Discovery discover(Path workspaceRoot) {
+        return discover(workspaceRoot, Map.of());
+    }
+
+    public Discovery discover(Path workspaceRoot, Map<String, BuildSettings> settings) {
         RepositoryIndex index = scanner.scan(workspaceRoot);
         if (index.isEmpty()) return new Discovery(List.of());
-        return new Discovery(index.viewsFor(discoverCandidateRoots(index)).stream()
-                .map(this::inspectRoot).toList());
+        var roots = discoverCandidateRoots(index);
+        var compose = new ComposeCatalog(index, roots);
+        if (!roots.containsAll(settings.keySet()))
+            throw new PlanningException("INVALID_APP_ROOT", "Unknown root in confirmed settings");
+        var views = index.viewsFor(roots);
+        var resolver = new BuildLayoutResolver(index, compose, new MavenReactor(views), dockerfileInspector, settings);
+        return new Discovery(views.stream().map(view -> inspectRoot(view, resolver)).toList());
     }
 
     /** A snapshot can be inspected once, then selected without reopening the workspace. */
@@ -77,6 +98,13 @@ public class ProjectAnalysisEngine {
             return components().stream().filter(RepositoryComponent::deployable).toList();
         }
 
+        public BuildLayout layout(String root) {
+            var match = roots.stream().filter(r -> r.appRoot().equals(root)).findFirst()
+                    .orElseThrow(() -> new PlanningException("INVALID_APP_ROOT", "Unknown root " + root));
+            if (match.problem() != null) throw match.problem();
+            return match.layout();
+        }
+
         public AnalysisOutcome select(UUID sourceSnapshotId, String requestedAppRoot) {
             if (roots.isEmpty()) {
                 return AnalysisOutcome.failure("EMPTY_REPOSITORY", "Snapshot repository contains no analyzable files",
@@ -86,6 +114,7 @@ public class ProjectAnalysisEngine {
                 String requested = RepositoryIndex.normalizeRoot(requestedAppRoot);
                 for (var root : roots) {
                     if (!root.appRoot().equals(requested)) continue;
+                    if (root.problem() != null) return planningFailure(root.problem());
                     var component = root.component();
                     if (component.deployable()) return finalizeRoot(root, sourceSnapshotId);
                     return AnalysisOutcome.failure(component.requiresConfirmation() ? "AMBIGUOUS_PROJECT" : "UNSUPPORTED_STACK",
@@ -95,6 +124,9 @@ public class ProjectAnalysisEngine {
                         List.of(), List.of(), List.of());
             }
 
+            for (var root : roots) {
+                if (root.problem() != null) return planningFailure(root.problem());
+            }
             var choices = roots.stream().filter(r -> r.component().deployable()
                     || r.component().requiresConfirmation()).toList();
             if (choices.isEmpty()) {
@@ -113,9 +145,17 @@ public class ProjectAnalysisEngine {
         }
     }
 
-    private RootEvaluation inspectRoot(RepositoryIndex.AppView view) {
+    private RootEvaluation inspectRoot(RepositoryIndex.AppView view, BuildLayoutResolver resolver) {
         String appRoot = view.appRoot();
-        Optional<DockerfileInspector.DockerfileMetadata> dockerOpt = dockerfileInspector.inspect(view);
+        BuildLayoutResolver.Resolution resolution;
+        try {
+            resolution = resolver.resolveFor(view);
+        } catch (PlanningException failure) {
+            var component = new RepositoryComponent(appRoot, RepositoryComponent.Kind.UNKNOWN, 0,
+                    failure.getMessage(), true, List.of());
+            return new RootEvaluation(appRoot, List.of(), null, List.of(), component, null, failure);
+        }
+        var dockerOpt = Optional.ofNullable(resolution.dockerfile());
 
         List<ProjectTypeDetector.StackDetection> detections = new ArrayList<>();
         for (ProjectTypeDetector detector : detectors) {
@@ -138,8 +178,13 @@ public class ProjectAnalysisEngine {
         }
 
         var component = ComponentClassifier.classify(view, detections, qualifiedStacks, dockerOpt.orElse(null));
+        if (component.deployable() && dockerOpt.isEmpty() && !resolution.layout().sourceModules().isEmpty()) {
+            return new RootEvaluation(appRoot, qualifiedStacks, null, List.copyOf(candidates), component,
+                    resolution.layout(), new PlanningException("BUILD_CONTEXT_INCOMPLETE",
+                    "Generated recipes cannot compile sibling modules. Provide a reactor Dockerfile for " + appRoot));
+        }
         return new RootEvaluation(appRoot, qualifiedStacks, dockerOpt.orElse(null),
-                List.copyOf(candidates), component);
+                List.copyOf(candidates), component, resolution.layout(), null);
     }
 
     private AnalysisOutcome finalizeRoot(RootEvaluation eval, UUID sourceSnapshotId) {
@@ -147,6 +192,8 @@ public class ProjectAnalysisEngine {
         DockerfileInspector.DockerfileMetadata docker = eval.dockerfile();
 
         List<AnalysisSignal> signals = new ArrayList<>();
+        signals.add(new AnalysisSignal("BUILD_CONTEXT", eval.layout().origin(), eval.layout().evidencePath(),
+                0, "Build context " + eval.layout().buildContext()));
         List<String> warnings = new ArrayList<>();
 
         if (docker != null) {
@@ -183,7 +230,7 @@ public class ProjectAnalysisEngine {
             buildPlan = BuildPlan.existingDockerfile(
                     sourceSnapshotId,
                     eval.appRoot(),
-                    eval.appRoot(),
+                    eval.layout().buildContext(),
                     docker.dockerfilePath(),
                     port
             );
@@ -197,7 +244,7 @@ public class ProjectAnalysisEngine {
             buildPlan = BuildPlan.generatedConfig(
                     sourceSnapshotId,
                     eval.appRoot(),
-                    eval.appRoot(),
+                    eval.layout().buildContext(),
                     primary.buildConfiguration(),
                     port
             );
@@ -253,7 +300,9 @@ public class ProjectAnalysisEngine {
             List<ProjectTypeDetector.StackDetection> qualifiedStacks,
             DockerfileInspector.DockerfileMetadata dockerfile,
             List<CandidateApplication> candidates,
-            RepositoryComponent component
+            RepositoryComponent component,
+            BuildLayout layout,
+            PlanningException problem
     ) {}
 
     public record AnalysisOutcome(

@@ -80,7 +80,39 @@ class MonorepoBaselineTest {
     }
 
     @Test
-    void singleAppContextOmitsTheCommonModuleNeededByBothImages() throws IOException {
+    void mavenReactorIsSufficientEvidenceEvenWithoutCompose() throws IOException {
+        Files.delete(repo.resolve("docker-compose.yml"));
+        var discovery = engine.discover(repo);
+        for (String key : Set.of("api", "worker")) {
+            var result = discovery.select(snapshot, key);
+            assertTrue(result.success(), result.errorMessage());
+            assertEquals(".", result.result().buildPlan().buildContext());
+            assertEquals(java.util.List.of("common"), discovery.layout(key).sourceModules());
+            assertTrue(discovery.layout(key).buildDependsOn().isEmpty());
+        }
+    }
+
+    @Test
+    void aSharedDependencyAloneDoesNotAuthorizeSendingTheRepository() throws IOException {
+        Files.delete(repo.resolve("docker-compose.yml"));
+        Files.writeString(repo.resolve("api/Dockerfile"), "FROM alpine\nRUN echo mvn -pl api -am package\nCOPY target/app.jar .");
+        assertEquals("BUILD_CONTEXT_AMBIGUOUS", engine.analyze(repo, snapshot, "api").errorCode());
+    }
+
+    @Test
+    void missingDeclaredModuleBlocksReactorBuild() throws IOException {
+        Files.delete(repo.resolve("common/pom.xml"));
+        assertEquals("MAVEN_MODULE_MISSING", engine.analyze(repo, snapshot, "api").errorCode());
+    }
+
+    @Test
+    void composeCannotExcludeRequiredSourceModules() throws IOException {
+        Files.writeString(repo.resolve("docker-compose.yml"), "services:\n  api:\n    build: ./api");
+        assertEquals("BUILD_CONTEXT_INCOMPLETE", engine.analyze(repo, snapshot, "api").errorCode());
+    }
+
+    @Test
+    void bothDockerfilesUseTheSharedMavenContext() throws IOException {
         var services = services(repo);
         for (String key : Set.of("api", "worker")) {
             var plan = engine.analyze(repo, snapshot, key).result().buildPlan();
@@ -88,9 +120,10 @@ class MonorepoBaselineTest {
             assertEquals(key + "/Dockerfile", plan.dockerfilePath());
             assertEquals(build.path("dockerfile").asText(), plan.dockerfilePath());
             assertEquals(".", build.path("context").asText());
-            assertEquals(key, plan.buildContext());
+            assertEquals(key, plan.appRoot());
+            assertEquals(".", plan.buildContext());
             assertTrue(Files.isRegularFile(repo.resolve("common/pom.xml")));
-            assertFalse(Files.exists(repo.resolve(plan.buildContext()).resolve("common/pom.xml")));
+            assertTrue(Files.exists(repo.resolve(plan.buildContext()).resolve("common/pom.xml")));
         }
     }
 

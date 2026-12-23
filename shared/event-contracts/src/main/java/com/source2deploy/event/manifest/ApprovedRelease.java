@@ -22,5 +22,10 @@ public record ApprovedRelease(UUID releaseGroupId, DeploymentManifest manifest, 
             throw new IllegalArgumentException("Select one or more distinct services");
         manifest.services().forEach(service -> remaining.remove(service.serviceKey()));
         if (!remaining.isEmpty()) throw new IllegalArgumentException("Unknown service in selection");
+        var selected = new HashSet<>(selectedServices);
+        for (var service : manifest.services()) {
+            if (selected.contains(service.serviceKey()) && !selected.containsAll(ManifestDependencies.waits(service)))
+                throw new IllegalArgumentException("Missing required service for " + service.serviceKey());
+        }
     }
 }

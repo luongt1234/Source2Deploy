@@ -18,19 +18,18 @@ public class DockerfileInspector {
     private static final Pattern PORT_TOKEN = Pattern.compile("(\\d+)(?:/(?:tcp|udp))?", Pattern.CASE_INSENSITIVE);
 
     public Optional<DockerfileMetadata> inspect(RepositoryIndex.AppView view) {
-        String appRelDockerfile = null;
-        if (view.hasFile("Dockerfile")) {
-            appRelDockerfile = "Dockerfile";
-        } else if (view.hasFile("docker/Dockerfile")) {
-            appRelDockerfile = "docker/Dockerfile";
-        }
-        if (appRelDockerfile == null) {
-            return Optional.empty();
-        }
+        String path = defaultPath(view);
+        return path == null ? Optional.empty() : Optional.of(inspect(view.toRepoPath(path),
+                view.readAppFile(path).orElse("")));
+    }
 
-        String repoRelPath = view.toRepoPath(appRelDockerfile);
-        String content = view.readAppFile(appRelDockerfile).orElse("");
+    String defaultPath(RepositoryIndex.AppView view) {
+        if (view.hasFile("Dockerfile")) return "Dockerfile";
+        if (view.hasFile("docker/Dockerfile")) return "docker/Dockerfile";
+        return null;
+    }
 
+    DockerfileMetadata inspect(String repoRelPath, String content) {
         String lastFrom = null;
         List<Integer> currentStagePorts = new ArrayList<>();
         List<Integer> allStagePorts = new ArrayList<>();
@@ -79,7 +78,7 @@ public class DockerfileInspector {
             }
         }
 
-        return Optional.of(new DockerfileMetadata(repoRelPath, lastFrom, exposedPort, signals, warnings));
+        return new DockerfileMetadata(repoRelPath, lastFrom, exposedPort, signals, warnings);
     }
 
     public record DockerfileMetadata(

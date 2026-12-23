@@ -2,7 +2,7 @@
 
 [Phân tích vấn đề và sơ đồ](README.md) · [Luồng một ứng dụng hiện tại](../deployment-flow.md) · Nhánh `feat/microservices-support` · Mốc `6e4b4f8`
 
-**Trạng thái** · Đã hoàn thành [bước 0](baseline.md), [bước 1](contracts.md) và [bước 2](discovery.md). Tiếp theo là [bước 3](#step-3). Tên API, bảng và trạng thái của các bước sau là dự kiến. Bước 0–7 ưu tiên build thật cho monorepo. Bước 8–9 nghiệm thu runtime trên môi trường thử. Bước 10 mở rộng theo nhu cầu.
+**Trạng thái** · Đã hoàn thành [bước 0](baseline.md), [bước 1](contracts.md), [bước 2](discovery.md) và [bước 3](build-context.md). Tiếp theo là [bước 4 — Tạo nhóm và duyệt manifest](#step-4). Tên API, bảng và trạng thái của các bước sau là dự kiến. Bước 0–7 ưu tiên build thật cho monorepo. Bước 8–9 nghiệm thu runtime trên môi trường thử. Bước 10 mở rộng theo nhu cầu.
 
 **Cách làm mỗi bước** · Viết test tái hiện trước, chạy để thấy đúng nguyên nhân thất bại, triển khai phần nhỏ nhất, chạy lại test mới và hồi quy module. Khi thay contract, chạy cả bên gửi lẫn bên nhận. Ghi commit, lệnh, kết quả, số test bỏ qua và phần còn mô phỏng vào PR. Chỉ đánh dấu xong khi có bằng chứng cho tiêu chí đạt.
 
@@ -64,12 +64,14 @@ Xem [quy tắc phân loại, ví dụ và kết quả kiểm tra](discovery.md).
 <a id="step-3"></a>
 ## Bước 3 — Xác định Docker context và hai loại phụ thuộc
 
-- [ ] Giải quyết độc lập `appRoot`, `buildContext` và `dockerfilePath`. Ưu tiên cấu hình đã xác nhận, sau đó Compose tĩnh, rồi quy tắc theo stack. Resolve đường dẫn tương đối theo file cấu hình trước khi chuẩn hóa về gốc snapshot. Yêu cầu xác nhận khi Compose cần biến chưa biết hoặc có nhiều lựa chọn.
-- [ ] Với Maven nhiều module, tìm POM cha, module được tham chiếu và lệnh `-pl … -am`. Chọn context đủ chứa các source cần dùng. Kiểm tra file tồn tại, đường dẫn vượt snapshot, symlink và phạm vi gửi cho builder. Không tự mở rộng context tới toàn repo khi thiếu bằng chứng.
-- [ ] Lưu `sourceModules` riêng. Chỉ tạo cạnh `buildDependsOn` khi job sau cần artifact của job trước có cách chuyển giao rõ ràng. Nếu chưa hỗ trợ loại artifact đó, báo lỗi trước khi lập lịch.
-- [ ] Lưu `readyAfter` riêng với thông tin liên lạc, database, cache, broker và API ngoài. Ghi nguồn bằng chứng và cho phép người dùng chỉnh. Từ chối cạnh bắt buộc không có đích hoặc chu trình chờ bắt buộc, trả đường đi tạo vòng. Hai service gọi nhau qua HTTP vẫn có thể khởi động độc lập.
+- [x] Giải quyết độc lập `appRoot`, `buildContext` và `dockerfilePath`. Ưu tiên cấu hình đã xác nhận, sau đó Compose tĩnh, rồi quy tắc theo stack. Resolve đường dẫn tương đối theo file cấu hình trước khi chuẩn hóa về gốc snapshot. Yêu cầu xác nhận khi Compose cần biến chưa biết hoặc có nhiều lựa chọn.
+- [x] Với Maven nhiều module, tìm POM cha, module được tham chiếu và lệnh `-pl … -am`. Chọn context đủ chứa các source cần dùng. Kiểm tra file tồn tại, đường dẫn vượt snapshot, symlink và phạm vi gửi cho builder. Không tự mở rộng context tới toàn repo khi thiếu bằng chứng.
+- [x] Lưu `sourceModules` riêng. Chỉ tạo cạnh `buildDependsOn` khi job sau cần artifact của job trước có cách chuyển giao rõ ràng. Nếu chưa hỗ trợ loại artifact đó, báo lỗi trước khi lập lịch.
+- [x] Lưu `readyAfter` riêng với thông tin liên lạc, database, cache, broker và API ngoài. Ghi nguồn bằng chứng và cho phép người dùng chỉnh. Từ chối cạnh bắt buộc không có đích hoặc chu trình chờ bắt buộc, trả đường đi tạo vòng. Hai service gọi nhau qua HTTP vẫn có thể khởi động độc lập.
 
 **Test và tiêu chí đạt** · Cả 10 plan có sẵn Dockerfile đều khớp Compose. Riêng `build-service` phải cho ra bộ `build-service`, `.`, `build-service/Dockerfile`, `8084`. Thử context cục bộ, Compose lồng thư mục, thiếu file, đường dẫn thoát root, dependency ngoài, chu trình và hai ứng dụng cùng dùng `common` có thể build song song.
+
+Xem [cách chọn context, tạo manifest và kiểm tra dependency](build-context.md).
 
 <a id="step-4"></a>
 ## Bước 4 — Tạo nhóm, duyệt manifest và lưu deployment con
