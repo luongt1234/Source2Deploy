@@ -45,7 +45,7 @@ spring:
         - id: deployment-service
           uri: ${DEPLOYMENT_SERVICE_URL:http://localhost:8082}
           predicates:
-            - Path=/api/v1/deployments/**
+            - Path=/api/v1/deployments/**,/api/v1/release-groups/**
           filters:
             - StripPrefix=0
 

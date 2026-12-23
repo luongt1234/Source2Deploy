@@ -13,6 +13,7 @@ public final class KafkaTopics {
     public static final String SOURCE_EVENTS = "source.events";
     public static final String ANALYSIS_EVENTS = "analysis.events";
     // Group contracts are isolated from consumers that ignore unknown JSON properties.
+    public static final String RELEASE_GROUP_EVENTS = "release.group.events";
     public static final String MANIFEST_ANALYSIS_EVENTS = "manifest.analysis.events";
     public static final String GROUP_BUILD_EVENTS = "group.build.events";
     public static final String GROUP_REGISTRY_EVENTS = "group.registry.events";

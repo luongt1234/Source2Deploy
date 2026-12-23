@@ -24,7 +24,17 @@ public class PipelineSource {
         return (url, branch, hash, token, dir) -> {
             try {
                 Files.createDirectories(dir);
-                if ("no-app".equals(branch)) {
+                if ("release-group".equals(branch)) {
+                    var compose = new StringBuilder("services:\n");
+                    for (int i = 1; i <= 10; i++) {
+                        String key = "app-" + i;
+                        Files.writeString(Files.createDirectories(dir.resolve(key)).resolve("Dockerfile"),
+                                "FROM alpine\nEXPOSE 8080\n");
+                        compose.append("  ").append(key).append(":\n    build: {context: ., dockerfile: ")
+                                .append(key).append("/Dockerfile}\n");
+                    }
+                    Files.writeString(dir.resolve("compose.yml"), compose);
+                } else if ("no-app".equals(branch)) {
                     Files.writeString(dir.resolve("README.md"), "no application");
                 } else if ("node".equals(branch)) {
                     Files.writeString(

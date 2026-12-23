@@ -1,0 +1,132 @@
+package com.source2deploy.deploymentservice.application.service;
+
+import com.source2deploy.deploymentservice.application.port.output.DeploymentOutboxPort;
+import com.source2deploy.deploymentservice.domain.exception.ReleaseException;
+import com.source2deploy.deploymentservice.domain.model.ReleaseGroup;
+import com.source2deploy.deploymentservice.domain.model.ReleaseGroup.*;
+import com.source2deploy.deploymentservice.domain.model.ReleasePolicy.Approve;
+import com.source2deploy.deploymentservice.domain.model.ReleasePolicy.Create;
+import com.source2deploy.deploymentservice.infrastructure.persistence.ReleaseStore;
+import com.source2deploy.event.KafkaTopics;
+import com.source2deploy.event.build.BuildCancelRequestedEvent;
+import com.source2deploy.event.build.BuildGroupRef;
+import com.source2deploy.event.source.SourceFetchRequestedEvent;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.Clock;
+import java.time.Duration;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+import static com.source2deploy.deploymentservice.domain.exception.ReleaseException.Reason.*;
+import static com.source2deploy.deploymentservice.domain.model.ReleaseGroup.Status.*;
+
+@Service
+@Transactional
+public class ReleaseGroupService {
+    private final ReleaseStore store;
+    private final DeploymentOutboxPort outbox;
+    private final Clock clock;
+    private final Duration timeout;
+
+    public ReleaseGroupService(ReleaseStore store, DeploymentOutboxPort outbox, Clock clock,
+                               @Value("${deployment.timeout.stage-minutes:15}") long minutes) {
+        this.store = store;
+        this.outbox = outbox;
+        this.clock = clock;
+        this.timeout = Duration.ofMinutes(minutes);
+    }
+
+    public Receipt create(String subject, String key, Create input) {
+        store.requireGrant(input.projectId(), input.environment(), subject, input.repositoryUrl());
+        return store.once(subject, key, List.of("create", input), () -> {
+            UUID group = UUID.randomUUID();
+            UUID coordinator = UUID.randomUUID();
+            UUID stage = UUID.randomUUID();
+            UUID command = UUID.randomUUID();
+            var now = clock.instant();
+            store.create(group, coordinator, stage, command, subject, input, now.plus(timeout));
+            var fetch = new SourceFetchRequestedEvent(command, coordinator, stage, input.projectId(),
+                    input.repositoryUrl(), input.branch(), input.commitHash(), now);
+            outbox.enqueue(command, coordinator, stage, KafkaTopics.SOURCE_EVENTS, coordinator.toString(),
+                    "SourceFetchRequestedEvent", fetch);
+            return new Receipt(group, FETCHING_SOURCE, null);
+        });
+    }
+
+    private ReleaseGroup authorized(UUID id, String subject, boolean lock) {
+        var group = store.byId(id, lock);
+        if (!group.owner().equals(subject)) throw new ReleaseException(FORBIDDEN, "RELEASE_FORBIDDEN");
+        store.requireGrant(group.projectId(), group.environment(), subject, group.repositoryUrl());
+        return group;
+    }
+
+    public Details details(UUID id, String subject) {
+        var g = authorized(id, subject, false);
+        return new Details(id, g.projectId(), g.environment(), g.status(), g.errorCode(),
+                g.snapshotExpiresAt(), store.proposal(g), store.approval(g), store.children(id));
+    }
+
+    private void requireLiveSource(ReleaseGroup group) {
+        if (group.snapshotExpiresAt() == null || !clock.instant().isBefore(group.snapshotExpiresAt()))
+            throw new ReleaseException(CONFLICT, "SNAPSHOT_EXPIRED");
+    }
+
+    public Receipt approve(UUID id, String subject, String key, Approve input) {
+        var g = authorized(id, subject, true);
+        return store.once(subject, key, List.of("approve", id, input), () -> {
+            if (g.status() != AWAITING_APPROVAL || g.manifestVersion() != input.manifestVersion())
+                throw new ReleaseException(CONFLICT, "STALE_RELEASE");
+            requireLiveSource(g);
+            var draft = store.proposal(g).draft();
+            if (!g.source().equals(draft.source())) throw new ReleaseException(CONFLICT, "SOURCE_MISMATCH");
+            var approval = input.validate(id, g.environment(), draft);
+            store.approve(g, approval);
+            notifyGroup(g, "ReleaseApprovedEvent", approval.selectedServices());
+            return new Receipt(id, APPROVED, g.manifestVersion());
+        });
+    }
+
+    public Receipt cancel(UUID id, String subject, String key) {
+        var g = authorized(id, subject, true);
+        return store.once(subject, key, List.of("cancel", id), () -> {
+            if (g.status() == CANCELLED || g.status() == CANCEL_REQUESTED)
+                return new Receipt(id, g.status(), g.manifestVersion());
+            if (g.status() == COMPLETED) throw new ReleaseException(CONFLICT, "RELEASE_COMPLETED");
+            outbox.cancelPendingForDeployment(g.coordinatorId());
+            var running = store.cancelChildren(id);
+            for (var attempt : running) {
+                var ref = new BuildGroupRef(id, attempt.key(), g.manifestVersion(), g.fetchCommandId());
+                var cancel = new BuildCancelRequestedEvent(attempt.job(), attempt.deployment(), attempt.stage(), ref);
+                outbox.enqueue(UUID.randomUUID(), attempt.deployment(), attempt.stage(), KafkaTopics.GROUP_BUILD_EVENTS,
+                        attempt.deployment().toString(), "BuildCancelRequestedEvent", cancel);
+            }
+            var status = running.isEmpty() ? CANCELLED : CANCEL_REQUESTED;
+            store.transition(g, status, null);
+            return new Receipt(id, status, g.manifestVersion());
+        });
+    }
+
+    public Receipt retry(UUID id, String subject, String key, String service) {
+        var g = authorized(id, subject, true);
+        return store.once(subject, key, List.of("retry", id, service), () -> {
+            var approval = store.approval(g);
+            if (g.status() != FAILED || approval == null || !approval.selectedServices().contains(service))
+                throw new ReleaseException(CONFLICT, "RETRY_NOT_ALLOWED");
+            requireLiveSource(g);
+            if (!store.retry(g, service)) throw new ReleaseException(CONFLICT, "RETRY_NOT_ALLOWED");
+            store.transition(g, APPROVED, null);
+            notifyGroup(g, "ReleaseServiceRetryRequestedEvent", List.of(service));
+            return new Receipt(id, APPROVED, g.manifestVersion());
+        });
+    }
+
+    private void notifyGroup(ReleaseGroup group, String type, List<String> services) {
+        outbox.enqueue(UUID.randomUUID(), group.coordinatorId(), group.stageId(), KafkaTopics.RELEASE_GROUP_EVENTS,
+                group.id().toString(), type, Map.of("releaseGroupId", group.id(),
+                        "manifestVersion", group.manifestVersion(), "selectedServices", services));
+    }
+}

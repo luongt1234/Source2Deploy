@@ -2,7 +2,7 @@
 
 [Bước 1](implementation-plan.md#step-1) · 23/12/2026 · [Mã nguồn DTO](../../shared/event-contracts/src/main/java/com/source2deploy/event/manifest)
 
-**Phạm vi đã có** gồm DTO bất biến, kiểm tra dữ liệu, đường ghi lệnh phân tích vào outbox và quy tắc phân tách sự kiện. Luồng deploy một ứng dụng vẫn là luồng duy nhất được kích hoạt. Bước 2–3 sinh bản nháp, bước 4 lưu lịch sử và duyệt qua API, bước 5 lập lịch sau khi có worker phù hợp.
+**Phạm vi đã có** gồm DTO bất biến, kiểm tra dữ liệu, đường ghi lệnh phân tích vào outbox và quy tắc phân tách sự kiện. Luồng đơn vẫn chạy độc lập. [Luồng nhóm](release-groups.md) đã tạo bản nháp, lưu bản duyệt và tạo deployment con. Bước 5 sẽ lập lịch build sau khi có worker phù hợp.
 
 ## Từ phân tích đến phê duyệt
 
@@ -73,8 +73,11 @@ Từ [bước 3](build-context.md), `ServiceDefinition` có thêm `runtimeLinks`
 | Topic | Mục đích | Bảo vệ luồng cũ |
 | --- | --- | --- |
 | `manifest.analysis.events` | Lệnh phân tích và phản hồi manifest | Dùng [enqueueManifestAnalysis](../../deployment-service/src/main/java/com/source2deploy/deploymentservice/application/port/output/DeploymentOutboxPort.java). Adapter kiểm tra topic, loại event và ID. Consumer phân tích cũ chỉ xử lý `AnalysisRequestedEvent` |
-| `group.build.events` | Dành cho lệnh nhóm và kết quả build thành công, thất bại | Chưa bật publisher lệnh hay listener nhóm. Consumer `build.events` từ chối lệnh build hoặc hủy có group. Consumer deployment cũ bỏ qua kết quả nhóm |
+| `release.group.events` | Thông báo bản duyệt và yêu cầu retry của [nhóm](release-groups.md) | Chỉ mang ID nhóm, phiên bản và danh sách service. Scheduler phải đọc lại trạng thái nhóm |
+| `group.build.events` | Dành cho lệnh nhóm và kết quả build thành công, thất bại | Đã ghi lệnh hủy job đang chạy vào outbox. Lệnh tạo job và listener nhóm thuộc bước 5. Consumer `build.events` từ chối lệnh build hoặc hủy có group. Consumer deployment cũ bỏ qua kết quả nhóm |
 | `group.registry.events` | Audit khi push image của nhóm | Có ID job, stage và group. Sự kiện audit không được chuyển trạng thái deployment |
+
+`SourceFetchedEvent` bổ sung `expiresAt` theo hạn lưu archive. Luồng đơn vẫn đọc được sự kiện cũ thiếu trường này. Luồng nhóm cần hạn cụ thể để kiểm tra trước khi duyệt và retry.
 
 `DomainEvent.version` vẫn bằng 1. Với nhóm, `correlationId` là ID nhóm. `aggregateId` là deployment điều phối khi phân tích hoặc deployment con khi build. Phần `group` của lệnh và kết quả gồm `releaseGroupId`, `serviceKey`, `manifestVersion`, `sourceSnapshotId`. Các trường bổ sung được bỏ khỏi JSON khi không có nhóm để giữ phép so sánh JSONB của lệnh cũ. Consumer phiên bản cũ có thể bỏ qua trường lạ, vì vậy cần giữ topic tách biệt trong khi nâng cấp.
 

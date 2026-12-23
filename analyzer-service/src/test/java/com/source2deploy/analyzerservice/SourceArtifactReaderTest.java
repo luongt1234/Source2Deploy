@@ -51,6 +51,15 @@ class SourceArtifactReaderTest {
     }
 
     @Test
+    void verifiedArchiveCannotBeReplacedWithAnUnverifiedDirectory(@TempDir Path root) {
+        var reader = new LocalSourceArtifactReader(root, new TarGzSafeExtractor());
+        var ref = new SourceArtifactReaderPort.SnapshotRef(UUID.randomUUID(), UUID.randomUUID(),
+                "a".repeat(40), root.toString(), "b".repeat(64), 10L);
+        assertEquals("SNAPSHOT_ARCHIVE_REQUIRED",
+                assertThrows(ArtifactReadException.class, () -> reader.open(ref)).getErrorCode());
+    }
+
+    @Test
     void shouldExtractLocalTarGzAndCleanupTempOnClose(@TempDir Path root) throws IOException {
         byte[] archiveBytes = createTarGz("Dockerfile", "FROM alpine\nEXPOSE 8080\n", false);
         Path archivePath = root.resolve("snapshot.tar.gz");

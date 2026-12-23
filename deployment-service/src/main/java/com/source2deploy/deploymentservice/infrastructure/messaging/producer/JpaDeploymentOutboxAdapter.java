@@ -7,6 +7,7 @@ import com.source2deploy.deploymentservice.infrastructure.persistence.entity.Dep
 import com.source2deploy.deploymentservice.infrastructure.persistence.repository.SpringDataDeploymentOutboxRepository;
 import com.source2deploy.event.DomainEvent;
 import com.source2deploy.event.KafkaTopics;
+import com.source2deploy.event.build.BuildCancelRequestedEvent;
 import com.source2deploy.event.manifest.ManifestAnalysisRequestedEvent;
 import org.springframework.stereotype.Component;
 
@@ -45,6 +46,13 @@ public class JpaDeploymentOutboxAdapter implements DeploymentOutboxPort {
                 throw new IllegalArgumentException("Invalid manifest analysis route or identity");
             }
             correlationId = ref.releaseGroupId();
+        } else if (payload instanceof BuildCancelRequestedEvent cancel && cancel.group() != null) {
+            if (!KafkaTopics.GROUP_BUILD_EVENTS.equals(topic) || !cancel.deploymentId().equals(deploymentId)
+                    || !cancel.stageExecutionId().equals(stageExecutionId) || !"BuildCancelRequestedEvent".equals(eventType))
+                throw new IllegalArgumentException("Invalid group cancel route or identity");
+            correlationId = cancel.group().releaseGroupId();
+        } else if (KafkaTopics.RELEASE_GROUP_EVENTS.equals(topic)) {
+            correlationId = UUID.fromString(partitionKey);
         }
         UUID stableEventId = commandId != null ? commandId : UUID.randomUUID();
         Instant now = Instant.now();

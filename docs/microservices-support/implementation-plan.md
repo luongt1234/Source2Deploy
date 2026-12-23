@@ -2,7 +2,7 @@
 
 [Phân tích vấn đề và sơ đồ](README.md) · [Luồng một ứng dụng hiện tại](../deployment-flow.md) · Nhánh `feat/microservices-support` · Mốc `6e4b4f8`
 
-**Trạng thái** · Đã hoàn thành [bước 0](baseline.md), [bước 1](contracts.md), [bước 2](discovery.md) và [bước 3](build-context.md). Tiếp theo là [bước 4 — Tạo nhóm và duyệt manifest](#step-4). Tên API, bảng và trạng thái của các bước sau là dự kiến. Bước 0–7 ưu tiên build thật cho monorepo. Bước 8–9 nghiệm thu runtime trên môi trường thử. Bước 10 mở rộng theo nhu cầu.
+**Trạng thái** · Đã hoàn thành [bước 0](baseline.md), [bước 1](contracts.md), [bước 2](discovery.md), [bước 3](build-context.md) và [bước 4](release-groups.md). Tiếp theo là [bước 5 — Lập lịch và build từng service](#step-5). Tên API, bảng và trạng thái của các bước sau là dự kiến. Bước 0–7 ưu tiên build thật cho monorepo. Bước 8–9 nghiệm thu runtime trên môi trường thử. Bước 10 mở rộng theo nhu cầu.
 
 **Cách làm mỗi bước** · Viết test tái hiện trước, chạy để thấy đúng nguyên nhân thất bại, triển khai phần nhỏ nhất, chạy lại test mới và hồi quy module. Khi thay contract, chạy cả bên gửi lẫn bên nhận. Ghi commit, lệnh, kết quả, số test bỏ qua và phần còn mô phỏng vào PR. Chỉ đánh dấu xong khi có bằng chứng cho tiêu chí đạt.
 
@@ -76,22 +76,24 @@ Xem [cách chọn context, tạo manifest và kiểm tra dependency](build-conte
 <a id="step-4"></a>
 ## Bước 4 — Tạo nhóm, duyệt manifest và lưu deployment con
 
-- [ ] Trong `deployment-service`, thêm migration Flyway cho `release_groups`, `release_manifests` và liên kết nhóm với `deployments`. Giữ trường mới nullable cho dữ liệu cũ. Đặt unique theo nhóm và phiên bản manifest, theo nhóm và service cho deployment con. Lưu lịch sử các lần chạy job riêng.
-- [ ] Tạo một bản ghi điều phối cho giai đoạn source và analysis của nhóm. Sử dụng ID deployment điều phối cho các contract hiện có yêu cầu `deploymentId`. Tách nhánh xử lý kết quả source của nhóm để chỉ phát một lệnh phân tích manifest. Không cho bản ghi điều phối bước vào nhánh build đơn.
-- [ ] Lấy source một lần qua `source-service`. Giữ snapshot cho tới khi hết thời hạn retry của nhóm. Deployment con bắt đầu từ plan đã duyệt, sử dụng lại commit, vị trí object, checksum và kích thước của nhóm.
-- [ ] Thêm API qua gateway, kiểm tra quyền theo project và môi trường. Đề xuất các thao tác dưới đây. Trả cùng kết quả cho yêu cầu trùng khóa và cùng nội dung. Từ chối cùng khóa với nội dung khác.
+- [x] Trong `deployment-service`, thêm migration Flyway cho `release_groups`, `release_manifests` và liên kết nhóm với `deployments`. Giữ trường mới nullable cho dữ liệu cũ. Đặt unique theo nhóm và phiên bản manifest, theo nhóm và service cho deployment con. Lưu lịch sử các lần chạy job riêng.
+- [x] Tạo một bản ghi điều phối cho giai đoạn source và analysis của nhóm. Sử dụng ID deployment điều phối cho các contract hiện có yêu cầu `deploymentId`. Tách nhánh xử lý kết quả source của nhóm để chỉ phát một lệnh phân tích manifest. Không cho bản ghi điều phối bước vào nhánh build đơn.
+- [x] Lấy source một lần qua `source-service`. Giữ snapshot cho tới khi hết thời hạn retry của nhóm. Deployment con bắt đầu từ plan đã duyệt, sử dụng lại commit, vị trí object, checksum và kích thước của nhóm.
+- [x] Thêm API qua gateway, kiểm tra quyền theo project và môi trường. Dùng các thao tác dưới đây. Trả cùng kết quả cho yêu cầu trùng khóa và cùng nội dung. Từ chối cùng khóa với nội dung khác.
 
-| API dự kiến | Hành vi |
+| API | Hành vi |
 | --- | --- |
 | `POST /api/v1/release-groups` | Tạo nhóm, trả 202 và ID. Sau khi phân tích, dừng ở `AWAITING_APPROVAL` |
 | `GET /api/v1/release-groups/{id}` | Trả bản nháp hoặc manifest đã duyệt, cảnh báo, kết quả và lý do chặn theo service |
 | `POST /api/v1/release-groups/{id}/approve` | Nhận phiên bản, tập service, override và chính sách. Kiểm tra lại đường dẫn, quyền và quan hệ bắt buộc. Từ chối bản cũ với 409 |
 | `POST /api/v1/release-groups/{id}/cancel` | Ngăn phát job mới và gửi hủy các job đang chạy |
-| `POST /api/v1/release-groups/{id}/services/{key}/retry` | Chỉ chạy lại service đủ điều kiện trên cùng bản đã duyệt |
+| `POST /api/v1/release-groups/{id}/services/{key}/retry` | Đưa service đủ điều kiện về PENDING trên cùng bản đã duyệt |
 
-- [ ] Trong một transaction, khóa phiên bản nhóm, lưu manifest bất biến, tạo một deployment con cho mỗi service đã chọn và ghi outbox. Chặn lựa chọn thiếu phụ thuộc bắt buộc chưa được đáp ứng. Thay đổi source hoặc kế hoạch sau duyệt phải tạo lần phát hành mới.
+- [x] Trong một transaction, khóa phiên bản nhóm, lưu manifest bất biến, tạo một deployment con cho mỗi service đã chọn và ghi outbox. Chặn lựa chọn thiếu phụ thuộc bắt buộc chưa được đáp ứng. Thay đổi source hoặc kế hoạch sau duyệt phải tạo lần phát hành mới.
 
 **Test và tiêu chí đạt** · Migration chạy được trên DB trống và DB có deployment cũ. Hai yêu cầu duyệt đồng thời cho cùng bản chỉ tạo một tập con. Chọn hai trong mười service có một snapshot, hai deployment con, không phát job trước duyệt. Thử sai chủ sở hữu, bản cũ, snapshot hết hạn, hủy trước duyệt và khởi động lại sau khi commit nhưng chưa phát Kafka.
+
+Xem [API, quyền, giao dịch và kiểm tra tích hợp](release-groups.md). Nhóm đã duyệt chờ scheduler ở bước 5. Lệnh hủy job đang chạy được ghi vào outbox, phần xử lý ở worker và tổng hợp trạng thái sẽ đi cùng luồng build nhóm.
 
 <a id="step-5"></a>
 ## Bước 5 — Lập lịch và build từng service

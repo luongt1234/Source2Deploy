@@ -12,7 +12,9 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 
+// Group rows are managed by the release workflow, including its own timeout and cancellation rules.
 @Entity
+@org.hibernate.annotations.SQLRestriction("release_group_id IS NULL")
 @Table(name = "deployments", indexes = {
         @Index(name = "idx_deployments_project_id", columnList = "project_id"),
         @Index(name = "idx_deployments_status", columnList = "status"),

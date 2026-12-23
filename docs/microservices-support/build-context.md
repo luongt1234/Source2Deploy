@@ -1,6 +1,6 @@
 # Bước 3 — Chọn build context và kiểm tra phụ thuộc
 
-[ProjectAnalysisEngine](../../analyzer-service/src/main/java/com/source2deploy/analyzerservice/domain/detector/ProjectAnalysisEngine.java) tạo được 10 plan khớp [Compose của Source2Deploy](../../docker-compose.yml) từ một lần quét. Luồng hiện tại vẫn chọn từng ứng dụng. [ManifestPlanner](../../analyzer-service/src/main/java/com/source2deploy/analyzerservice/application/service/ManifestPlanner.java) tạo bản nháp nhiều ứng dụng trong bộ nhớ. API duyệt và lưu nhóm thuộc [bước 4](implementation-plan.md#step-4).
+[ProjectAnalysisEngine](../../analyzer-service/src/main/java/com/source2deploy/analyzerservice/domain/detector/ProjectAnalysisEngine.java) tạo được 10 plan khớp [Compose của Source2Deploy](../../docker-compose.yml) từ một lần quét. Luồng triển khai đơn vẫn chọn từng ứng dụng. [ManifestPlanner](../../analyzer-service/src/main/java/com/source2deploy/analyzerservice/application/service/ManifestPlanner.java) tạo bản nháp nhiều ứng dụng trong bộ nhớ. [Bước 4](release-groups.md) đã nối bản nháp với Kafka và API duyệt nhóm.
 
 ## Một plan thực tế
 

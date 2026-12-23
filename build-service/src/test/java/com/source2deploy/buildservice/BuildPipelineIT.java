@@ -498,10 +498,60 @@ class BuildPipelineIT {
                                     Integer.class,
                                     dep));
             }
+            verifyReleaseGroup(client, host);
         } finally {
             for (Process p : processes) p.destroy();
             for (Process p : processes) if (!p.waitFor(5, TimeUnit.SECONDS)) p.destroyForcibly();
         }
+    }
+
+    private void verifyReleaseGroup(HttpClient client, String host) throws Exception {
+        String repo = "https://github.com/example/fixture.git";
+        String url = host + "/api/v1/release-groups";
+        db.update("insert into it_deployment.release_project_grants values (?, 'dev', 'fixture', ?)", project, repo);
+        var json = new com.fasterxml.jackson.databind.ObjectMapper();
+        var create = json.writeValueAsString(Map.of("projectId", project, "branch", "release-group",
+                "repositoryUrl", repo, "environment", "dev"));
+        var response = client.send(groupRequest(url, "create-group", create), HttpResponse.BodyHandlers.ofString());
+        assertEquals(202, response.statusCode(), response.body());
+        var group = UUID.fromString(json.readTree(response.body()).at("/data/id").asText());
+        UUID coordinator = db.queryForObject(
+                "select coordinator_id from it_deployment.release_groups where id=?", UUID.class, group);
+        await().atMost(Duration.ofSeconds(60)).until(() -> db.queryForObject(
+                "select status from it_deployment.release_groups where id=?", String.class, group)
+                .matches("AWAITING_APPROVAL|FAILED"));
+        var get = HttpRequest.newBuilder(URI.create(url + "/" + group))
+                .header("X-S2D-Gateway-Key", "e".repeat(64)).header("X-S2D-User-Subject", "fixture").build();
+        var draft = json.readTree(client.send(get, HttpResponse.BodyHandlers.ofString()).body()).required("data");
+        assertEquals("AWAITING_APPROVAL", draft.path("status").asText(), draft.toString());
+        assertEquals(10, draft.at("/proposal/draft/services").size());
+        assertEquals(0, draft.path("children").size());
+        assertEquals(0, db.queryForObject("select count(*) from build_jobs where deployment_id=?", Integer.class, coordinator));
+        assertEquals(1, db.queryForObject("select count(*) from it_source.sources where deployment_id=?", Integer.class, coordinator));
+        String approval = """
+                {"manifestVersion":1,"selectedServices":["app-1","app-2"],
+                 "failurePolicy":"ALL_OR_NOTHING","maxParallelBuilds":2}
+                """;
+        var approve = groupRequest(url + "/" + group + "/approve", "approve-group", approval);
+        var accepted = client.send(approve, HttpResponse.BodyHandlers.ofString());
+        assertEquals(202, accepted.statusCode(), accepted.body());
+        assertEquals(json.readTree(accepted.body()).required("data"),
+                json.readTree(client.send(approve, HttpResponse.BodyHandlers.ofString()).body()).required("data"));
+        assertEquals(2, db.queryForObject("""
+                select count(*) from it_deployment.deployments d join it_source.sources s
+                on d.source_snapshot_id=s.id and d.archive_checksum=s.archive_checksum
+                where d.release_group_id=? and d.service_key is not null and s.deployment_id=?
+                """, Integer.class, group, coordinator));
+        System.out.println("Workflow release-group: 10 plans, 1 snapshot, 2 approved services");
+    }
+
+    private static HttpRequest groupRequest(String path, String key, String body) {
+        return HttpRequest.newBuilder(URI.create(path))
+                .header("Content-Type", "application/json")
+                .header("X-S2D-Gateway-Key", "e".repeat(64))
+                .header("X-S2D-User-Subject", "fixture")
+                .header("Idempotency-Key", key)
+                .POST(HttpRequest.BodyPublishers.ofString(body)).build();
     }
 
     @Test

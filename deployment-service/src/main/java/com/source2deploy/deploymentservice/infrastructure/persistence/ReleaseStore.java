@@ -1,0 +1,227 @@
+package com.source2deploy.deploymentservice.infrastructure.persistence;
+
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.source2deploy.deploymentservice.domain.exception.ReleaseException;
+import com.source2deploy.deploymentservice.domain.model.ReleaseGroup;
+import com.source2deploy.deploymentservice.domain.model.ReleaseGroup.*;
+import com.source2deploy.deploymentservice.domain.model.ReleasePolicy.Create;
+import com.source2deploy.event.manifest.*;
+import com.source2deploy.event.source.SourceFetchedEvent;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Repository;
+
+import java.sql.Timestamp;
+import java.time.Instant;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.function.Supplier;
+
+import static com.source2deploy.deploymentservice.domain.exception.ReleaseException.Reason.*;
+
+/** Group writes use the same transaction and DataSource as the deployment outbox. */
+@Repository
+public class ReleaseStore {
+    private final JdbcTemplate db;
+    private final ObjectMapper json;
+
+    public ReleaseStore(JdbcTemplate db, ObjectMapper json) {
+        this.db = db;
+        this.json = json;
+    }
+
+    private String encode(Object value) {
+        try {
+            return json.writeValueAsString(value);
+        } catch (JsonProcessingException ex) {
+            throw new IllegalStateException("Cannot serialize release", ex);
+        }
+    }
+
+    private <T> T decode(String value, Class<T> type) {
+        try {
+            return json.readValue(value, type);
+        } catch (JsonProcessingException ex) {
+            throw new IllegalStateException("Invalid stored release", ex);
+        }
+    }
+
+    public void requireGrant(UUID project, String environment, String owner, String repository) {
+        if (owner == null || owner.isBlank() || db.queryForList("""
+                select 1 from release_project_grants where project_id=? and environment=?
+                  and principal=? and repository_url=? for share
+                """, Integer.class, project, environment, owner, repository).isEmpty())
+            throw new ReleaseException(FORBIDDEN, "RELEASE_FORBIDDEN");
+    }
+
+    public Receipt once(String principal, String key, Object command, Supplier<Receipt> execute) {
+        if (key == null || key.isBlank() || key.length() > 128)
+            throw new IllegalArgumentException("Idempotency-Key is required");
+        String request = encode(command);
+        int claimed = db.update("""
+                insert into release_commands(principal,idempotency_key,request_json)
+                values (?,?,?::jsonb) on conflict do nothing
+                """, principal, key, request);
+        if (claimed == 0) {
+            var previous = db.queryForList("""
+                    select result_json from release_commands
+                    where principal=? and idempotency_key=? and request_json=?::jsonb
+                    """, String.class, principal, key, request);
+            if (previous.isEmpty()) throw new ReleaseException(CONFLICT, "IDEMPOTENCY_CONFLICT");
+            return decode(previous.getFirst(), Receipt.class);
+        }
+        var result = execute.get();
+        db.update("update release_commands set result_json=? where principal=? and idempotency_key=?",
+                encode(result), principal, key);
+        return result;
+    }
+
+    public void create(UUID id, UUID coordinator, UUID stage, UUID command, String owner, Create input, Instant deadline) {
+        db.update("""
+                insert into release_groups(id,coordinator_id,status,stage_id,fetch_command_id,deadline_at)
+                values (?,?,'FETCHING_SOURCE',?,?,?)
+                """, id, coordinator, stage, command, Timestamp.from(deadline));
+        db.update("""
+                insert into deployments(id,project_id,repository_url,branch,commit_hash,environment,created_by,
+                                        workflow_version,status,release_group_id)
+                values (?,?,?,?,?,?,?,3,'FETCHING_SOURCE',?)
+                """, coordinator, input.projectId(), input.repositoryUrl(), input.branch(), input.commitHash(),
+                input.environment(), owner, id);
+    }
+
+    public Optional<ReleaseGroup> lockCoordinator(UUID coordinator) {
+        return find("g.coordinator_id=?", coordinator, true);
+    }
+
+    public ReleaseGroup byId(UUID id, boolean lock) {
+        return find("g.id=?", id, lock).orElseThrow(() -> new ReleaseException(NOT_FOUND, "RELEASE_NOT_FOUND"));
+    }
+
+    private Optional<ReleaseGroup> find(String condition, UUID id, boolean lock) {
+        String sql = """
+                select g.*,d.project_id,d.created_by,d.environment,d.repository_url,d.branch,
+                       d.commit_hash,d.source_storage_path,d.archive_checksum,d.archive_size
+                from release_groups g join deployments d on g.coordinator_id=d.id where
+                """ + condition + (lock ? " for update of g" : " for share of g");
+        return db.query(sql, (r, i) -> {
+            Timestamp expires = r.getTimestamp("snapshot_expires_at");
+            return new ReleaseGroup(idAt(r, "id"), idAt(r, "coordinator_id"), Status.valueOf(r.getString("status")),
+                    idAt(r, "stage_id"), idAt(r, "fetch_command_id"), idAt(r, "analysis_command_id"),
+                    r.getObject("manifest_version", Long.class), expires == null ? null : expires.toInstant(),
+                    r.getString("error_code"), idAt(r, "project_id"), r.getString("created_by"),
+                    r.getString("environment"), r.getString("repository_url"), r.getString("branch"),
+                    r.getString("commit_hash"), r.getString("source_storage_path"), r.getString("archive_checksum"),
+                    r.getObject("archive_size", Long.class));
+        }, id).stream().findFirst();
+    }
+
+    private static UUID idAt(java.sql.ResultSet row, String key) throws java.sql.SQLException {
+        return row.getObject(key, UUID.class);
+    }
+
+    public void analyzing(ReleaseGroup g, SourceFetchedEvent source, ManifestAnalysisRef ref, Instant deadline) {
+        db.update("""
+                update deployments set source_snapshot_id=?,commit_hash=?,source_storage_path=?,archive_checksum=?,
+                    archive_size=?,status='ANALYZING',updated_at=now() where id=?
+                """, source.sourceSnapshotId(), source.commitHash(), source.storagePath(), source.archiveChecksum(),
+                source.sizeBytes(), g.coordinatorId());
+        db.update("""
+                update release_groups set status='ANALYZING',stage_id=?,analysis_command_id=?,deadline_at=?,
+                    snapshot_expires_at=?,version=version+1,updated_at=now() where id=?
+                """, ref.stageExecutionId(), ref.commandId(), Timestamp.from(deadline), Timestamp.from(source.expiresAt()), g.id());
+    }
+
+    public void propose(ReleaseGroup g, ManifestProposedEvent proposal) {
+        long version = proposal.draft().manifestVersion();
+        db.update("insert into release_manifests(release_group_id,manifest_version,proposal_json) values (?,?,?)",
+                g.id(), version, encode(proposal));
+        db.update("update release_groups set manifest_version=? where id=?", version, g.id());
+        transition(g, Status.AWAITING_APPROVAL, null);
+    }
+
+    public void transition(ReleaseGroup g, Status status, String error) {
+        db.update("""
+                update release_groups set status=?,error_code=?,deadline_at=null,version=version+1,updated_at=now()
+                where id=?
+                """, status.name(), error, g.id());
+        if (g.status() == Status.FETCHING_SOURCE || g.status() == Status.ANALYZING) {
+            String terminal = status == Status.AWAITING_APPROVAL ? "COMPLETED" : status.name();
+            db.update("update deployments set status=?,error_code=?,completed_at=now(),updated_at=now() where id=?",
+                    terminal, error, g.coordinatorId());
+        }
+    }
+
+    public ManifestProposedEvent proposal(ReleaseGroup g) {
+        if (g.manifestVersion() == null) return null;
+        return decode(db.queryForObject("""
+                select proposal_json from release_manifests where release_group_id=? and manifest_version=?
+                """, String.class, g.id(), g.manifestVersion()), ManifestProposedEvent.class);
+    }
+
+    public ApprovedRelease approval(ReleaseGroup g) {
+        return db.queryForList("select approved_json from release_approvals where release_group_id=?", String.class, g.id())
+                .stream().map(value -> decode(value, ApprovedRelease.class)).findFirst().orElse(null);
+    }
+
+    public void approve(ReleaseGroup g, ApprovedRelease approval) {
+        db.update("""
+                insert into release_approvals(release_group_id,manifest_version,approved_json,approved_by)
+                values (?,?,?,?)
+                """, g.id(), g.manifestVersion(), encode(approval), g.owner());
+        for (var service : approval.manifest().services()) {
+            if (!approval.selectedServices().contains(service.serviceKey())) continue;
+            var plan = service.buildPlan();
+            db.update("""
+                    insert into deployments(id,project_id,repository_url,branch,environment,created_by,workflow_version,
+                        status,release_group_id,service_key,manifest_version,source_snapshot_id,commit_hash,
+                        source_storage_path,archive_checksum,archive_size,build_plan_json,dockerfile_path,container_port)
+                    select ?,project_id,repository_url,branch,environment,created_by,3,'PENDING',release_group_id,?,?,
+                        source_snapshot_id,commit_hash,source_storage_path,archive_checksum,archive_size,?,?,?
+                    from deployments where id=?
+                    """, UUID.randomUUID(), service.serviceKey(), g.manifestVersion(), encode(plan),
+                    plan.dockerfilePath(), plan.targetPort(), g.coordinatorId());
+        }
+        transition(g, Status.APPROVED, null);
+    }
+
+    public List<Child> children(UUID id) {
+        return db.query("""
+                select id,service_key,status,build_job_id,image_repository,image_digest,error_code from deployments
+                where release_group_id=? and service_key is not null order by service_key
+                """, (r, i) -> new Child(idAt(r, "id"), r.getString("service_key"), r.getString("status"),
+                idAt(r, "build_job_id"), r.getString("image_repository"), r.getString("image_digest"),
+                r.getString("error_code")), id);
+    }
+
+    public record Attempt(UUID deployment, String key, UUID job, UUID stage) {}
+
+    public List<Attempt> cancelChildren(UUID id) {
+        var active = db.query("""
+                select d.id,d.service_key,d.build_job_id,a.stage_execution_id
+                from deployments d join release_build_attempts a on a.job_id=d.build_job_id and a.deployment_id=d.id
+                where d.release_group_id=? and d.status='BUILDING' and d.service_key is not null
+                """, (r, i) -> new Attempt(idAt(r, "id"), r.getString("service_key"),
+                idAt(r, "build_job_id"), idAt(r, "stage_execution_id")), id);
+        db.update("""
+                update deployments set status=case when status='BUILDING' then 'CANCEL_REQUESTED' else 'CANCELLED' end,
+                    updated_at=now() where release_group_id=? and service_key is not null and status in ('PENDING','BUILDING')
+                """, id);
+        return active;
+    }
+
+    public boolean retry(ReleaseGroup g, String key) {
+        return db.update("""
+                update deployments set status='PENDING',build_job_id=null,error_code=null,error_message=null,
+                    completed_at=null,updated_at=now() where release_group_id=? and service_key=?
+                    and manifest_version=? and status='FAILED' and image_digest is null
+                """, g.id(), key, g.manifestVersion()) == 1;
+    }
+
+    public List<UUID> timedOut(Instant now) {
+        return db.queryForList("""
+                select coordinator_id from release_groups where deadline_at<=? order by deadline_at
+                limit 100 for update skip locked
+                """, UUID.class, Timestamp.from(now));
+    }
+}

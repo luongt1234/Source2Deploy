@@ -54,6 +54,9 @@ public class LocalSourceArtifactReader implements SourceArtifactReaderPort {
         }
 
         if (Files.isDirectory(realCandidate)) {
+            if (snapshotRef.archiveChecksum() != null || snapshotRef.sizeBytes() != null)
+                throw new ArtifactReadException("SNAPSHOT_ARCHIVE_REQUIRED",
+                        "A directory cannot be verified against an archive checksum", false);
             return new BorrowedWorkspace(realCandidate);
         }
 
