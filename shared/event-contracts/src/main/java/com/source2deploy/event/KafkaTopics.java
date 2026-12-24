@@ -16,6 +16,7 @@ public final class KafkaTopics {
     public static final String RELEASE_GROUP_EVENTS = "release.group.events";
     public static final String MANIFEST_ANALYSIS_EVENTS = "manifest.analysis.events";
     public static final String GROUP_INFRASTRUCTURE_EVENTS = "group.infrastructure.events";
+    public static final String GROUP_INFRASTRUCTURE_RESULTS = "group.infrastructure.results";
     public static final String GROUP_BUILD_EVENTS = "group.build.events";
     public static final String GROUP_REGISTRY_EVENTS = "group.registry.events";
     public static final String BUILD_EVENTS = "build.events";

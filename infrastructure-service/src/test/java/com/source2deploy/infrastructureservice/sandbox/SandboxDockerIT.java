@@ -1,0 +1,229 @@
+package com.source2deploy.infrastructureservice.sandbox;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.source2deploy.event.manifest.GroupInfrastructureRequestedEvent;
+import com.source2deploy.event.manifest.GroupInfrastructureRequestedEvent.Workload;
+import com.source2deploy.event.manifest.ServiceDefinition.Readiness;
+import com.source2deploy.event.manifest.ServiceDefinition.Visibility;
+import org.junit.jupiter.api.Test;
+
+import com.source2deploy.event.DomainEvent;
+import com.source2deploy.event.KafkaTopics;
+import org.apache.kafka.clients.consumer.KafkaConsumer;
+import org.apache.kafka.common.serialization.StringDeserializer;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.kafka.core.KafkaTemplate;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.testcontainers.containers.KafkaContainer;
+import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.utility.DockerImageName;
+
+import java.nio.file.Files;
+import java.time.Duration;
+import java.time.Instant;
+import java.net.Socket;
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.TimeUnit;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+/** Explicit opt-in. Requires Docker Desktop, Buildx and cached Python and HAProxy images. */
+@Testcontainers
+@SpringBootTest(properties = {"release.sandbox.enabled=true", "release.sandbox.registry=localhost:5000/source2deploy"})
+@org.springframework.test.annotation.DirtiesContext
+class SandboxDockerIT {
+    @Container
+    static PostgreSQLContainer<?> pg = new PostgreSQLContainer<>("postgres:16-alpine");
+    @Container
+    static KafkaContainer broker = new KafkaContainer(DockerImageName.parse("confluentinc/cp-kafka:7.6.1"));
+
+    @DynamicPropertySource
+    static void properties(DynamicPropertyRegistry registry) throws Exception {
+        var file = Files.createTempFile("sandbox-test-", ".key");
+        Files.writeString(file, "c".repeat(64));
+        file.toFile().deleteOnExit();
+        registry.add("spring.datasource.url", pg::getJdbcUrl);
+        registry.add("spring.datasource.username", pg::getUsername);
+        registry.add("spring.datasource.password", pg::getPassword);
+        registry.add("spring.kafka.bootstrap-servers", broker::getBootstrapServers);
+        registry.add("security.gateway.key-file", file::toString);
+    }
+
+    @Autowired JdbcTemplate db;
+    @Autowired KafkaTemplate<String, Object> kafka;
+    @Autowired ObjectMapper json;
+
+    final DockerCli docker = new DockerCli(new ObjectMapper());
+    final DockerSandbox sandbox = new DockerSandbox(docker);
+
+    @Test
+    void reconcileOnRealDocker() throws Exception {
+        var project = UUID.randomUUID();
+        var prefix = "localhost:5000/source2deploy/" + project + "/";
+        var token = UUID.randomUUID();
+        var image = build(prefix + "api");
+        String scope = null;
+        try {
+            docker.run("tag", prefix + "api:fixture", prefix + "worker:fixture");
+            var worker = digest(prefix + "worker");
+            var request = new GroupInfrastructureRequestedEvent(UUID.randomUUID(), UUID.randomUUID(), 1,
+                    project, "test", Map.of("api", image, "worker", worker),
+                    Map.of("api", new Workload(8080, Visibility.PUBLIC, new Readiness("/", 3),
+                                    Map.of("TOKEN", "s2d-secret://" + token + "/TOKEN")),
+                            "worker", new Workload(8080, Visibility.INTERNAL, null, Map.of())));
+            scope = DockerSandbox.scope(request);
+            var grants = Map.of("api", new SandboxPolicy.Grant(10001, 128, 250, Map.of("TOKEN", token)),
+                    "worker", new SandboxPolicy.Grant(10002, 128, 250, Map.of()));
+            assertThrows(SandboxPolicy.Denied.class, () -> sandbox.prepare(request, grants));
+            docker.run("volume", "create", "--label", "s2d.scope=" + scope, "--label", "s2d.service=api", "s2d-secret-" + token);
+            docker.run("run", "--rm", "--network", "none", "--volume", "s2d-secret-" + token + ":/data",
+                    "python:3.12-alpine", "sh", "-ec", "echo fixture > /data/value && chmod 400 /data/value && chown 10001 /data/value");
+            db.update("""
+                    insert into sandbox_services values
+                    (?,'test','api',8080,true,10001,128,250,true,null,null),
+                    (?,'test','worker',8080,false,10002,128,250,true,null,null)
+                    """, project, project);
+            db.update("insert into sandbox_secret_versions values (?,?,'test','api','TOKEN',true)", token, project);
+            request.images().forEach((key, ref) -> db.update("""
+                    insert into sandbox_image_reviews values (?,'test',?,?,true,true,true,true,now()+interval '10 days')
+                    """, project, key, ref));
+            send(request);
+            send(request);
+            var prepared = result(request);
+            assertNull(prepared.errorCode());
+            assertEquals(scope, prepared.network());
+            var proxy = scope + "-ingress-proxy";
+            var proxyId = id(proxy);
+            var apiName = prepared.containers().get("api");
+            var internal = prepared.containers().get("worker");
+            var apiId = id(apiName);
+            var internalId = id(internal);
+            assertEquals("created", docker.inspect("container", apiName).at("/State/Status").asText());
+            assertEquals(prepared, sandbox.prepare(request, grants));
+            assertEquals(apiId, id(apiName));
+            assertEquals(internalId, id(internal));
+            docker.run("rm", internal);
+            send(request);
+            org.awaitility.Awaitility.await().atMost(Duration.ofSeconds(60)).until(() ->
+                    docker.inspect("container", internal) != null && db.queryForObject(
+                            "select count(*) from sandbox_commands where status='PREPARED' and next_attempt is null and published_at is not null",
+                            Integer.class) == 1);
+            assertNotEquals(internalId, id(internal));
+            assertEquals(proxyId, id(proxy));
+            docker.run("update", "--cpus", "0.5", internal);
+            assertThrows(SandboxUnavailable.class, () -> sandbox.prepare(request, grants));
+            docker.run("update", "--cpus", "0.25", internal);
+            docker.run("start", internal, apiName);
+            awaitHttp(prepared.loopbackPort(), "api", 200);
+            awaitHttp(prepared.loopbackPort(), "worker", 403);
+            assertEquals("200", docker.run("exec", apiName, "python", "-c",
+                    "import urllib.request;print(urllib.request.urlopen('http://worker:8080',timeout=3).status)"));
+            assertThrows(SandboxUnavailable.class, () -> docker.run("exec", internal, "ls", "/run/secrets/TOKEN"));
+            assertEquals("fixture", docker.run("exec", apiName, "cat", "/run/secrets/TOKEN/value"));
+            assertFalse(docker.inspect("container", apiName).at("/Mounts/0/RW").asBoolean(true));
+            org.awaitility.Awaitility.await().atMost(Duration.ofSeconds(20)).until(() ->
+                    "healthy".equals(docker.inspect("container", apiName).at("/State/Health/Status").asText()));
+            assertTrue(docker.inspect("container", internal).at("/HostConfig/PortBindings").isEmpty());
+            assertEquals("blocked", docker.run("run", "--rm", "--network", scope + "-edge", "python:3.12-alpine",
+                    "sh", "-c", "getent hosts worker || echo blocked"));
+            var privateIp = docker.inspect("container", internal).at("/NetworkSettings/Networks/" + scope + "/IPAddress").asText();
+            assertFalse(privateIp.isBlank());
+            assertEquals("blocked", docker.run("run", "--rm", "--network", scope + "-edge", "python:3.12-alpine",
+                    "python", "-c", "import socket;s=socket.socket();s.settimeout(2);print('blocked' if s.connect_ex(('"
+                    + privateIp + "',8080)) else 'exposed')"));
+            assertEquals(1, db.update("update sandbox_commands set status='RETIRING',next_attempt=now() where command_id=?",
+                    request.commandId()));
+            org.awaitility.Awaitility.await().atMost(Duration.ofSeconds(30)).until(() ->
+                    "RETIRED".equals(db.queryForObject("select status from sandbox_commands", String.class)));
+            sandbox.retire(request);
+            assertNull(docker.inspect("container", internal));
+            assertNull(docker.inspect("container", apiName));
+            assertEquals(proxyId, id(proxy));
+            assertTrue(docker.inspect("network", scope).path("Internal").asBoolean());
+        } finally {
+            if (scope != null) {
+                for (var suffix : List.of("-api", "-worker", "-ingress-proxy")) cleanup("rm", "-f", scope + suffix);
+                cleanup("network", "rm", scope + "-edge");
+                cleanup("network", "rm", scope);
+            }
+            cleanup("volume", "rm", "s2d-secret-" + token);
+            cleanup("image", "rm", prefix + "worker:fixture", prefix + "api:fixture");
+        }
+    }
+
+    private void send(GroupInfrastructureRequestedEvent request) throws Exception {
+        var event = new DomainEvent<>(request.commandId(), "GroupInfrastructureRequestedEvent", UUID.randomUUID(),
+                request.releaseGroupId(), Instant.now(), 1, request);
+        kafka.send(KafkaTopics.GROUP_INFRASTRUCTURE_EVENTS, request.releaseGroupId().toString(), event)
+                .get(30, TimeUnit.SECONDS);
+    }
+
+    private com.source2deploy.event.manifest.GroupInfrastructureResultEvent result(GroupInfrastructureRequestedEvent request)
+            throws Exception {
+        try (var consumer = new KafkaConsumer<>(Map.of("bootstrap.servers", broker.getBootstrapServers(),
+                "group.id", "test", "auto.offset.reset", "earliest"), new StringDeserializer(), new StringDeserializer())) {
+            consumer.subscribe(List.of(KafkaTopics.GROUP_INFRASTRUCTURE_RESULTS));
+            for (int i = 0; i < 60; i++) {
+                for (var record : consumer.poll(Duration.ofSeconds(1))) {
+                    var event = json.readTree(record.value());
+                    assertEquals(request.releaseGroupId().toString(), record.key());
+                    assertEquals("GroupInfrastructureResultEvent", event.path("eventType").asText());
+                    assertFalse(record.value().contains("s2d-secret://"));
+                    return json.treeToValue(event.path("payload"),
+                            com.source2deploy.event.manifest.GroupInfrastructureResultEvent.class);
+                }
+            }
+        }
+        throw new AssertionError("Missing infrastructure result");
+    }
+
+    private String id(String name) {
+        return docker.inspect("container", name).path("Id").asText();
+    }
+
+    private String build(String repo) throws Exception {
+        var build = new ProcessBuilder("docker","buildx","build","--quiet","--network=none","--provenance=false",
+                "--sbom=false","--load","-t",repo + ":fixture","-").inheritIO().redirectInput(ProcessBuilder.Redirect.PIPE).start();
+        try (var input = build.getOutputStream()) {
+            input.write("FROM python:3.12-alpine\nCMD [\"python\",\"-m\",\"http.server\",\"8080\"]\n".getBytes(StandardCharsets.UTF_8));
+        }
+        assertTrue(build.waitFor(60, TimeUnit.SECONDS));
+        assertEquals(0, build.exitValue());
+        return digest(repo);
+    }
+
+    private String digest(String repo) {
+        for (var digest : docker.inspect("image", repo + ":fixture").path("RepoDigests"))
+            if (digest.asText().startsWith(repo + "@")) return digest.asText();
+        throw new AssertionError("Missing local digest");
+    }
+
+    private void awaitHttp(int port, String host, int expected) throws Exception {
+        String status = null;
+        for (int i = 0; i < 30; i++) {
+            try (var socket = new Socket("127.0.0.1", port)) {
+                socket.setSoTimeout(3000);
+                socket.getOutputStream().write(("GET / HTTP/1.1\r\nHost: " + host + ".localhost:" + port
+                        + "\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
+                status = new String(socket.getInputStream().readNBytes(16), StandardCharsets.US_ASCII);
+                if (status.contains(" " + expected + " ")) return;
+            } catch (java.io.IOException notReady) {
+                status = notReady.getMessage();
+            }
+            Thread.sleep(500);
+        }
+        fail("Unexpected HTTP response " + status);
+    }
+
+    private void cleanup(String... args) {
+        try { docker.run(args); } catch (SandboxUnavailable ignored) {}
+    }
+}

@@ -26,7 +26,8 @@ public final class ReleasePolicy {
 
     public record Changes(ServiceDefinition.Visibility visibility, ServiceDefinition.Readiness readiness,
                           List<String> readyAfter,
-                          @JsonInclude(JsonInclude.Include.NON_NULL) Map<String, String> imageInputs) {}
+                          @JsonInclude(JsonInclude.Include.NON_NULL) Map<String, String> imageInputs,
+                          @JsonInclude(JsonInclude.Include.NON_NULL) Map<String, String> configRefs) {}
 
     public record Approve(long manifestVersion, List<String> selectedServices, Map<String, Changes> overrides,
                           ApprovedRelease.FailurePolicy failurePolicy, int maxParallelBuilds,
@@ -64,7 +65,8 @@ public final class ReleasePolicy {
                         dependencies, changes.readyAfter() == null ? service.readyAfter() : changes.readyAfter(),
                         changes.visibility() == null ? service.visibility() : changes.visibility(),
                         changes.readiness() == null ? service.readiness() : changes.readiness(),
-                        service.configRefs(), service.runtimeLinks(), inputs);
+                        changes.configRefs() == null ? service.configRefs() : changes.configRefs(),
+                        service.runtimeLinks(), inputs);
             }).toList();
             var approved = new DeploymentManifest(draft.schemaVersion(), manifestVersion, draft.source(), services);
             return new ApprovedRelease(id, approved, environment, selectedServices, failurePolicy, maxParallelBuilds, rollout);

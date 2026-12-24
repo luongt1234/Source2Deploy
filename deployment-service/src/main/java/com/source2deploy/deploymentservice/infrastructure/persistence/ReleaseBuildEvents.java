@@ -7,6 +7,7 @@ import com.source2deploy.event.KafkaTopics;
 import com.source2deploy.event.build.ReleaseBuildProgressEvent;
 import com.source2deploy.event.manifest.ApprovedRelease;
 import com.source2deploy.event.manifest.GroupInfrastructureRequestedEvent;
+import com.source2deploy.event.manifest.ServiceDefinition;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
@@ -53,8 +54,11 @@ public class ReleaseBuildEvents {
                 values (?,?,'REQUEST_INFRASTRUCTURE',?) on conflict do nothing
                 """, group.id(), group.manifestVersion(), commandId);
         if (created == 0) return;
+        var workloads = approval.manifest().services().stream()
+                .filter(service -> images.containsKey(service.serviceKey()))
+                .collect(Collectors.toMap(ServiceDefinition::serviceKey, GroupInfrastructureRequestedEvent.Workload::from));
         var command = new GroupInfrastructureRequestedEvent(commandId, group.id(), group.manifestVersion(),
-                group.projectId(), group.environment(), images);
+                group.projectId(), group.environment(), images, workloads);
         outbox.enqueue(commandId, group.coordinatorId(), group.stageId(), KafkaTopics.GROUP_INFRASTRUCTURE_EVENTS,
                 group.id().toString(), "GroupInfrastructureRequestedEvent", command);
     }

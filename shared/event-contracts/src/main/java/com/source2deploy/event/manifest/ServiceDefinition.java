@@ -88,6 +88,10 @@ public record ServiceDefinition(
         buildDependsOn.forEach(ServiceDefinition::validateKey);
         readyAfter.forEach(ServiceDefinition::validateKey);
         configRefs = Map.copyOf(configRefs);
+        validateConfigRefs(configRefs);
+    }
+
+    public static void validateConfigRefs(Map<String, String> configRefs) {
         configRefs.forEach((key, ref) -> {
             var match = SECRET_REF.matcher(ref);
             if (!match.matches() || !key.equals(match.group(1)))

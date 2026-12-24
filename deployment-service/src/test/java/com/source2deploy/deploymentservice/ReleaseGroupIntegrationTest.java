@@ -539,10 +539,14 @@ class ReleaseGroupIntegrationTest {
     @Test
     void concurrentFinalResultsAndRelayRestartProduceOneSharedCommand() throws Exception {
         var id = draft();
-        String request = APPROVE.replace("\"manifestVersion\"", "\"rollout\":true,\"manifestVersion\"");
+        String ref = "s2d-secret://" + UUID.randomUUID() + "/TOKEN";
+        String request = APPROVE.replace("\"manifestVersion\"", "\"rollout\":true,\"manifestVersion\"")
+                .replace("\"visibility\"", "\"configRefs\":{\"TOKEN\":\"" + ref + "\"},\"visibility\"");
+        command("/" + id + "/approve", "invalid", request.replace(ref, "raw")).andExpect(status().isBadRequest());
         command("/" + id + "/approve", "deploy", request).andExpect(status().isAccepted());
         assertEquals(2, scheduler(2).dispatch());
         var batch = jobs(id);
+        assertFalse(json.writeValueAsString(batch).contains(ref));
         var a = success(batch.getFirst(), DIGEST);
         var b = success(batch.getLast(), DIGEST);
         var gate = new CyclicBarrier(3);
@@ -564,6 +568,10 @@ class ReleaseGroupIntegrationTest {
         assertEquals(1, infrastructure(id));
         var payload = outbox(id, "GroupInfrastructureRequestedEvent", JsonNode.class);
         assertEquals(2, payload.path("images").size());
+        assertEquals("PUBLIC", payload.at("/workloads/app-1/visibility").asText());
+        assertEquals("INTERNAL", payload.at("/workloads/app-2/visibility").asText());
+        assertEquals(8080, payload.at("/workloads/app-1/port").asInt());
+        assertEquals(ref, payload.at("/workloads/app-1/configRefs/TOKEN").asText());
         assertTrue(payload.at("/images/app-1").asText().endsWith("@" + DIGEST));
         assertFalse(payload.toString().contains("s3://"));
         var relay = new DeploymentOutboxPublisher(outbox, kafka, json, transactions, 500, 30, 5);

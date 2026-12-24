@@ -1,0 +1,192 @@
+package com.source2deploy.infrastructureservice.sandbox;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.source2deploy.event.DomainEvent;
+import com.source2deploy.event.manifest.GroupInfrastructureRequestedEvent;
+import com.source2deploy.event.manifest.GroupInfrastructureRequestedEvent.Workload;
+import com.source2deploy.event.manifest.GroupInfrastructureResultEvent;
+import com.source2deploy.event.manifest.ServiceDefinition.Visibility;
+import org.flywaydb.core.Flyway;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.kafka.core.KafkaTemplate;
+import org.springframework.transaction.support.TransactionTemplate;
+import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+
+import java.time.Instant;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executors;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
+
+@Testcontainers(disabledWithoutDocker = true)
+class SandboxWorkerTest {
+    @Container
+    static PostgreSQLContainer<?> pg = new PostgreSQLContainer<>("postgres:16-alpine");
+    final ObjectMapper json = new ObjectMapper().findAndRegisterModules();
+    final UUID project = UUID.randomUUID();
+    final String registry = "localhost:5000/source2deploy";
+    final UUID version = UUID.randomUUID();
+    final String image = registry + "/" + project + "/api@sha256:" + "1".repeat(64);
+    final Workload api = new Workload(8080, Visibility.PUBLIC, null,
+            Map.of("TOKEN", "s2d-secret://" + version + "/TOKEN"));
+    final SandboxRuntime runtime = mock(SandboxRuntime.class);
+    final KafkaTemplate<String, Object> kafka = mock(KafkaTemplate.class);
+    JdbcTemplate db;
+    TransactionTemplate tx;
+    SandboxWorker worker;
+
+    @BeforeEach
+    void setup() {
+        var ds = new DriverManagerDataSource(pg.getJdbcUrl(), pg.getUsername(), pg.getPassword());
+        Flyway.configure().dataSource(ds).load().migrate();
+        db = new JdbcTemplate(ds);
+        tx = new TransactionTemplate(new DataSourceTransactionManager(ds));
+        db.update("truncate sandbox_services,sandbox_commands cascade");
+        db.update("insert into sandbox_services values (?,'test','api',8080,true,10001,128,250,true,'app',2)", project);
+        db.update("insert into sandbox_image_reviews values (?,'test','api',?,true,true,true,true,now()+interval '10 days')", project, image);
+        db.update("insert into sandbox_migrations values (?,'test','api','app',2,'owner',true,'APPLIED')", project);
+        db.update("insert into sandbox_secret_versions values (?,?,'test','api','TOKEN',true)", version, project);
+        worker = worker(runtime);
+    }
+
+    SandboxWorker worker(SandboxRuntime docker) {
+        return new SandboxWorker(db, json, new SandboxPolicy(db, registry), docker, kafka);
+    }
+
+    GroupInfrastructureRequestedEvent request() {
+        return new GroupInfrastructureRequestedEvent(UUID.randomUUID(), UUID.randomUUID(), 1, project, "test",
+                Map.of("api", image), Map.of("api", api));
+    }
+
+    void submit(GroupInfrastructureRequestedEvent cmd) {
+        tx.executeWithoutResult(t -> worker.receive(new DomainEvent<>(cmd.commandId(), "GroupInfrastructureRequestedEvent",
+                UUID.randomUUID(), cmd.releaseGroupId(), Instant.now(), 1, json.convertValue(cmd, Map.class))));
+    }
+
+    void tick() {
+        tx.executeWithoutResult(t -> {
+            try { worker.reconcile(); } catch (Exception e) { throw new RuntimeException(e); }
+        });
+    }
+
+    String status(GroupInfrastructureRequestedEvent cmd) {
+        return db.queryForObject("select status from sandbox_commands where command_id=?", String.class, cmd.commandId());
+    }
+
+    void denied(String expected) {
+        var cmd = request();
+        submit(cmd);
+        tick();
+        assertEquals("REJECTED", status(cmd));
+        assertEquals(expected, db.queryForObject("select result#>>'{payload,errorCode}' from sandbox_commands where command_id=?",
+                String.class, cmd.commandId()));
+        verifyNoInteractions(runtime);
+    }
+
+    @Test
+    void legacyCommandsHaveNoPublicDefaultsAndWrongCorrelationIsIgnored() {
+        var cmd = new GroupInfrastructureRequestedEvent(UUID.randomUUID(), UUID.randomUUID(), 1,
+                project, "test", Map.of("api", image));
+        worker.receive(new DomainEvent<>(cmd.commandId(), "GroupInfrastructureRequestedEvent",
+                project, UUID.randomUUID(), Instant.now(), 1, cmd));
+        assertEquals(0, db.queryForObject("select count(*) from sandbox_commands", Integer.class));
+        submit(cmd);
+        tick();
+        assertEquals("REJECTED", status(cmd));
+        assertEquals("MISSING_WORKLOADS", db.queryForObject(
+                "select result#>>'{payload,errorCode}' from sandbox_commands", String.class));
+        verifyNoInteractions(runtime);
+        assertNull(SandboxIngress.config(Map.of("worker",new Workload(8080,Visibility.INTERNAL,null,Map.of()))));
+        assertThrows(IllegalArgumentException.class, () -> new GroupInfrastructureRequestedEvent(UUID.randomUUID(),
+                UUID.randomUUID(), 1, project,"test", Map.of("api",image), Map.of("other",api)));
+    }
+
+    @Test
+    void invalidHealthPathAndNamespaceFailClosed() {
+        var policy = new SandboxPolicy(db, registry);
+        var invalid = new Workload(8080, Visibility.PUBLIC,
+                new com.source2deploy.event.manifest.ServiceDefinition.Readiness("/bad path", 1), Map.of());
+        var cmd = new GroupInfrastructureRequestedEvent(UUID.randomUUID(), UUID.randomUUID(), 1, project,
+                "test", Map.of("api", image), Map.of("api",invalid));
+        assertEquals("INVALID_WORKLOAD", assertThrows(SandboxPolicy.Denied.class, () -> policy.authorize(cmd)).getMessage());
+        var crossProject = new GroupInfrastructureRequestedEvent(UUID.randomUUID(), UUID.randomUUID(), 1,
+                UUID.randomUUID(), "test", Map.of("api", image), Map.of("api", api));
+        assertEquals("REGISTRY_DENIED", assertThrows(SandboxPolicy.Denied.class, () -> policy.authorize(crossProject)).getMessage());
+    }
+
+    @Test
+    void gatesRejectBeforeDocker() {
+        db.update("update sandbox_services set registry_read=false");
+        denied("REGISTRY_DENIED");
+        db.update("update sandbox_services set registry_read=true");
+        db.update("update sandbox_migrations set status='FAILED'");
+        denied("MIGRATION_BLOCKED");
+        db.update("update sandbox_migrations set status='APPLIED',backwards_compatible=false");
+        denied("MIGRATION_BLOCKED");
+        db.update("update sandbox_migrations set backwards_compatible=true");
+        for (var flag : new String[]{"scan_passed","signature_verified","provenance_verified","sbom_verified"}) {
+            db.update("update sandbox_image_reviews set " + flag + "=false");
+            denied("IMAGE_REJECTED");
+            db.update("update sandbox_image_reviews set " + flag + "=true");
+        }
+        db.update("update sandbox_image_reviews set retain_until=now()");
+        denied("IMAGE_REJECTED");
+        db.update("update sandbox_image_reviews set retain_until=now()+interval '10 days'");
+        db.update("insert into sandbox_services values (?,'prod','api',8080,true,10001,128,250,true,null,null)", project);
+        db.update("update sandbox_secret_versions set environment='prod'");
+        denied("SECRET_DENIED");
+        db.update("update sandbox_services set allow_public=false");
+        denied("SERVICE_DENIED");
+    }
+
+    @Test
+    void duplicateConflictRetryRestartAndPublish() throws Exception {
+        var cmd = request();
+        var result = new GroupInfrastructureResultEvent(cmd.commandId(), cmd.releaseGroupId(), 1, project, "test",
+                "private", 2345, Map.of("api","api"), null);
+        when(runtime.prepare(eq(cmd), any())).thenThrow(new SandboxUnavailable()).thenReturn(result);
+        try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            var first = pool.submit(() -> submit(cmd));
+            var second = pool.submit(() -> submit(cmd));
+            first.get();
+            second.get();
+        }
+        assertEquals(1, db.queryForObject("select count(*) from sandbox_commands", Integer.class));
+        submit(new GroupInfrastructureRequestedEvent(cmd.commandId(), cmd.releaseGroupId(), 1, project, "test",
+                Map.of("api",image), Map.of("api",new Workload(9090, Visibility.PUBLIC,null,Map.of()))));
+        tick();
+        assertEquals("STAGING", status(cmd));
+        tick();
+        assertEquals("STAGING", status(cmd));
+        worker = worker(runtime);
+        db.update("update sandbox_commands set next_attempt=now()");
+        tick();
+        assertEquals("PREPARED", status(cmd));
+        when(kafka.send(anyString(), anyString(), any())).thenReturn(CompletableFuture.failedFuture(new Exception()),
+                CompletableFuture.completedFuture(null));
+        assertThrows(java.util.concurrent.ExecutionException.class, worker::publish);
+        worker.publish();
+        submit(cmd);
+        tick();
+        worker.publish();
+        verify(runtime, times(3)).prepare(eq(cmd), any());
+        verify(kafka, times(2)).send(eq("group.infrastructure.results"), eq(cmd.releaseGroupId().toString()), any());
+        var another = request();
+        submit(another);
+        assertEquals("REJECTED", status(another));
+        db.update("update sandbox_commands set status='RETIRING',next_attempt=now() where command_id=?", cmd.commandId());
+        tick();
+        verify(runtime).retire(cmd);
+        submit(cmd);
+        assertEquals("RETIRED", status(cmd));
+    }
+}

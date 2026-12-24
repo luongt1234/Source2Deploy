@@ -58,7 +58,7 @@ flowchart TD
 
 Mặc định `RELEASE_ROLLOUT_ENABLED=false` trên deployment-service. Nếu gửi `"rollout": true` khi cờ này tắt, API trả 409. Khi cờ bật, bỏ qua trường `rollout` vẫn chỉ build. [Bộ phát sự kiện](../../deployment-service/src/main/java/com/source2deploy/deploymentservice/infrastructure/persistence/ReleaseBuildEvents.java) kiểm tra lại cờ, bản duyệt, chính sách `ALL_OR_NOTHING` và tập image trước khi ghi lệnh.
 
-[Migration V8](../../deployment-service/src/main/resources/db/migration/V8__release_transitions.sql) giới hạn một lệnh cho mỗi nhóm, phiên bản và bước chuyển. Lệnh `GroupInfrastructureRequestedEvent` trên `group.infrastructure.events` chứa ID lệnh, nhóm, phiên bản, project, môi trường và ánh xạ service sang image theo digest. Kafka có thể phát lại cùng lệnh. Consumer ở [bước 8](implementation-plan.md#step-8) cần khử trùng theo `commandId`. Hiện nhóm dừng ở `BUILD_SUCCEEDED`. Chưa tạo tài nguyên hay triển khai ứng dụng.
+[Migration V8](../../deployment-service/src/main/resources/db/migration/V8__release_transitions.sql) giới hạn một lệnh cho mỗi nhóm, phiên bản và bước chuyển. Lệnh `GroupInfrastructureRequestedEvent` trên `group.infrastructure.events` chứa ID lệnh, nhóm, phiên bản, project, môi trường và ánh xạ service sang image theo digest. Lệnh còn mang `workloads` từ manifest đã duyệt, gồm cổng, visibility, readiness và `configRefs`. [Worker sandbox ở bước 8](sandbox.md) có thể nhận lại cùng `commandId` để đối chiếu với Docker. Nhóm vẫn dừng ở `BUILD_SUCCEEDED` cho tới khi có điều phối rollout ở bước 9.
 
 ## Kiểm chứng
 
