@@ -61,7 +61,7 @@ public class RunnerConfiguration {
                         "ECR requires a named builder and a regional ECR HTTPS endpoint");
             }
             registry = new OciRegistry(mapper, endpoint, new EcrToken(region));
-        } else if ("local".equals(mode)
+        } else if (("local".equals(mode) || "isolated".equals(mode))
                 && ("http".equals(endpoint.getScheme()) || "https".equals(endpoint.getScheme()))) {
             registry = new OciRegistry(mapper, endpoint, null);
         } else throw new IllegalArgumentException("Unknown build mode or registry");

@@ -59,7 +59,7 @@ Chế độ này giữ consumer Kafka và outbox của build-service trong JVM k
 | Hủy `app-5` | Gọi API khi worker đã bắt đầu build. Kiểm tra trạng thái `CANCELLED` ở cả job và nhóm |
 | Deadline của `app-9` | Đưa deadline của attempt tại deployment-service về quá khứ bằng SQL trong DB thử nghiệm. Worker thật vẫn chạy. Kết quả muộn bị bỏ qua, service không nhận digest và `app-7` bị chặn |
 | Retry sau timeout | API tạo job mới cho `app-9`. Sau khi có digest, `app-7` được mở lại. Kiểm tra label `base` từ image đã nạp theo digest và gọi HTTP tới container |
-| Dữ liệu nhạy cảm | Fixture có giá trị đánh dấu giả trong `.env` và output của lệnh lỗi. `.dockerignore` loại `.env`, Dockerfile dùng mount chỉ đọc để kiểm tra context. Kiểm tra file ứng dụng trong container, log job, outbox build và deployment cùng log monitoring trong DB. Phạm vi này không bao gồm quét toàn bộ lịch sử layer của image bất kỳ |
+| Dữ liệu nhạy cảm | Fixture không có `.dockerignore`. Worker lọc `.env`, `nested/.ENV.production` và `nested/identity.pem` trước Docker. Test kiểm tra context, output của lệnh lỗi, log, outbox, cấu hình và từng layer gzip của image mẫu được tải để kiểm tra HTTP. Xem [giới hạn và các ca restart khi push](build-hardening.md) |
 
 ## Build Source2Deploy
 

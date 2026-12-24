@@ -67,7 +67,7 @@ public class BuildWorker {
         if (claim == null) return;
         String error = BuildValidation.error(claim.request(), !"simulated".equals(runner.mode()));
         var cmd = claim.request();
-        if (cmd.group() != null && (!"local".equals(runner.mode())
+        if (cmd.group() != null && (!java.util.Set.of("local", "isolated").contains(runner.mode())
                 || !BuildGroupRef.trusted(trustedSource, cmd.projectId(), cmd.commitHash())))
             error = "GROUP_BUILD_NOT_TRUSTED";
         boolean retry = false;

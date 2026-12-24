@@ -27,7 +27,7 @@ mvn -B -ntp verify
 mvn -B -ntp -pl build-service -am test "-Dtest=BuildPipelineIT" "-Dsurefire.failIfNoSpecifiedTests=false" "-Ds2d.workflow=true"
 ```
 
-[BuildPipelineIT](../../build-service/src/test/java/com/source2deploy/buildservice/BuildPipelineIT.java) dùng Testcontainers để tạo PostgreSQL, Kafka, MinIO và registry tạm. Cần truy cập các image thử nghiệm và Maven Central khi cache trống. Bài test chỉ chạy Dockerfile từ fixture của repo. Cổng và tên container được cấp riêng. Các tiến trình Spring của bài liên service ghi log vào `build-service/target/workflow-logs`.
+[BuildPipelineIT](../../build-service/src/test/java/com/source2deploy/buildservice/BuildPipelineIT.java) dùng Testcontainers để tạo PostgreSQL, Kafka, MinIO và registry tạm. Cần truy cập các image thử nghiệm và Maven Central khi cache trống. Mặc định bài test chạy Dockerfile mẫu. [Các lượt riêng](../microservices-support/build-hardening.md) kiểm tra restart lúc push, builder offline và source từ commit đã ghim. Cổng và tên container được cấp riêng. Các tiến trình Spring của bài liên service ghi log vào `build-service/target/workflow-logs`.
 
 | Phạm vi | Dữ liệu và tiêu chí |
 | --- | --- |
@@ -44,6 +44,7 @@ Bài liên service gọi thẳng HTTP của deployment trên loopback với khó
 | `BUILD_MODE` | Cách hoạt động |
 | --- | --- |
 | `simulated` | Mặc định. Ghi digest `simulated:<jobId>`, không tải snapshot hay push. Để trống `BUILD_REGISTRY` khi deploy mô phỏng |
+| `isolated` | [BuildKit rootless theo job](../microservices-support/build-hardening.md) dùng image `moby/buildkit:rootless` đã có trên máy. Chặn mạng trong builder, giới hạn CPU, RAM, PID và dung lượng tạm. Dùng cho Dockerfile offline, worker push tới `BUILD_REGISTRY` |
 | `local` | Buildx tạo OCI cho `linux/amd64`. Đặt `BUILD_REGISTRY` bằng origin của registry thử nghiệm, ví dụ `http://localhost:5000` khi chạy JVM trên máy. Registry này dùng không xác thực, chỉ dành cho môi trường thử riêng |
 | `ecr` | Đặt `BUILD_REGISTRY` bằng `https://<account>.dkr.ecr.<region>.amazonaws.com` không có dấu gạch chéo cuối, khai báo `BUILD_ECR_REGION` và `BUILD_BUILDER`. SDK lấy token bằng chuỗi thông tin xác thực mặc định của AWS. Phải chuẩn bị repository trước |
 

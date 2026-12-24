@@ -267,7 +267,19 @@ class BuildPublishingTest {
             assertNotEquals(a.get() == null, b.get() == null);
             var stale = a.get() == null ? b.get() : a.get();
             db.update("update build_jobs set lease_until=now()-interval '1 second'");
-            var current = queue.claim("simulated");
+            var gate = new java.util.concurrent.CyclicBarrier(8);
+            var candidates = java.util.stream.IntStream.range(0, 8).mapToObj(i -> pool.submit(() -> {
+                gate.await(10, java.util.concurrent.TimeUnit.SECONDS);
+                return queue.claim("simulated");
+            })).toList();
+            var winners = new java.util.ArrayList<BuildQueue.Claim>();
+            for (var candidate : candidates) {
+                var claimed = candidate.get(20, java.util.concurrent.TimeUnit.SECONDS);
+                if (claimed != null) winners.add(claimed);
+            }
+            assertEquals(1, winners.size());
+            var current = winners.getFirst();
+            assertEquals(2, current.attempt());
             assertFalse(queue.renew(stale));
             queue.finish(stale, null, "STALE", false);
             assertEquals("BUILDING", status());

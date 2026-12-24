@@ -33,3 +33,20 @@ Mốc thời gian theo giờ Việt Nam (UTC+7). Cột lần chạy lấy từ `
 [Source2DeployBaselineIT](../../analyzer-service/src/test/java/com/source2deploy/analyzerservice/Source2DeployBaselineIT.java) chạy riêng trên bản xuất Git cùng commit. Cả 5 test đạt. Analyzer nhận diện 10 ứng dụng, 3 thư viện và 1 POM tổng hợp. Chỉ các ứng dụng được chọn nhận job.
 
 [Quy trình chạy lại](pipeline-validation.md) dùng registry tạm. Test kiểm tra manifest theo tag, băm lại nội dung và tải theo digest để đối chiếu. Các ID trong bảng dùng để tra cứu lần chạy này. Registry đã được thu hồi. Chưa kiểm tra khởi động cả 10 service cùng hệ thống phụ trợ.
+
+## Hồi quy ngày 24/12/2026
+
+Nhóm `c5cb0c6a-536c-41fc-a358-e8ab767cc3af` dùng snapshot `9bdaa70e-39d9-4f03-b8d6-ee40baf1d08e` từ cùng commit. Bài chạy [bước 7.1](build-hardening.md) kiểm tra bộ lọc tên file và đường dẫn bằng hai worker `local`. Cả 10 job đều thành công ở lần đầu, dùng cùng appRoot và context như bảng trên. Từng digest trùng với lần chạy 23/12. Không có lệnh hạ tầng. Bài tích hợp mất 258,7 giây, bao gồm cả thiết lập và thu hồi môi trường. Kiểm tra nội dung private key PEM được bổ sung và kiểm thử riêng sau lượt này.
+
+| Service | Job ID | Bắt đầu (UTC+7) | Kết thúc (UTC+7) |
+| --- | --- | --- | --- |
+| analyzer-service | `14dcf63e-3acf-4385-90ff-9731cc06ece1` | 09:23:41.582 | 09:24:25.220 |
+| auth-service | `9032848c-97b7-4707-90dc-961306aa0c7d` | 09:23:41.582 | 09:24:23.399 |
+| build-service | `930ba936-d3df-4c52-b6ef-cac3a54b2a43` | 09:24:25.887 | 09:25:04.857 |
+| deploy-service | `bc39db65-95df-4847-98b8-e573e460dd62` | 09:24:25.887 | 09:24:50.674 |
+| deployment-service | `a30d7b95-4f52-4b73-ae9b-72aeb73ae7c8` | 09:24:51.910 | 09:25:18.693 |
+| gateway-service | `4f2993d5-4071-472f-b4f9-57241f916bec` | 09:25:05.271 | 09:25:27.655 |
+| infrastructure-service | `142026cc-b103-431a-8659-93a25736a0ad` | 09:25:19.787 | 09:25:48.823 |
+| monitoring-service | `7215c7da-5771-4295-9841-2b371f91b6f8` | 09:25:28.203 | 09:25:50.545 |
+| project-service | `c26e254c-c25d-477c-a4dd-525daab0ad01` | 09:25:50.048 | 09:26:15.227 |
+| source-service | `edcc9f79-7dca-4672-863f-6f022aaf8bd8` | 09:25:51.260 | 09:26:18.700 |

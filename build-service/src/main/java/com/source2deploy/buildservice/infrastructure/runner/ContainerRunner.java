@@ -60,7 +60,9 @@ public final class ContainerRunner implements BuildRunner {
                 var recipe = DockerRecipe.prepare(request, dir);
                 context.log("BUILDING_IMAGE");
                 context.checkpoint();
-                logs = build(recipe, tar, context, request.imageInputs());
+                logs = "isolated".equals(mode)
+                        ? IsolatedBuilder.build(recipe, tar, context, request.imageInputs())
+                        : build(recipe, tar, context, request.imageInputs());
             }
             context.log("PUBLISHING_IMAGE");
             context.checkpoint();

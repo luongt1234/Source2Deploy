@@ -143,6 +143,17 @@ Xem [luồng kết quả, retry, giám sát và điều kiện phát lệnh chun
 
 **Đạt khi** bản chạy thành công có 1 snapshot, 10 service, 3 thư viện, 10 plan, 10 job ban đầu và 10 kết quả digest đã xác minh. Không yêu cầu các digest khác nhau nếu nội dung image giống nhau. Hồi quy luồng một ứng dụng vẫn đạt. Không dùng digest mô phỏng để nghiệm thu.
 
+<a id="step-7-1"></a>
+## Bước 7.1 — Bảo vệ build và khôi phục worker
+
+Xem [phạm vi cách ly, giới hạn và lệnh chạy kiểm thử](build-hardening.md).
+
+- [x] Lọc file trước khi tạo context, kiểm tra fixture không có `.dockerignore` và phát hiện header private key trong file đổi tên.
+- [x] Thêm builder offline rootless dùng riêng cho mỗi job. Giới hạn CPU, RAM, PID, ghi file tạm và tắt mạng. Giữ builder có mạng cho nguồn đã duyệt.
+- [x] Kiểm tra dừng worker sau khi lưu ý định push, sau khi registry xác nhận tag và sau khi DB commit trước Kafka.
+- [x] Cho nhiều worker tranh lease đã hết hạn và kiểm tra token cũ.
+- [x] Kiểm tra timeout tự nhiên, quét cấu hình và layer của image mẫu, tách helper kiểm thử.
+
 <a id="step-8"></a>
 ## Bước 8 — Chuẩn bị hạ tầng và dữ liệu trên môi trường thử
 

@@ -105,11 +105,12 @@ final class SnapshotReader {
                         || (total += item.getSize()) > MAX_BYTES) {
                     throw new Failure("ARCHIVE_QUOTA_EXCEEDED", false);
                 }
+                if (ContextPolicy.excluded(root.relativize(path))) continue;
                 if (item.isDirectory()) {
                     Files.createDirectories(path);
                 } else {
                     Files.createDirectories(path.getParent());
-                    Files.copy(tar, path);
+                    ContextPolicy.copy(tar, path);
                     if ((item.getMode() & 0111) != 0) path.toFile().setExecutable(true, true);
                 }
             }
