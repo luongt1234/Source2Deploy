@@ -5,6 +5,8 @@ import com.github.dockerjava.api.model.ExposedPort;
 import com.github.dockerjava.api.model.PortBinding;
 import com.github.dockerjava.api.model.Ports;
 import com.source2deploy.event.manifest.GroupInfrastructureRequestedEvent;
+import com.source2deploy.event.manifest.GroupRolloutControl;
+import com.source2deploy.event.manifest.GroupRolloutControl.Operation;
 import com.source2deploy.event.manifest.GroupInfrastructureRequestedEvent.Workload;
 import com.source2deploy.event.manifest.ServiceDefinition.Readiness;
 import com.source2deploy.event.manifest.ServiceDefinition.Visibility;
@@ -121,7 +123,7 @@ class SandboxDockerIT {
         var image = build(prefix + "api");
         String scope = null;
         String mode = System.getProperty("rollout.mode", "manual");
-        assertTrue(List.of("manual","healthy","timeout","unhealthy","rollback-failed","upgrade","metrics").contains(mode));
+        assertTrue(List.of("manual","healthy","timeout","unhealthy","rollback-failed","upgrade","metrics","cancel","cancel-switch").contains(mode));
         boolean automatic = !"manual".equals(mode);
         Process monitoring = null;
         try {
@@ -145,7 +147,7 @@ class SandboxDockerIT {
                                             "PGPASSFILE","s2d-secret://" + pass + "/PGPASSFILE"), proofs.sign("api",image),
                                     Map.of("worker",GroupInfrastructureRequestedEvent.Condition.READY)),
                             "worker", new Workload(8080, Visibility.INTERNAL,
-                                    new Readiness(mode.equals("unhealthy") || mode.equals("rollback-failed") ? "/missing" : "/",
+                                    new Readiness(List.of("unhealthy","rollback-failed","cancel").contains(mode) ? "/missing" : "/",
                                             mode.equals("timeout") ? 2 : 90),
                                     Map.of(), proofs.sign("worker",worker),Map.of())));
             scope = DockerSandbox.scope(request);
@@ -223,6 +225,12 @@ class SandboxDockerIT {
                     docker.run("rm",apiName);
                     foreignId = docker.run("create","--pull=never","--network=none","--name",apiName,"python:3.12-alpine");
                 }
+                if ("cancel".equals(mode)) {
+                    org.awaitility.Awaitility.await().atMost(Duration.ofSeconds(30)).until(() ->
+                            "running".equals(docker.inspect("container",internal).at("/State/Status").asText()));
+                    db.update("update deploy_it.rollout_projects set enabled=false");
+                    control(request,Operation.CANCEL);
+                }
                 if ("healthy".equals(mode)) {
                     org.awaitility.Awaitility.await().atMost(Duration.ofSeconds(30)).until(() ->
                             "running".equals(docker.inspect("container",internal).at("/State/Status").asText()));
@@ -244,12 +252,21 @@ class SandboxDockerIT {
                     assertEquals(foreignId,id(apiName));
                     assertNull(docker.inspect("container",internal));
                     assertEquals("PREPARED",db.queryForObject("select status from sandbox_commands",String.class));
+                    // Remove only the exact foreign fixture created above. The worker must not do this itself.
+                    docker.run("rm",foreignId);
+                    db.update("update deploy_it.rollout_projects set enabled=false");
+                    control(request,Operation.RETRY_ROLLBACK);
+                    org.awaitility.Awaitility.await().atMost(Duration.ofSeconds(45)).until(() ->
+                            "ROLLED_BACK".equals(phase(request)));
+                    assertEquals("RETIRED",db.queryForObject("select status from sandbox_commands",String.class));
+                    assertNull(docker.inspect("volume",holder));
                     assertEquals("fixture",app.queryForObject("select note from s2d_app.orders",String.class));
                     return;
                 }
-                if (!List.of("healthy","upgrade","metrics").contains(mode)) {
+                if (!List.of("healthy","upgrade","metrics","cancel-switch").contains(mode)) {
                     assertEquals("ROLLED_BACK",progress.path("phase").asText(),progress.toString());
-                    assertEquals(mode.toUpperCase(java.util.Locale.ROOT),progress.path("errorCode").asText());
+                    assertEquals("cancel".equals(mode) ? "CANCELLED" : mode.toUpperCase(java.util.Locale.ROOT),
+                            progress.path("errorCode").asText());
                     assertEquals("[\"worker\"]",progress.path("startOrder").toString());
                     assertNull(docker.inspect("container",internal));
                     assertNull(docker.inspect("container",apiName));
@@ -290,8 +307,8 @@ class SandboxDockerIT {
                 awaitHttp(prepared.loopbackPort(),"api",503,"/fail?private=must-not-leak");
                 new RuntimeMonitoringFixture(json,kafka,broker.getBootstrapServers()).verify(request);
             }
-            if (mode.equals("upgrade")) {
-                upgrades(request,prepared.loopbackPort(),app,proxyId);
+            if (mode.equals("upgrade") || mode.equals("cancel-switch")) {
+                upgrades(request,prepared.loopbackPort(),app,proxyId,mode.equals("cancel-switch"));
                 return;
             }
             assertEquals(1, db.update("update sandbox_commands set status='RETIRING',next_attempt=now() where command_id=?",
@@ -314,7 +331,7 @@ class SandboxDockerIT {
             if (deploy != null) stopDeploy(deploy);
             if (scope != null) {
                 for (var suffix : List.of("-api", "-worker", "-ingress-proxy")) cleanup("rm", "-f", scope + suffix);
-                if (mode.equals("upgrade")) {
+                if (mode.equals("upgrade") || mode.equals("cancel-switch")) {
                     for (var suffix : List.of("-api","-worker")) cleanup("rm","-f",scope+"-green"+suffix);
                     cleanup("network","disconnect",scope+"-green",appPg.getContainerId());
                     cleanup("network","rm",scope+"-green");
@@ -335,7 +352,25 @@ class SandboxDockerIT {
         }
     }
 
-    private void upgrades(GroupInfrastructureRequestedEvent first, int port, JdbcTemplate app, String proxyId)
+    private void control(GroupInfrastructureRequestedEvent request, Operation operation) throws Exception {
+        long revision = db.queryForObject("""
+                select (decision#>>'{payload,revision}')::bigint from deploy_it.rollout_groups where command_id=?
+                """,Long.class,request.commandId());
+        var group = request.releaseGroupId();
+        var command = new GroupRolloutControl(UUID.randomUUID(),request.commandId(),group,project,"test",
+                request.manifestVersion(),operation,revision);
+        var event = new DomainEvent<>(command.requestId(),"GroupRolloutControl",group,group,Instant.now(),1,command);
+        for (int i=0;i<2;i++)
+            kafka.send(KafkaTopics.GROUP_ROLLOUT_CONTROLS,group.toString(),event).get(10,TimeUnit.SECONDS);
+        org.awaitility.Awaitility.await().atMost(Duration.ofSeconds(20)).until(() ->
+                db.queryForObject("""
+                        select exists(select 1 from deploy_it.rollout_controls where request_id=?
+                        and response#>>'{payload,outcome}'='APPLIED' and published_at is not null)
+                        """,Boolean.class,command.requestId()));
+    }
+
+    private void upgrades(GroupInfrastructureRequestedEvent first, int port, JdbcTemplate app, String proxyId,
+                          boolean cancelSwitch)
             throws Exception {
         String scope = DockerSandbox.scope(first);
         String firstApi = id(scope+"-api");
@@ -377,12 +412,13 @@ class SandboxDockerIT {
                 org.awaitility.Awaitility.await().atMost(Duration.ofSeconds(75)).until(() ->
                         "SWITCHING".equals(phase(next)));
                 awaitHttp(port,"api",503);
+                if (cancelSwitch) control(next,Operation.CANCEL);
                 stopDeploy(deploy);
                 deploy = launchDeploy();
                 org.awaitility.Awaitility.await().atMost(Duration.ofSeconds(90)).until(() ->
                         List.of("ROLLED_BACK","ROLLBACK_FAILED","HEALTHY").contains(phase(next)));
                 assertEquals("ROLLED_BACK",phase(next));
-                assertEquals("INGRESS_ERROR",db.queryForObject("""
+                assertEquals(cancelSwitch ? "CANCELLED" : "INGRESS_ERROR",db.queryForObject("""
                         select decision#>>'{payload,errorCode}' from deploy_it.rollout_groups where command_id=?
                         """,String.class,next.commandId()));
                 assertNull(docker.inspect("container",scope+"-green-api"));

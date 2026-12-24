@@ -48,7 +48,7 @@ flowchart TD
 | Một job thất bại | Các service phụ thuộc trực tiếp hoặc gián tiếp chuyển sang `BLOCKED` với `DEPENDENCY_FAILED`. Job độc lập tiếp tục. Khi hết việc khả thi, nhóm sang `BUILD_FAILED`. |
 | Worker thử lại | Giữ cùng job, stage, số lần chạy của deployment và slot. |
 | Người dùng gọi `POST /api/v1/release-groups/{id}/services/base/retry` | Khi snapshot còn hạn, đặt lại riêng service lỗi. Scheduler cấp job và stage mới, giữ lịch sử cũ và digest đã có. Chỉ mở lại service bị chặn khi đã đủ đầu vào. |
-| Gọi `POST /api/v1/release-groups/{id}/cancel` | Dừng cấp job. Hủy ngay các service đang chờ hoặc bị chặn. Với job đang chạy, gửi lệnh hủy đúng job, deployment và stage. Chờ kết quả hoặc deadline trước khi kết thúc. Image đã push có thể còn ở registry. |
+| Gọi `POST /api/v1/release-groups/{id}/cancel` khi đang build | Dừng cấp job. Hủy ngay các service đang chờ hoặc bị chặn. Với job đang chạy, gửi lệnh hủy đúng job, deployment và stage. Chờ kết quả hoặc deadline trước khi kết thúc. Image đã push có thể còn ở registry. Sau build, xem [hủy rollout](rollout-controls.md). |
 
 [Consumer](../../deployment-service/src/main/java/com/source2deploy/deploymentservice/infrastructure/messaging/consumer/GroupBuildResultConsumer.java) chỉ nhận kết quả chính. [Kho trạng thái](../../deployment-service/src/main/java/com/source2deploy/deploymentservice/infrastructure/persistence/ReleaseBuildStore.java) ghi inbox theo consumer và event ID, khóa nhóm, đối chiếu project, snapshot, phiên bản, service, deployment, job và stage. Cập nhật attempt, slot, deployment, trạng thái nhóm và outbox trong cùng giao dịch. Nếu rollback, có thể xử lý lại cùng event ID. Bản tin muộn không thay đổi job đã kết thúc.
 

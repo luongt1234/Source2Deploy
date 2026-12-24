@@ -6,6 +6,8 @@ import com.source2deploy.event.DomainEvent;
 import com.source2deploy.event.KafkaTopics;
 import com.source2deploy.event.manifest.GroupInfrastructureResultEvent;
 import com.source2deploy.event.manifest.GroupRolloutEvent;
+import com.source2deploy.event.manifest.GroupRolloutControl;
+import com.source2deploy.event.manifest.GroupRolloutControl.Outcome;
 import com.source2deploy.event.manifest.GroupRuntimeResult;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -94,6 +96,56 @@ public class RolloutWorker {
         var current = pending.getFirst();
         if (current.last.revision() != result.revision()) return;
         save(current.rollout.observe(current.last,result,Instant.now()));
+    }
+
+    @Transactional
+    @KafkaListener(topics = KafkaTopics.GROUP_ROLLOUT_CONTROLS, groupId = "deploy-rollout-controls")
+    public void control(DomainEvent<?> event) {
+        var request = payload(event,GroupRolloutControl.class);
+        if (request==null || !request.requestId().equals(event.eventId())
+                || !request.releaseGroupId().equals(event.aggregateId())) return;
+        // Same lock as observe/expire. A committed promotion cannot be undone by a delayed cancellation.
+        var rows = db.query("""
+                select plan,decision from rollout_groups where command_id=? and release_group_id=?
+                and project_id=? and environment=? for update
+                """,(rs,i) -> read(rs.getString(1),rs.getString(2)),request.commandId(),request.releaseGroupId(),
+                request.projectId(),request.environment());
+        if (rows.isEmpty()) return;
+        var pending = rows.getFirst();
+        var last = pending.last;
+        if (last.manifestVersion()!=request.manifestVersion()) return;
+        boolean cancel = request.operation()==GroupRolloutControl.Operation.CANCEL;
+        // Observations advance revision while an API request is in flight. Only recovery requires exact equality.
+        Outcome outcome;
+        if (request.expectedRevision()>last.revision() || !cancel && request.expectedRevision()!=last.revision())
+            outcome = Outcome.STALE;
+        else if (cancel ? last.phase()==STARTING || last.phase()==SWITCHING : last.phase()==ROLLBACK_FAILED)
+            outcome = Outcome.APPLIED;
+        else outcome = Outcome.TOO_LATE;
+        long revision = outcome==Outcome.APPLIED ? last.revision()+1 : last.revision();
+        var result = new GroupRolloutControl.Result(request,outcome,revision);
+        var response = DomainEvent.of("GroupRolloutControlResult",last.releaseGroupId(),last.releaseGroupId(),result);
+        int inserted = db.update("""
+                insert into rollout_controls(request_id,command_id,response) values (?,?,?::jsonb)
+                on conflict do nothing
+                """,request.requestId(),request.commandId(),encode(response));
+        if (inserted==1 && outcome==Outcome.APPLIED)
+            save(pending.rollout.rollback(cancel ? GroupRolloutEvent.Failure.CANCELLED : last.errorCode()));
+    }
+
+    @Scheduled(fixedDelay = 500)
+    @Transactional
+    public void publishControl() throws Exception {
+        var pending = db.queryForList("""
+                select response from rollout_controls where published_at is null
+                order by created_at limit 1 for update skip locked
+                """,String.class);
+        if (pending.isEmpty()) return;
+        var type = json.getTypeFactory().constructParametricType(DomainEvent.class,GroupRolloutControl.Result.class);
+        DomainEvent<GroupRolloutControl.Result> event = json.readValue(pending.getFirst(),type);
+        kafka.send(KafkaTopics.GROUP_ROLLOUT_CONTROL_RESULTS,event.aggregateId().toString(),event)
+                .get(10,TimeUnit.SECONDS);
+        db.update("update rollout_controls set published_at=now() where request_id=?",event.payload().request().requestId());
     }
 
     private record Pending(Rollout rollout, GroupRolloutEvent last) {}

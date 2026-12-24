@@ -60,7 +60,7 @@ sequenceDiagram
 | Chuyển thành công | [Bản ghi ổn định](../../deploy-service/src/main/resources/db/migration/V3__stable_rollout.sql) thay đổi cùng giao dịch ghi `HEALTHY`. Hạ tầng chỉ thu hồi bản trước sau khi nhận quyết định này. Giữ lịch sử và bảo vệ digest cũ thêm 7 ngày sau khi thu hồi. |
 | Kiểm tra thất bại hoặc quá hạn | Thời hạn chuyển là 90 giây, gồm thời gian chờ worker. Kết quả trễ không được thăng cấp. Worker chỉ báo `RESTORED` khi xác minh được bản cũ và đã thu hồi bản mới. Chờ phục hồi tối đa 180 giây. |
 | Worker dừng giữa hai thao tác mạng | [SandboxRollout](../../infrastructure-service/src/main/java/com/source2deploy/infrastructureservice/sandbox/SandboxRollout.java) đọc lại revision còn chờ và trạng thái mạng thực tế. Nếu đã gắn đúng mạng thì kiểm tra lại đường truy cập. Nếu lệnh chuyển hết hạn thì không đổi mạng theo lệnh cũ. |
-| Không thể xác minh bản trước | Giữ chỗ môi trường. Kiểm tra Engine, nhãn sở hữu, digest, health, network và cổng HAProxy. Không tự chuyển node. Trạng thái `ROLLBACK_FAILED` cần người vận hành xác minh tài nguyên còn lại. |
+| Không thể xác minh bản trước | Giữ chỗ môi trường. Kiểm tra Engine, nhãn sở hữu, digest, health, network và cổng HAProxy. Không tự chuyển node. Khi gặp `ROLLBACK_FAILED`, [xác minh tài nguyên và thử lại rollback](rollout-controls.md). |
 
 Trong thời gian Docker đổi mạng và HAProxy cập nhật DNS, request có thể nhận lỗi. Một bản qua health check nội bộ nhưng từ chối Host công khai có thể trả `503` trước khi quay lại bản cũ. Worker thử kiểm tra ingress trong 20 giây. Bước này chưa đảm bảo chuyển đổi không gián đoạn, chưa hỗ trợ failover sang Engine khác hoặc rollback theo yêu cầu sau khi đã thu hồi bản cũ.
 

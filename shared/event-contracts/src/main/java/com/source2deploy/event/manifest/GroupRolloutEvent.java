@@ -22,7 +22,7 @@ public record GroupRolloutEvent(UUID commandId, UUID releaseGroupId, UUID projec
     public enum Phase { STARTING, SWITCHING, HEALTHY, ROLLING_BACK, ROLLED_BACK, ROLLBACK_FAILED }
     public enum Status { WAITING, STARTING, RUNNING, READY, COMPLETED, FAILED, SKIPPED, REMOVED }
     public enum Health { UNKNOWN, CHECKING, HEALTHY, UNHEALTHY, NO_PROBE }
-    public enum Failure { INVALID_REQUIREMENTS, INGRESS_ERROR, RUNTIME_ERROR, EXITED, UNHEALTHY, TIMEOUT }
+    public enum Failure { INVALID_REQUIREMENTS, INGRESS_ERROR, RUNTIME_ERROR, EXITED, UNHEALTHY, TIMEOUT, CANCELLED }
     public record Service(String image, Status status, Health health, Instant deadline) {}
 
     public GroupRolloutEvent {

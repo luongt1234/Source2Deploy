@@ -10,6 +10,8 @@ import com.source2deploy.deploymentservice.infrastructure.persistence.ReleaseSto
 import com.source2deploy.deploymentservice.infrastructure.persistence.ReleaseRuntimeStore;
 import com.source2deploy.deploymentservice.domain.model.RuntimeReport;
 import com.source2deploy.event.KafkaTopics;
+import com.source2deploy.event.manifest.GroupRolloutControl;
+import com.source2deploy.event.manifest.GroupRolloutEvent.Phase;
 import com.source2deploy.event.build.BuildCancelRequestedEvent;
 import com.source2deploy.event.build.BuildGroupRef;
 import com.source2deploy.event.source.SourceFetchRequestedEvent;
@@ -74,7 +76,7 @@ public class ReleaseGroupService {
     public Details details(UUID id, String subject) {
         var g = authorized(id, subject, false);
         return new Details(id, g.projectId(), g.environment(), g.status(), g.errorCode(),
-                g.snapshotExpiresAt(), store.proposal(g), store.approval(g), store.children(id), store.rollout(id));
+                g.snapshotExpiresAt(), store.proposal(g), store.approval(g), store.children(id), store.rollout(id), store.controls(id));
     }
 
     public RuntimeReport runtime(UUID id, String subject, String key, int limit) {
@@ -111,7 +113,9 @@ public class ReleaseGroupService {
         return store.once(subject, key, List.of("cancel", id), () -> {
             if (g.status() == CANCELLED || g.status() == CANCEL_REQUESTED)
                 return new Receipt(id, g.status(), g.manifestVersion());
-            if (g.status() == COMPLETED || g.status() == BUILD_SUCCEEDED) throw new ReleaseException(CONFLICT, "RELEASE_COMPLETED");
+            if (g.status()==BUILD_SUCCEEDED)
+                return control(g,subject,GroupRolloutControl.Operation.CANCEL,null);
+            if (g.status()==COMPLETED) throw new ReleaseException(CONFLICT, "RELEASE_COMPLETED");
             outbox.cancelPendingForDeployment(g.coordinatorId());
             var running = store.cancelChildren(id);
             for (var attempt : running) {
@@ -124,6 +128,32 @@ public class ReleaseGroupService {
             store.transition(g, status, null);
             return new Receipt(id, status, g.manifestVersion());
         });
+    }
+
+    public Receipt retryRollback(UUID id, String subject, String key, long revision) {
+        var group = authorized(id,subject,true);
+        if (revision<1) throw new IllegalArgumentException("Missing failed revision");
+        return store.once(subject,key,List.of("retry-rollback",id,revision),
+                () -> control(group,subject,GroupRolloutControl.Operation.RETRY_ROLLBACK,revision));
+    }
+
+    private Receipt control(ReleaseGroup group, String subject, GroupRolloutControl.Operation op, Long revision) {
+        var current = store.rollout(group.id());
+        if (group.status()!=BUILD_SUCCEEDED || current==null)
+            throw new ReleaseException(CONFLICT,"ROLLOUT_NOT_ACTIVE");
+        if (op==GroupRolloutControl.Operation.CANCEL) {
+            if (current.phase()!=Phase.STARTING && current.phase()!=Phase.SWITCHING)
+                throw new ReleaseException(CONFLICT,"ROLLOUT_NOT_ACTIVE");
+        } else if (current.phase()!=Phase.ROLLBACK_FAILED || current.revision()!=revision) {
+            throw new ReleaseException(CONFLICT,"STALE_ROLLBACK");
+        }
+        var request = new GroupRolloutControl(UUID.randomUUID(),current.commandId(),group.id(),group.projectId(),
+                group.environment(),group.manifestVersion(),op,current.revision());
+        UUID requestId = store.requestControl(request,subject);
+        if (requestId.equals(request.requestId()))
+            outbox.enqueue(requestId,group.coordinatorId(),group.stageId(),KafkaTopics.GROUP_ROLLOUT_CONTROLS,
+                    group.id().toString(),"GroupRolloutControl",request);
+        return new Receipt(group.id(),group.status(),group.manifestVersion(),requestId);
     }
 
     public Receipt retry(UUID id, String subject, String key, String service) {

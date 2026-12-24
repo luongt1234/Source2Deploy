@@ -542,6 +542,68 @@ class ReleaseGroupIntegrationTest {
     }
 
     @Test
+    void controlOutboxAndHistoryRetainSuccessfulBuildAndFenceRetry() throws Exception {
+        var id = draft();
+        String path = "/"+id;
+        String request = APPROVE.replace("\"manifestVersion\"", "\"rollout\":true,\"manifestVersion\"");
+        command(path+"/approve","approve",request).andExpect(status().isAccepted());
+        assertEquals(2,scheduler(2).dispatch());
+        for (var job : jobs(id)) results.receive(success(job,DIGEST));
+        var cmd = outbox(id,"GroupInfrastructureRequestedEvent",GroupInfrastructureRequestedEvent.class);
+        var services = new java.util.TreeMap<String,GroupRolloutEvent.Service>();
+        cmd.images().forEach((key,image) -> services.put(key,new GroupRolloutEvent.Service(image,
+                GroupRolloutEvent.Status.STARTING,GroupRolloutEvent.Health.CHECKING,null)));
+        var start = new GroupRolloutEvent(cmd.commandId(),id,project,cmd.environment(),1,2,
+                GroupRolloutEvent.Phase.STARTING,List.of("app-2"),null,services,null);
+        // A decision produced before the previous-release field existed must still be controllable.
+        var legacy = json.valueToTree(start);
+        ((com.fasterxml.jackson.databind.node.ObjectNode)legacy).remove("previous");
+        rollout.receive(DomainEvent.of("GroupRolloutEvent",id,id,legacy));
+        mvc.perform(post(URL+path+"/cancel").header(GatewayHop.KEY_HEADER,KEY)
+                .header(GatewayHop.SUBJECT_HEADER,"other").header("Idempotency-Key","bad"))
+                .andExpect(status().isForbidden());
+        var receipt = data(command(path+"/cancel","cancel","").andExpect(status().isAccepted()));
+        assertEquals("BUILD_SUCCEEDED",receipt.path("status").asText());
+        assertEquals(receipt,data(command(path+"/cancel","cancel","").andExpect(status().isAccepted())));
+        assertEquals(receipt,data(command(path+"/cancel","again","").andExpect(status().isAccepted())));
+        var envelope = json.readTree(db.queryForObject("""
+                select payload from deployment_outbox_events where id=?
+                """,String.class,UUID.fromString(receipt.path("controlRequestId").asText())));
+        assertEquals(id.toString(),envelope.path("aggregateId").asText());
+        assertEquals(id.toString(),envelope.path("correlationId").asText());
+        var control = outbox(id,"GroupRolloutControl",GroupRolloutControl.class);
+        assertEquals(control.requestId().toString(),envelope.path("eventId").asText());
+        assertEquals(GroupRolloutControl.Operation.CANCEL,control.operation());
+        String retry = path+"/rollout/retry-rollback?revision=";
+        command(path+"/rollout/retry-rollback","missing-revision","").andExpect(status().isBadRequest());
+        command(retry+"0","zero","").andExpect(status().isBadRequest());
+        command(retry+"2","early","").andExpect(status().isConflict());
+        var result = new GroupRolloutControl.Result(control,GroupRolloutControl.Outcome.APPLIED,3);
+        rollout.controlResult(DomainEvent.of("GroupRolloutControlResult",id,UUID.randomUUID(),result));
+        read(id,owner).andExpect(jsonPath("$.data.rolloutControls[0].outcome").value("QUEUED"));
+        rollout.controlResult(DomainEvent.of("GroupRolloutControlResult",id,id,result));
+        rollout.controlResult(DomainEvent.of("GroupRolloutControlResult",id,id,
+                new GroupRolloutControl.Result(control,GroupRolloutControl.Outcome.TOO_LATE,4)));
+        var failed = new GroupRolloutEvent(cmd.commandId(),id,project,cmd.environment(),1,4,
+                GroupRolloutEvent.Phase.ROLLBACK_FAILED,List.of("app-2"),null,services,GroupRolloutEvent.Failure.CANCELLED);
+        rollout.receive(DomainEvent.of("GroupRolloutEvent",id,id,failed));
+        command(path+"/cancel","new-cancel","").andExpect(status().isConflict());
+        command(retry+"3","stale","").andExpect(status().isConflict());
+        command(retry+"4","cancel","").andExpect(status().isConflict());
+        command(retry+"4","retry-rollback","").andExpect(status().isAccepted());
+        command(retry+"4","retry-rollback","").andExpect(status().isAccepted());
+        read(id,owner).andExpect(jsonPath("$.data.status").value("BUILD_SUCCEEDED"))
+                .andExpect(jsonPath("$.data.rolloutControls[0].operation").value("RETRY_ROLLBACK"))
+                .andExpect(jsonPath("$.data.rolloutControls[1].outcome").value("APPLIED"))
+                .andExpect(jsonPath("$.data.rolloutControls[1].decisionRevision").value(3));
+        assertEquals(2,db.queryForObject("""
+                select count(*) from deployment_outbox_events where topic='group.rollout.controls'
+                and partition_key=?
+                """,Integer.class,id.toString()));
+        new DeploymentOutboxPublisher(outbox,kafka,json,transactions,500,30,5).claimAndPublishBatch();
+    }
+
+    @Test
     void concurrentFinalResultsAndRelayRestartProduceOneSharedCommand() throws Exception {
         var id = draft();
         String ref = "s2d-secret://" + UUID.randomUUID() + "/TOKEN";

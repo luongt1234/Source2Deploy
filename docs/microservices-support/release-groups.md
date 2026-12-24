@@ -56,7 +56,8 @@ Gửi bearer token. Với mỗi thao tác ghi, tạo một `Idempotency-Key` ri�
 | `POST /api/v1/release-groups` | `deployment:create` | 202, `data.id` và trạng thái |
 | `GET /api/v1/release-groups/{id}` | `deployment:read` | 200, `proposal`, `approval`, `snapshotExpiresAt`, `children`, `errorCode` |
 | `POST /api/v1/release-groups/{id}/approve` | `deployment:create` | 202, lưu bản duyệt và các deployment con |
-| `POST /api/v1/release-groups/{id}/cancel` | `deployment:cancel` | 202, hủy lệnh chờ và gửi yêu cầu hủy các job đang chạy |
+| `POST /api/v1/release-groups/{id}/cancel` | `deployment:cancel` | 202, hủy build hoặc [yêu cầu hủy rollout đang chạy](rollout-controls.md) |
+| `POST /api/v1/release-groups/{id}/rollout/retry-rollback?revision={revision}` | `deployment:cancel` | 202, [thử lại rollback](rollout-controls.md) sau khi xử lý nguyên nhân lỗi |
 | `POST /api/v1/release-groups/{id}/services/{key}/retry` | `deployment:create` | 202, đưa service lỗi về `PENDING` trên cùng deployment và bản duyệt |
 
 Ví dụ tạo nhóm với branch. Có thể thêm `commitHash` đầy đủ để cố định commit.
@@ -87,7 +88,7 @@ Khi nhóm ở `AWAITING_APPROVAL`, đọc `data.proposal.draft.manifestVersion`,
 - [ReleasePolicy](../../deployment-service/src/main/java/com/source2deploy/deploymentservice/domain/model/ReleasePolicy.java) cho phép chỉnh `visibility`, `readiness`, `readyAfter` và `imageInputs` của service được chọn. Đường dẫn, lệnh build và source được cố định theo kết quả phân tích. Muốn đổi chúng cần tạo nhóm mới. Chưa có API cấp secret.
 - Lựa chọn phải có ít nhất một service, không trùng, đủ dependency bắt buộc sau chỉnh sửa và không có chu trình. Đường dẫn phải chuẩn hóa trong snapshot. Yêu cầu không hợp lệ trả 400, thiếu quyền trả 403, sai phiên bản, sai trạng thái hoặc snapshot hết hạn trả 409.
 - Hạn retry trùng `expiresAt` của source, mặc định 24 giờ từ khi lưu archive, cấu hình qua `SOURCE_ARTIFACT_TTL_HOURS`. Triển khai phiên bản source có trường này trước khi bật nhóm. Snapshot thiếu hạn dùng hoặc hết hạn khi nhận kết quả sẽ làm nhóm thất bại. Duyệt và retry kiểm tra lại hạn.
-- Hủy và retry dùng POST không có body. Retry chỉ áp dụng cho nhóm `BUILD_FAILED` hoặc `FAILED` có bản duyệt và service đã chọn bị lỗi, chưa có digest. Job cũ được giữ trong `release_build_attempts`. Trường hợp đang build, nhóm dừng ở `CANCEL_REQUESTED` để chờ worker phản hồi hoặc hết hạn.
+- Hủy và retry dùng POST không có body. Retry build chỉ áp dụng cho nhóm `BUILD_FAILED` hoặc `FAILED` có bản duyệt và service đã chọn bị lỗi, chưa có digest. Job cũ được giữ trong `release_build_attempts`. Trường hợp đang build, nhóm dừng ở `CANCEL_REQUESTED` để chờ worker phản hồi hoặc hết hạn.
 
 ## Giao dịch và khôi phục
 

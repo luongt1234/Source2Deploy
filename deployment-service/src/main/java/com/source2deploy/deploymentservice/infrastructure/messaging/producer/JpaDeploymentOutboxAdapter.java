@@ -37,7 +37,13 @@ public class JpaDeploymentOutboxAdapter implements DeploymentOutboxPort {
                         String eventType,
                         Object payload) {
         UUID correlationId = deploymentId;
-        if (payload instanceof ManifestAnalysisRequestedEvent request) {
+        UUID aggregateId = deploymentId;
+        if (payload instanceof com.source2deploy.event.manifest.GroupRolloutControl control) {
+            if (!KafkaTopics.GROUP_ROLLOUT_CONTROLS.equals(topic) || !"GroupRolloutControl".equals(eventType)
+                    || !control.requestId().equals(commandId) || !control.releaseGroupId().toString().equals(partitionKey))
+                throw new IllegalArgumentException("Invalid rollout control route or identity");
+            aggregateId = correlationId = control.releaseGroupId();
+        } else if (payload instanceof ManifestAnalysisRequestedEvent request) {
             var ref = request.analysis();
             if (!KafkaTopics.MANIFEST_ANALYSIS_EVENTS.equals(topic)
                     || !"ManifestAnalysisRequestedEvent".equals(eventType)
@@ -65,7 +71,7 @@ public class JpaDeploymentOutboxAdapter implements DeploymentOutboxPort {
         DomainEvent<Object> envelope = new DomainEvent<>(
                 stableEventId,
                 eventType,
-                deploymentId,
+                aggregateId,
                 correlationId,
                 now,
                 1,

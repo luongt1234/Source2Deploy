@@ -194,6 +194,35 @@ public class ReleaseStore {
                 .stream().map(value -> decode(value,GroupRolloutEvent.class)).findFirst().orElse(null);
     }
 
+    public List<Control> controls(UUID id) {
+        return db.query("""
+                select request_id,operation,expected_revision,requested_at,coalesce(outcome,'QUEUED'),decision_revision
+                from release_rollout_controls where release_group_id=? order by requested_at desc,request_id desc limit 30
+                """,(rs,i) -> new Control(rs.getObject(1,UUID.class),rs.getString(2),rs.getLong(3),
+                rs.getTimestamp(4).toInstant(),rs.getString(5),rs.getObject(6,Long.class)),id);
+    }
+
+    public UUID requestControl(GroupRolloutControl request, String subject) {
+        int inserted = db.update("""
+                insert into release_rollout_controls(request_id,release_group_id,command_id,operation,
+                        expected_revision,requested_by,request)
+                values (?,?,?,?,?,?,?::jsonb)
+                on conflict (command_id,operation,expected_revision) do nothing
+                """,request.requestId(),request.releaseGroupId(),request.commandId(),request.operation().name(),
+                request.expectedRevision(),subject,encode(request));
+        if (inserted==1) return request.requestId();
+        return db.queryForObject("""
+                select request_id from release_rollout_controls where command_id=? and operation=? and expected_revision=?
+                """,UUID.class,request.commandId(),request.operation().name(),request.expectedRevision());
+    }
+
+    public void controlResult(GroupRolloutControl.Result result) {
+        db.update("""
+                update release_rollout_controls set outcome=?,decision_revision=?
+                where request_id=? and request=?::jsonb and outcome is null
+                """,result.outcome().name(),result.decisionRevision(),result.request().requestId(),encode(result.request()));
+    }
+
     public boolean matchesCommand(UUID commandId, UUID id, long version, UUID project, String environment) {
         return !db.queryForList("""
                 select 1 from release_transitions t join release_groups g on g.id=t.release_group_id

@@ -496,4 +496,38 @@ class SandboxWorkerTest {
         tx.executeWithoutResult(status -> restarted.sample());
         assertNull(db.queryForObject("select pending from sandbox_sampling",String.class));
     }
+
+    @Test void recoveryOfLostCleanupAckDoesNotTouchAReplacementContainer() throws Exception {
+        var cmd = candidate("/");
+        submit(cmd);
+        db.update("update sandbox_commands set status='PREPARED',engine_id='engine-a',next_attempt=null");
+        var cli = mock(DockerCli.class);
+        when(cli.run("info","--format","{{.ID}}")).thenReturn("engine-a");
+        var sandbox = mock(DockerSandbox.class);
+        var rollout = new SandboxRollout(db,json,cli,sandbox,new SandboxPolicy(db,registry),worker,kafka);
+        var group = cmd.releaseGroupId();
+        var state = new GroupRolloutEvent.Service(image,GroupRolloutEvent.Status.STARTING,
+                GroupRolloutEvent.Health.UNKNOWN,Instant.now().plusSeconds(20));
+        for (long revision : List.of(2L,4L,4L,6L)) {
+            var action = new GroupRolloutEvent(cmd.commandId(),group,project,"test",1,revision,
+                    GroupRolloutEvent.Phase.ROLLING_BACK,List.of("api"),null,Map.of("api",state),
+                    revision==6 ? GroupRolloutEvent.Failure.RUNTIME_ERROR : GroupRolloutEvent.Failure.CANCELLED);
+            rollout.receive(DomainEvent.of("GroupRolloutEvent",group,group,action));
+            rollout.execute();
+            assertEquals("RETIRED",status(cmd));
+            if (revision==2) {
+                db.update("update sandbox_commands set runtime_published_at=now()");
+                var replacement = candidate("/");
+                submit(replacement);
+                assertEquals("PENDING",status(replacement));
+            }
+        }
+        verify(sandbox,times(1)).retire(cmd,List.of("api"));
+        verifyNoMoreInteractions(sandbox);
+        var result = json.readTree(db.queryForObject("""
+                select runtime_result from sandbox_commands where command_id=? and runtime_published_at is null
+                """,String.class,cmd.commandId()));
+        assertEquals(4,result.at("/payload/revision").asLong());
+        assertEquals("REMOVED",result.at("/payload/outcome").asText());
+    }
 }

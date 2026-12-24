@@ -66,7 +66,10 @@ public class SandboxRollout {
                   and (rollout_revision+1=? or ?) for update
                 """,String.class,action.commandId(),action.releaseGroupId(),action.projectId(),action.environment(),
                 action.revision(),action.revision(),action.phase()==ROLLING_BACK);
-        if (pending.isEmpty()) return;
+        if (pending.isEmpty()) {
+            if (action.phase()==ROLLING_BACK) replayRetirement(action);
+            return;
+        }
         var cmd = json.readValue(pending.getFirst(), GroupInfrastructureRequestedEvent.class);
         if (cmd.manifestVersion()!=action.manifestVersion() || !cmd.images().keySet().equals(action.services().keySet())
                 || cmd.workloads().isEmpty() || cmd.workloads().values().stream().anyMatch(w -> w.requires()==null)
@@ -90,6 +93,34 @@ public class SandboxRollout {
                 rollout_due=now()+? * interval '1 second',runtime_result=null,runtime_published_at=null where command_id=?
                 """,action.revision(),json.writeValueAsString(action),deadline,
                 action.phase()==STARTING && action.startKey()==null ? 1 : 0,cmd.commandId());
+    }
+
+    // Cleanup may have committed before the coordinator timed out waiting for the result.
+    // Only re-acknowledge an identical, verified rollback. A newer release may already own these names.
+    private void replayRetirement(GroupRolloutEvent action) throws JsonProcessingException {
+        var rows = db.queryForList("""
+                select rollout_action from sandbox_commands
+                where command_id=? and release_group_id=? and project_id=? and environment=?
+                  and status='RETIRED' and not stable and rollout_revision<?
+                  and rollout_action->>'phase'='ROLLING_BACK'
+                  and runtime_result#>>'{payload,outcome}'=?
+                  and (runtime_result#>>'{payload,revision}')::bigint=rollout_revision
+                for update
+                """,String.class,action.commandId(),action.releaseGroupId(),action.projectId(),action.environment(),
+                action.revision(),action.previous()==null ? "REMOVED" : "RESTORED");
+        if (rows.isEmpty()) return;
+        var old = json.readValue(rows.getFirst(),GroupRolloutEvent.class);
+        var expected = new GroupRolloutEvent(old.commandId(),old.releaseGroupId(),old.projectId(),old.environment(),
+                old.manifestVersion(),action.revision(),old.phase(),old.startOrder(),old.startKey(),old.services(),
+                old.errorCode(),old.previous());
+        if (!expected.equals(action)) return;
+        var result = new GroupRuntimeResult(action.commandId(),action.releaseGroupId(),action.revision(),
+                action.previous()==null ? REMOVED : RESTORED,Map.of());
+        var event = DomainEvent.of("GroupRuntimeResult",action.releaseGroupId(),action.releaseGroupId(),result);
+        db.update("""
+                update sandbox_commands set rollout_revision=?,rollout_action=?::jsonb,runtime_result=?::jsonb,
+                runtime_published_at=null where command_id=?
+                """,action.revision(),json.writeValueAsString(action),json.writeValueAsString(event),action.commandId());
     }
 
     private GroupInfrastructureRequestedEvent previous(GroupInfrastructureRequestedEvent cmd)

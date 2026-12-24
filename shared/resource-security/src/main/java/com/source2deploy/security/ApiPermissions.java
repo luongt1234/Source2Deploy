@@ -18,6 +18,7 @@ public final class ApiPermissions {
             new Rule("GET", "/api/v1/release-groups/*/runtime", "deployment:read"),
             new Rule("POST", "/api/v1/release-groups/*/approve", "deployment:create"),
             new Rule("POST", "/api/v1/release-groups/*/cancel", "deployment:cancel"),
+            new Rule("POST", "/api/v1/release-groups/*/rollout/retry-rollback", "deployment:cancel"),
             new Rule("POST", "/api/v1/release-groups/*/services/*/retry", "deployment:create"),
             new Rule("POST", "/api/v1/deployments", "deployment:create"),
             new Rule("GET", "/api/v1/deployments/*", "deployment:read"),

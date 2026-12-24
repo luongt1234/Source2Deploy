@@ -24,7 +24,14 @@ public record ReleaseGroup(UUID id, UUID coordinatorId, Status status, UUID stag
         return new ManifestSource(projectId, fetchCommandId, commitHash, checksum, size);
     }
 
-    public record Receipt(UUID id, Status status, Long manifestVersion) {}
+    public record Receipt(UUID id, Status status, Long manifestVersion,
+                          @JsonInclude(JsonInclude.Include.NON_NULL) UUID controlRequestId) {
+        public Receipt(UUID id, Status status, Long manifestVersion) {
+            this(id,status,manifestVersion,null);
+        }
+    }
+    public record Control(UUID requestId, String operation, long expectedRevision, Instant requestedAt,
+                          String outcome, Long decisionRevision) {}
     public record Child(UUID deploymentId, String serviceKey, String status, UUID buildJobId,
                         String imageRepository, String imageDigest, String errorCode, int attempt, List<String> blockedBy) {
         public String image() {
@@ -42,7 +49,8 @@ public record ReleaseGroup(UUID id, UUID coordinatorId, Status status, UUID stag
     }
     public record Details(UUID id, UUID projectId, String environment, Status status, String errorCode,
                           Instant snapshotExpiresAt, ManifestProposedEvent proposal, ApprovedRelease approval,
-                          List<Child> children, @JsonInclude(JsonInclude.Include.NON_NULL) GroupRolloutEvent rollout) {
+                          List<Child> children, @JsonInclude(JsonInclude.Include.NON_NULL) GroupRolloutEvent rollout,
+                          @JsonInclude(JsonInclude.Include.NON_EMPTY) List<Control> rolloutControls) {
         public Details {
             if (approval != null) {
                 var ready = children.stream().filter(c -> "BUILD_SUCCEEDED".equals(c.status()))

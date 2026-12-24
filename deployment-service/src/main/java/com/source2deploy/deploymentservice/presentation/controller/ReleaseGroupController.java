@@ -17,6 +17,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.bind.MissingRequestHeaderException;
+import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 
@@ -67,6 +68,13 @@ public class ReleaseGroupController {
         return ApiResponse.ok(service.cancel(id, subject, key));
     }
 
+    @PostMapping("/{id}/rollout/retry-rollback")
+    @ResponseStatus(HttpStatus.ACCEPTED)
+    public ApiResponse<Receipt> retryRollback(@PathVariable UUID id, @RequestHeader(GatewayHop.SUBJECT_HEADER) String subject,
+            @RequestHeader("Idempotency-Key") String key, @RequestParam long revision) {
+        return ApiResponse.ok(service.retryRollback(id,subject,key,revision));
+    }
+
     @PostMapping("/{id}/services/{serviceKey}/retry")
     @ResponseStatus(HttpStatus.ACCEPTED)
     public ApiResponse<Receipt> retry(@PathVariable UUID id, @PathVariable String serviceKey,
@@ -86,7 +94,8 @@ public class ReleaseGroupController {
     }
 
     @ExceptionHandler({IllegalArgumentException.class, MissingRequestHeaderException.class,
-            MethodArgumentTypeMismatchException.class, JsonProcessingException.class, HttpMessageNotReadableException.class})
+            MissingServletRequestParameterException.class, MethodArgumentTypeMismatchException.class,
+            JsonProcessingException.class, HttpMessageNotReadableException.class})
     @ResponseStatus(HttpStatus.BAD_REQUEST)
     ApiResponse<Void> invalid() {
         return ApiResponse.fail("INVALID_RELEASE_REQUEST");

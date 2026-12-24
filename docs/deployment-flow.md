@@ -90,6 +90,8 @@ Tại bước `ANALYZING`, analyzer [phân loại thành phần](microservices-s
 
 Khi sandbox đã chuẩn bị container, [luồng rollout lần đầu](microservices-support/rollout.md) cho phép `deploy-service` điều phối khởi chạy qua Kafka. `infrastructure-service` quan sát sức khỏe trên Docker Engine đã cấp phát. Nếu một service lỗi, nhóm ngừng khởi chạy. [Khi nâng cấp](microservices-support/rollout-upgrades.md), worker giữ bản cũ trên mạng riêng và chỉ chuyển HAProxy sau khi bản mới đã đạt điều kiện khởi động. Nếu chuyển thất bại, worker kiểm tra lại digest, readiness và ingress của bản cũ trước khi thu hồi bản mới. API nhóm giữ kết quả build và trả tiến độ riêng trong `data.rollout`.
 
+Chủ nhóm có thể [hủy khi khởi chạy hoặc chuyển ingress và thử lại khi rollback lỗi](microservices-support/rollout-controls.md). `deployment-service` gửi yêu cầu qua `group.rollout.controls`. `deploy-service` khóa nhóm, kiểm tra trạng thái và gửi quyết định qua `group.rollout.control.results`. Đọc `data.rolloutControls` để tra lệnh và `data.rollout.phase` để xác nhận phục hồi.
+
 [Giám sát runtime](microservices-support/runtime-monitoring.md) tiếp tục lấy mẫu trên Engine đã cấp phát. `infrastructure-service` gửi số liệu và log đã phân loại lên `group.runtime.samples`. `monitoring-service` đọc quyết định rollout và gửi cảnh báo lên `group.runtime.alerts`. `deployment-service` đối chiếu lệnh và quyền của người dùng trước khi trả số liệu, lịch sử digest và cảnh báo qua `GET /api/v1/release-groups/{id}/runtime`.
 
 Xem [cách vận hành và kiểm thử build-service](build-service/README.md) để theo dõi cách xử lý snapshot, BuildPlan, image và sự kiện khi gửi lại lệnh.
@@ -130,7 +132,7 @@ stateDiagram-v2
 ```
 
 - **Lỗi hoặc hết hạn** — Khi nhận lỗi hợp lệ hoặc phát hiện bước hiện tại quá hạn, bộ điều phối đóng bước đó, đánh dấu deployment `FAILED` và dừng gửi lệnh mới.
-- **Hủy trước khi rollout** — Nếu lệnh chưa được chuyển đi, deployment có thể chuyển thẳng sang `CANCELLED`. Nếu worker đang xử lý, trạng thái chuyển sang `CANCEL_REQUESTED` rồi sang `CANCELLED` khi bộ điều phối nhận kết quả. Từ `DEPLOYING`, hệ thống từ chối yêu cầu hủy.
+- **Hủy deployment đơn trước khi rollout** — Nếu lệnh chưa được chuyển đi, deployment có thể chuyển thẳng sang `CANCELLED`. Nếu worker đang xử lý, trạng thái chuyển sang `CANCEL_REQUESTED` rồi sang `CANCELLED` khi bộ điều phối nhận kết quả. Từ `DEPLOYING`, hệ thống từ chối yêu cầu hủy.
 - **Nhận diện yêu cầu đã hủy** — Khi xác nhận hủy, bộ điều phối phát `DeploymentFailedEvent` với bước `CANCELLED`. Dùng trạng thái deployment để phân biệt hủy với lỗi thực thi.
 - **Sự kiện trùng hoặc đến muộn** — Bộ điều phối lưu lệnh chờ gửi trong outbox, dùng inbox để nhận diện `eventId` đã xử lý và đối chiếu `stageExecutionId` khi có để tránh chuyển bước theo kết quả cũ.
 
