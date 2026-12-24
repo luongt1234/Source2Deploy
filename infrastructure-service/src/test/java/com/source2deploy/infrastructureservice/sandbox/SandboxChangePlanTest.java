@@ -45,9 +45,9 @@ class SandboxChangePlanTest {
     void targetCredentialsCannotBeSharedAcrossEnvironments() {
         var project = UUID.randomUUID();
         var first = new SandboxDatabaseTargets.Target(project,"test","api","orders","localhost",5432,
-                "owner_a", Path.of("fixture"), "api_app");
+                "owner_a", Path.of("fixture"), "api_app",null);
         var second = new SandboxDatabaseTargets.Target(project,"dev","api","other","localhost",5432,
-                "owner_b", Path.of("fixture"), "api_app");
+                "owner_b", Path.of("fixture"), "api_app",null);
         var targets = new SandboxDatabaseTargets(List.of(first, second));
         assertThrows(SandboxPolicy.Denied.class, () -> targets.resolve(project,"test","api","orders"));
         assertThrows(SandboxPolicy.Denied.class, () -> targets.resolve(project,"dev","api","orders"));

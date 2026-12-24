@@ -14,7 +14,7 @@ record SandboxDatabaseTargets(List<Target> targets) {
     }
 
     record Target(UUID projectId, String environment, String serviceKey, String databaseName,
-                  String host, int port, String username, Path passwordFile, String runtimeRole) {}
+                  String host, int port, String username, Path passwordFile, String runtimeRole, String containerId) {}
 
     Target resolve(UUID project, String env, String service, String name) {
         var matches = targets.stream().filter(t -> project.equals(t.projectId()) && env.equals(t.environment())

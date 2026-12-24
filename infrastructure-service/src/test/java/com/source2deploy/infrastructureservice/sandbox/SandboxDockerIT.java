@@ -1,6 +1,9 @@
 package com.source2deploy.infrastructureservice.sandbox;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.github.dockerjava.api.model.ExposedPort;
+import com.github.dockerjava.api.model.PortBinding;
+import com.github.dockerjava.api.model.Ports;
 import com.source2deploy.event.manifest.GroupInfrastructureRequestedEvent;
 import com.source2deploy.event.manifest.GroupInfrastructureRequestedEvent.Workload;
 import com.source2deploy.event.manifest.ServiceDefinition.Readiness;
@@ -53,6 +56,12 @@ class SandboxDockerIT {
     @Container
     static PostgreSQLContainer<?> pg = new PostgreSQLContainer<>("postgres:16-alpine");
     @Container
+    static PostgreSQLContainer<?> appPg = new PostgreSQLContainer<>("postgres:16-alpine")
+            .withEnv("POSTGRES_HOST_AUTH_METHOD","scram-sha-256")
+            .withCreateContainerCmdModifier(cmd -> cmd.getHostConfig().withPortBindings(
+                    new PortBinding(Ports.Binding.bindIp("127.0.0.1"), ExposedPort.tcp(5432))));
+    @Container static VaultFixture vault = new VaultFixture();
+    @Container
     static KafkaContainer broker = new KafkaContainer(DockerImageName.parse("confluentinc/cp-kafka:7.6.1"));
 
     @DynamicPropertySource
@@ -62,6 +71,8 @@ class SandboxDockerIT {
         registry.add("release.sandbox.registry-scheme", () -> "http");
         registry.add("release.sandbox.trust-dir", proofs.trust::toString);
         registry.add("release.sandbox.evidence-dir", proofs.evidence::toString);
+        registry.add("release.sandbox.vault-url",vault::endpoint);
+        registry.add("release.sandbox.vault-readers",()->root.resolve("readers").toString());
         var file = Files.createTempFile("sandbox-test-", ".key");
         Files.writeString(file, "c".repeat(64));
         file.toFile().deleteOnExit();
@@ -78,8 +89,9 @@ class SandboxDockerIT {
         registry.add(prefix + "environment", () -> "test");
         registry.add(prefix + "service-key", () -> "api");
         registry.add(prefix + "database-name", () -> "orders");
-        registry.add(prefix + "host", pg::getHost);
-        registry.add(prefix + "port", pg::getFirstMappedPort);
+        registry.add(prefix + "host", appPg::getHost);
+        registry.add(prefix + "port", appPg::getFirstMappedPort);
+        registry.add(prefix + "container-id", appPg::getContainerId);
         registry.add(prefix + "username", () -> "app_owner");
         registry.add(prefix + "password-file", password::toString);
         registry.add(prefix + "runtime-role", () -> "app_runtime");
@@ -90,45 +102,59 @@ class SandboxDockerIT {
     @Autowired ObjectMapper json;
 
     final DockerCli docker = new DockerCli(new ObjectMapper());
-    final DockerSandbox sandbox = new DockerSandbox(docker);
+    @Autowired DockerSandbox sandbox;
+    @Autowired SandboxPolicy policy;
 
     @Test
     void reconcileOnRealDocker() throws Exception {
         var prefix = proofs.registry + "/" + project + "/";
         var token = UUID.randomUUID();
+        var pass = UUID.randomUUID();
+        var store = vault.setup(root, project);
+        var engine = docker.run("info","--format","{{.ID}}");
+        db.update("insert into sandbox_nodes values (?,true,8192,8000)",engine);
+        db.update("insert into sandbox_cluster_members values (?,'test',?)",project,engine);
+        var command = UUID.randomUUID();
+        var holder = "s2d-secrets-" + command + "-api";
         var image = build(prefix + "api");
         String scope = null;
         try {
             docker.run("tag", prefix + "api:fixture", prefix + "worker:fixture");
             var worker = digest(prefix + "worker");
-            var request = new GroupInfrastructureRequestedEvent(UUID.randomUUID(), proofs.release, 1,
+            var request = new GroupInfrastructureRequestedEvent(command, proofs.release, 1,
                     project, "test", Map.of("api", image, "worker", worker),
                     Map.of("api", new Workload(8080, Visibility.PUBLIC, new Readiness("/", 3),
-                                    Map.of("TOKEN", "s2d-secret://" + token + "/TOKEN"), proofs.sign("api",image)),
+                                    Map.of("TOKEN", "s2d-secret://" + token + "/TOKEN",
+                                            "PGPASSFILE","s2d-secret://" + pass + "/PGPASSFILE"), proofs.sign("api",image)),
                             "worker", new Workload(8080, Visibility.INTERNAL, null, Map.of(), proofs.sign("worker",worker))));
             scope = DockerSandbox.scope(request);
-            var grants = Map.of("api", new SandboxPolicy.Grant(10001, 128, 250, Map.of("TOKEN", token)),
-                    "worker", new SandboxPolicy.Grant(10002, 128, 250, Map.of()));
-            assertThrows(SandboxPolicy.Denied.class, () -> sandbox.prepare(request, grants));
-            docker.run("volume", "create", "--label", "s2d.scope=" + scope, "--label", "s2d.service=api", "s2d-secret-" + token);
-            docker.run("run", "--rm", "--network", "none", "--volume", "s2d-secret-" + token + ":/data",
-                    "python:3.12-alpine", "sh", "-ec", "echo fixture > /data/value && chmod 400 /data/value && chown 10001 /data/value");
-            db.execute("create role app_owner login password 'fixture'");
-            db.execute("create role app_runtime login password 'fixture'");
-            db.execute("create database orders owner app_owner");
-            db.execute("revoke all on database orders from public");
+            var admin = new JdbcTemplate(new org.springframework.jdbc.datasource.DriverManagerDataSource(
+                    appPg.getJdbcUrl(),appPg.getUsername(),appPg.getPassword()));
+            admin.execute("create role app_owner login password 'fixture'");
+            var password = UUID.randomUUID().toString();
+            admin.execute("create role app_runtime login password '" + password + "'");
+            admin.execute("create database orders owner app_owner");
+            admin.execute("revoke all on database orders from public");
             db.update("""
                     insert into sandbox_services values
                     (?,'test','api',8080,true,10001,128,250,true,'orders',1),
                     (?,'test','worker',8080,false,10002,128,250,true,null,null)
                     """, project, project);
             db.update("insert into sandbox_secret_versions values (?,?,'test','api','TOKEN',true)", token, project);
+            db.update("insert into sandbox_secret_versions values (?,?,'test','api','PGPASSFILE',true)", pass, project);
             db.update("""
                     insert into sandbox_migrations(project_id,environment,service_key,database_name,schema_version,
                         backwards_compatible,status,plan,runtime_role,access_mode)
                     values (?,'test','api','orders',1,true,'PENDING',?::jsonb,'app_runtime','READ_WRITE')
                     """, project, SandboxDatabaseTest.CREATE);
             db.update("update sandbox_migrations m set approved_by='operator', approved_digest=sandbox_migration_digest(m)");
+            var grants = policy.authorize(request);
+            assertThrows(SandboxPolicy.Denied.class, () -> sandbox.preflight(request,grants));
+            var writer = root.resolve("writer.token");
+            store.copyAndVerify(new VaultSecrets.Ref(project,"test","api","TOKEN",token),
+                    "fixture".getBytes(StandardCharsets.UTF_8),writer);
+            store.copyAndVerify(new VaultSecrets.Ref(project,"test","api","PGPASSFILE",pass),
+                    ("s2d-db-10001:5432:orders:app_runtime:" + password + "\n").getBytes(StandardCharsets.UTF_8),writer);
             send(request);
             send(request);
             var prepared = result(request);
@@ -136,7 +162,7 @@ class SandboxDockerIT {
             assertEquals(2,db.queryForObject("select count(*) from sandbox_image_holds where protected_until='infinity'",Integer.class));
             assertEquals("APPLIED", db.queryForObject("select status from sandbox_migrations", String.class));
             var app = new JdbcTemplate(new org.springframework.jdbc.datasource.DriverManagerDataSource(
-                    "jdbc:postgresql://" + pg.getHost() + ":" + pg.getFirstMappedPort() + "/orders", "app_runtime", "fixture"));
+                    "jdbc:postgresql://" + appPg.getHost() + ":" + appPg.getFirstMappedPort() + "/orders", "app_runtime", password));
             app.update("insert into s2d_app.orders(note) values ('fixture')");
             assertEquals(scope, prepared.network());
             var proxy = scope + "-ingress-proxy";
@@ -145,6 +171,10 @@ class SandboxDockerIT {
             var internal = prepared.containers().get("worker");
             var apiId = id(apiName);
             var internalId = id(internal);
+            assertEquals(engine,db.queryForObject("select engine_id from sandbox_commands",String.class));
+            assertFalse(db.queryForObject("select payload::text || result::text from sandbox_commands",String.class).contains(password));
+            assertFalse(docker.inspect("container",apiName).toString().contains(password));
+            assertEquals("tmpfs",docker.inspect("volume",holder).at("/Options/type").asText());
             assertEquals("created", docker.inspect("container", apiName).at("/State/Status").asText());
             assertEquals(prepared, sandbox.prepare(request, grants));
             assertEquals(apiId, id(apiName));
@@ -168,6 +198,12 @@ class SandboxDockerIT {
                     "import urllib.request;print(urllib.request.urlopen('http://worker:8080',timeout=3).status)"));
             assertThrows(SandboxUnavailable.class, () -> docker.run("exec", internal, "ls", "/run/secrets/TOKEN"));
             assertEquals("fixture", docker.run("exec", apiName, "cat", "/run/secrets/TOKEN/value"));
+            assertEquals("app_runtime|fixture",docker.run("exec","--env","LD_LIBRARY_PATH=/opt/pg",apiName,
+                    "/opt/pg/psql","-XAtw","-c","select current_user,note from s2d_app.orders"));
+            assertThrows(SandboxUnavailable.class,()->docker.run("exec","--env","LD_LIBRARY_PATH=/opt/pg",apiName,
+                    "/opt/pg/psql","-XAtw","-c","select * from s2d_meta.history"));
+            assertThrows(SandboxUnavailable.class,()->docker.run("exec","--env","LD_LIBRARY_PATH=/opt/pg",internal,
+                    "/opt/pg/psql","-XAtw","-h","s2d-db-10001","-U","app_runtime","-d","orders","-c","select 1"));
             assertFalse(docker.inspect("container", apiName).at("/Mounts/0/RW").asBoolean(true));
             org.awaitility.Awaitility.await().atMost(Duration.ofSeconds(20)).until(() ->
                     "healthy".equals(docker.inspect("container", apiName).at("/State/Health/Status").asText()));
@@ -188,6 +224,8 @@ class SandboxDockerIT {
                       and now()+interval '7 days'
                     """,Integer.class));
             sandbox.retire(request);
+            assertNull(docker.inspect("container",holder));
+            assertNull(docker.inspect("volume",holder));
             assertNull(docker.inspect("container", internal));
             assertNull(docker.inspect("container", apiName));
             assertEquals(proxyId, id(proxy));
@@ -195,10 +233,12 @@ class SandboxDockerIT {
         } finally {
             if (scope != null) {
                 for (var suffix : List.of("-api", "-worker", "-ingress-proxy")) cleanup("rm", "-f", scope + suffix);
+                cleanup("network","disconnect",scope,appPg.getContainerId());
                 cleanup("network", "rm", scope + "-edge");
                 cleanup("network", "rm", scope);
             }
-            cleanup("volume", "rm", "s2d-secret-" + token);
+            cleanup("rm","-f",holder);
+            cleanup("volume","rm",holder);
             cleanup("image", "rm", prefix + "worker:fixture", prefix + "api:fixture");
         }
     }
@@ -237,7 +277,13 @@ class SandboxDockerIT {
         var build = new ProcessBuilder("docker","buildx","build","--quiet","--network=none","--provenance=false",
                 "--sbom=false","--load","-t",repo + ":fixture","-").inheritIO().redirectInput(ProcessBuilder.Redirect.PIPE).start();
         try (var input = build.getOutputStream()) {
-            input.write("FROM python:3.12-alpine\nCMD [\"python\",\"-m\",\"http.server\",\"8080\"]\n".getBytes(StandardCharsets.UTF_8));
+            input.write("""
+                    FROM postgres:16-alpine AS tools
+                    RUN mkdir /client && cp -L /usr/local/bin/psql $(ldd /usr/local/bin/psql | awk '/=>/ {print $3}') /client/
+                    FROM python:3.12-alpine
+                    COPY --from=tools /client/ /opt/pg/
+                    CMD ["python","-m","http.server","8080"]
+                    """.getBytes(StandardCharsets.UTF_8));
         }
         assertTrue(build.waitFor(60, TimeUnit.SECONDS));
         assertEquals(0, build.exitValue());

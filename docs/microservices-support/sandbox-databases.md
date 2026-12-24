@@ -18,7 +18,7 @@
 ## Chuẩn bị môi trường thử
 
 1. Người vận hành tạo trước database trống và hai login riêng trên PostgreSQL 16. Login migration sở hữu database. Login runtime không sở hữu DB. Cả hai không có quyền superuser, tạo database, tạo role, replication, bypass RLS hoặc thành viên của role khác. Thu hồi quyền mặc định của PUBLIC trên **database thử mới**. Kiểm tra runtime không có quyền tạo schema hoặc tạo object trong `public`. Không trỏ tới database điều phối hoặc database đã có dữ liệu.
-2. Cấp file mật khẩu migration cho tiến trình infrastructure-service. Cấp thông tin đăng nhập runtime riêng cho ứng dụng theo [cơ chế secret có phiên bản](sandbox.md). Runtime dùng schema `s2d_app`, cần chỉ rõ schema trong truy vấn hoặc cấu hình kết nối. Worker không tạo login, không tự cấp mạng từ ứng dụng tới PostgreSQL và không gửi mật khẩu qua Kafka. Chỉ dùng mạng thử tin cậy. Chưa có quản lý chứng thư cho kết nối từ xa.
+2. Cấp file mật khẩu migration cho tiến trình infrastructure-service. Cấp thông tin đăng nhập runtime riêng cho ứng dụng theo [cơ chế secret có phiên bản](sandbox.md). Runtime dùng schema `s2d_app`, cần chỉ rõ schema trong truy vấn hoặc cấu hình kết nối. Worker gắn container PostgreSQL được duyệt vào mạng nội bộ và kiểm tra đăng nhập bằng [PGPASSFILE từ Vault](sandbox-runtime.md). Người vận hành tạo login trước. Mật khẩu không đi qua Kafka. Chỉ dùng mạng thử tin cậy. Chưa có quản lý chứng thư cho kết nối từ xa.
 3. Trên mọi worker cùng môi trường, khai báo cùng danh sách đích bằng cấu hình Spring đặt ngoài repository. Chỉ cho phép đúng cặp host và port, tên database, project, môi trường, service và role đã cấu hình. Dùng cùng cách đặt tên host cho cùng máy chủ. [SandboxDatabaseTargets](../../infrastructure-service/src/main/java/com/source2deploy/infrastructureservice/sandbox/SandboxDatabaseTargets.java) từ chối cấu hình trùng database hoặc login trên cùng host và port.
 
 ```yaml
@@ -35,6 +35,7 @@ release:
         username: app_owner
         password-file: "C:/sandbox-secrets/orders-owner.txt"
         runtime-role: app_runtime
+        container-id: "<ID đầy đủ của container PostgreSQL trên node>"
 ```
 
 ## Khai báo và duyệt
@@ -95,7 +96,7 @@ Quyền được lấy từ phiên bản cuối đã duyệt. `READ_ONLY` cho ph
 | `MIGRATION_BLOCKED` | Kiểm tra chuỗi phiên bản, digest, phê duyệt, plan đã lưu và cấu trúc thực. Không sửa lịch sử để vượt kiểm tra. |
 | `MIGRATION_FAILED` | Mọi thay đổi mới của đợt trên database đó được rollback. Dòng lỗi thành `FAILED`. Sửa plan chưa áp dụng, duyệt lại rồi gửi nhóm phát hành mới. Lệnh bị từ chối không tự chạy lại. |
 
-Mỗi database có transaction riêng. Nếu service sau lỗi, các migration tương thích đã commit ở service trước được giữ lại. Worker dừng trước khi chuẩn bị workload của nhóm. Thu hồi workload không xóa database. Bước rollout sẽ cần xác minh đường mạng và kết nối ứng dụng bằng secret runtime.
+Mỗi database có transaction riêng. Nếu service sau lỗi, các migration tương thích đã commit ở service trước được giữ lại. Worker dừng trước khi chuẩn bị workload của nhóm. Thu hồi workload không xóa database. Bước 8.4 kiểm tra đường mạng và kết nối bằng role runtime trước khi báo `PREPARED`.
 
 ## Kiểm thử
 
@@ -104,7 +105,7 @@ mvn -B -ntp -pl infrastructure-service -am test "-Dtest=SandboxChangePlanTest,Sa
 mvn -B -ntp verify
 ```
 
-Cần Docker và các image trong [hướng dẫn chạy sandbox](sandbox.md). [SandboxDatabaseTest](../../infrastructure-service/src/test/java/com/source2deploy/infrastructureservice/sandbox/SandboxDatabaseTest.java) dùng hai kết nối PostgreSQL để tranh khóa và mô phỏng mất transaction điều phối sau commit ở đích. [SandboxDockerIT](../../infrastructure-service/src/test/java/com/source2deploy/infrastructureservice/sandbox/SandboxDockerIT.java) chạy Kafka, Spring, PostgreSQL và Docker thật. Test dùng JDBC từ JVM với login runtime để kiểm tra dữ liệu, chưa kết nối từ bên trong container ứng dụng.
+Cần Docker và các image trong [hướng dẫn chạy sandbox](sandbox.md). [SandboxDatabaseTest](../../infrastructure-service/src/test/java/com/source2deploy/infrastructureservice/sandbox/SandboxDatabaseTest.java) dùng hai kết nối PostgreSQL để tranh khóa và mô phỏng mất transaction điều phối sau commit ở đích. [SandboxDockerIT](../../infrastructure-service/src/test/java/com/source2deploy/infrastructureservice/sandbox/SandboxDockerIT.java) chạy Kafka, Spring, PostgreSQL và Docker thật. Test dùng JDBC từ JVM và psql trong container ứng dụng để kiểm tra dữ liệu và quyền runtime.
 
 ### Kết quả ngày 24/12/2026
 

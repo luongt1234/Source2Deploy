@@ -31,10 +31,12 @@ public class SandboxWorker {
     private final SandboxRuntime runtime;
     private final SandboxDatabases databases;
     private final SandboxImages images;
+    private final SandboxCluster cluster;
     private final KafkaTemplate<String, Object> kafka;
 
     SandboxWorker(JdbcTemplate db, ObjectMapper json, SandboxPolicy policy, SandboxRuntime runtime,
-                  KafkaTemplate<String, Object> kafka, SandboxDatabases databases, SandboxImages images) {
+                  KafkaTemplate<String, Object> kafka, SandboxDatabases databases, SandboxImages images, SandboxCluster cluster) {
+        this.cluster = cluster;
         this.images = images;
         this.databases = databases;
         this.db = db;
@@ -82,15 +84,11 @@ public class SandboxWorker {
     @Scheduled(fixedDelay = 1000)
     @Transactional
     public void reconcile() throws JsonProcessingException {
-        var rows = db.queryForList("""
-                select payload,status from sandbox_commands where next_attempt <= now()
-                order by next_attempt limit 1 for update skip locked
-                """);
-        if (rows.isEmpty()) return;
-        var row = rows.getFirst();
-        var cmd = json.readValue(row.get("payload").toString(), GroupInfrastructureRequestedEvent.class);
+        var claim = cluster.claim();
+        if (claim == null) return;
+        var cmd = json.readValue(claim.payload(), GroupInfrastructureRequestedEvent.class);
         try {
-            if ("RETIRING".equals(row.get("status"))) {
+            if ("RETIRING".equals(claim.status())) {
                 runtime.retire(cmd);
                 protectRollback(cmd);
                 db.update("update sandbox_commands set status='RETIRED',next_attempt=null where command_id=?", cmd.commandId());
@@ -99,9 +97,11 @@ public class SandboxWorker {
             GroupInfrastructureResultEvent result;
             try {
                 var grants = policy.authorize(cmd);
+                if (!cluster.reserve(claim,cmd,grants)) return;
                 images.verify(cmd);
+                runtime.preflight(cmd, grants);
                 databases.prepare(cmd, grants);
-                if ("PENDING".equals(row.get("status"))) {
+                if ("PENDING".equals(claim.status())) {
                     db.update("update sandbox_commands set status='STAGING',next_attempt=now() where command_id=?",
                             cmd.commandId());
                     return;
@@ -110,7 +110,7 @@ public class SandboxWorker {
             } catch (SandboxPolicy.Denied denied) {
                 result = rejection(cmd, denied.getMessage());
             }
-            if (result.errorCode() != null && !"PENDING".equals(row.get("status"))) {
+            if (result.errorCode() != null && !"PENDING".equals(claim.status())) {
                 // Remove only objects labelled for this command, including any left by a previous partial attempt.
                 runtime.retire(cmd);
             }

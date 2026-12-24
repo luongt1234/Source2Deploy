@@ -23,8 +23,13 @@ class DockerSandbox implements SandboxRuntime {
     private static final SandboxPolicy.Grant PROXY_LIMITS = new SandboxPolicy.Grant(65534, 128, 250, Map.of());
     private final DockerCli docker;
 
-    DockerSandbox(DockerCli docker) {
+    private final RuntimeSecrets secrets;
+    private final RuntimeDatabase database;
+
+    DockerSandbox(DockerCli docker, RuntimeSecrets secrets, RuntimeDatabase database) {
         this.docker = docker;
+        this.secrets = secrets;
+        this.database = database;
     }
 
     static String scope(GroupInfrastructureRequestedEvent cmd) {
@@ -36,6 +41,14 @@ class DockerSandbox implements SandboxRuntime {
     }
 
     @Override
+    public void preflight(GroupInfrastructureRequestedEvent cmd, Map<String, SandboxPolicy.Grant> grants) {
+        grants.forEach((service,grant) -> {
+            secrets.preflight(cmd,service,grant);
+            if (grant.database()!=null) database.validate(cmd,service,grant);
+        });
+    }
+
+    @Override
     public GroupInfrastructureResultEvent prepare(GroupInfrastructureRequestedEvent cmd, Map<String, SandboxPolicy.Grant> grants) {
         var scope = scope(cmd);
         var config = SandboxIngress.config(cmd.workloads());
@@ -44,13 +57,7 @@ class DockerSandbox implements SandboxRuntime {
             var image = docker.inspect("image", cmd.images().get(entry.getKey()));
             if (image == null) throw new SandboxUnavailable();
             if (!image.at("/Config/Volumes").isEmpty()) throw new SandboxPolicy.Denied("UNMANAGED_VOLUMES");
-            for (var version : entry.getValue().secrets().values()) {
-                var volume = docker.inspect("volume", "s2d-secret-" + version);
-                if (volume == null || !scope.equals(volume.at("/Labels/s2d.scope").asText())
-                        || !entry.getKey().equals(volume.at("/Labels/s2d.service").asText())
-                        || !"local".equals(volume.path("Driver").asText()) || !volume.path("Options").isEmpty())
-                    throw new SandboxPolicy.Denied("SECRET_DENIED");
-            }
+
         }
         network(scope, true, scope);
         var containers = new TreeMap<String, String>();
@@ -66,20 +73,20 @@ class DockerSandbox implements SandboxRuntime {
                         "--health-interval", "5s", "--health-timeout", spec.readiness().timeoutSeconds() + "s",
                         "--health-retries", "3"));
             }
-            grant.secrets().forEach((key, version) -> args.addAll(List.of("--mount",
-                    "type=volume,src=s2d-secret-" + version + ",dst=/run/secrets/" + key + ",readonly,volume-nocopy")));
+            if (!grant.secrets().isEmpty()) {
+                secrets.materialize(cmd,name,grant);
+                args.addAll(List.of("--mount",RuntimeSecrets.mount(cmd,name)));
+            }
+            if (grant.database()!=null) args.addAll(database.connect(cmd,name,grant));
             args.add(cmd.images().get(name));
             var workload = ensure(container, scope, args, grant, false);
             if (!cmd.commandId().toString().equals(workload.at("/Config/Labels/s2d.command").asText())
                     || !cmd.images().get(name).equals(workload.at("/Config/Image").asText())
-                    || workload.path("Mounts").size() != grant.secrets().size())
+                    || workload.path("Mounts").size() != (grant.secrets().isEmpty() ? 0 : 1))
                 throw new SandboxUnavailable();
             for (var mount : workload.path("Mounts")) {
-                var path = mount.path("Destination").asText();
-                var key = path.substring(path.lastIndexOf('/') + 1);
-                if (mount.path("RW").asBoolean(true) || !path.equals("/run/secrets/" + key)
-                        || !grant.secrets().containsKey(key)
-                        || !mount.path("Name").asText().equals("s2d-secret-" + grant.secrets().get(key)))
+                if (mount.path("RW").asBoolean(true) || !"/run/secrets".equals(mount.path("Destination").asText())
+                        || !mount.path("Name").asText().equals(RuntimeSecrets.name(cmd,name)))
                     throw new SandboxUnavailable();
             }
             containers.put(name, container);
@@ -174,10 +181,10 @@ class DockerSandbox implements SandboxRuntime {
         var scope = scope(cmd);
         for (var key : cmd.workloads().keySet()) {
             var previous = docker.inspect("container", scope + "-" + key);
-            if (previous == null) continue;
-            if (scope.equals(previous.at("/Config/Labels/s2d.scope").asText())
+            if (previous != null && scope.equals(previous.at("/Config/Labels/s2d.scope").asText())
                     && cmd.commandId().toString().equals(previous.at("/Config/Labels/s2d.command").asText()))
                 docker.run("rm", "-f", previous.path("Id").asText());
+            if (!cmd.workloads().get(key).configRefs().isEmpty()) secrets.retire(cmd,key);
         }
     }
 }

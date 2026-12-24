@@ -35,6 +35,32 @@ class DockerCli {
         return execute(List.of(args), false);
     }
 
+    // Secret bytes travel over stdin only. No command arguments, environment variables or captured process output.
+    void supply(byte[] value, String... args) {
+        var command = Stream.concat(Stream.of("docker"),Stream.of(args)).toList();
+        Process child = null;
+        try {
+            var process = new ProcessBuilder(command).redirectError(ProcessBuilder.Redirect.DISCARD)
+                    .redirectOutput(ProcessBuilder.Redirect.DISCARD).start();
+            child = process;
+            var write = new FutureTask<>(() -> {
+                try (var input = process.getOutputStream()) { input.write(value); }
+                return true;
+            });
+            Thread.startVirtualThread(write);
+            write.get(10,TimeUnit.SECONDS);
+            if (!process.waitFor(15,TimeUnit.SECONDS)) throw new SandboxUnavailable();
+            if (process.exitValue()!=0) throw VaultSecrets.denied();
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new SandboxUnavailable();
+        } catch (IOException | java.util.concurrent.ExecutionException | java.util.concurrent.TimeoutException failed) {
+            throw new SandboxUnavailable();
+        } finally {
+            if (child != null && child.isAlive()) child.destroyForcibly();
+        }
+    }
+
     private String execute(List<String> args, boolean inspect) {
         Process process = null;
         try {

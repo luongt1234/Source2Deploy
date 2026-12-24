@@ -50,7 +50,9 @@ class SandboxWorkerTest {
         Flyway.configure().dataSource(ds).load().migrate();
         db = new JdbcTemplate(ds);
         tx = new TransactionTemplate(new DataSourceTransactionManager(ds));
-        db.update("truncate sandbox_services,sandbox_commands cascade");
+        db.update("truncate sandbox_services,sandbox_commands,sandbox_nodes cascade");
+        db.update("insert into sandbox_nodes values ('engine-a',true,8192,8000)");
+        db.update("insert into sandbox_cluster_members values (?,'test','engine-a')",project);
         db.update("insert into sandbox_services values (?,'test','api',8080,true,10001,128,250,true,'app',2)", project);
         db.update("insert into sandbox_image_reviews values (?,'test','api',?,true,true,true,true,now()+interval '10 days')", project, image);
         db.update("insert into sandbox_migrations values (?,'test','api','app',2,'owner',true,'APPLIED')", project);
@@ -58,8 +60,87 @@ class SandboxWorkerTest {
         worker = worker(runtime);
     }
 
+    static SandboxCluster cluster(JdbcTemplate db, String node) {
+        var cli = mock(DockerCli.class);
+        when(cli.run("info","--format","{{.ID}}")).thenReturn(node);
+        return new SandboxCluster(db,cli);
+    }
+
+    @Test
+    void onlyMemberCanStageAndOnlyPinnedEngineCanRetireDuringDrain() {
+        var cmd = request();
+        submit(cmd);
+        worker = new SandboxWorker(db,json,new SandboxPolicy(db,registry),runtime,kafka,
+                mock(SandboxDatabases.class),mock(SandboxImages.class),cluster(db,"engine-b"));
+        tick();
+        assertEquals("PENDING",status(cmd));
+        var other = worker;
+        worker = worker(runtime);
+        tick();
+        assertEquals("STAGING",status(cmd));
+        assertEquals("engine-a",db.queryForObject("select engine_id from sandbox_commands", String.class));
+        db.update("update sandbox_nodes set accepting=false");
+        db.update("update sandbox_commands set status='RETIRING',next_attempt=now()");
+        worker = other;
+        tick();
+        assertEquals("RETIRING",status(cmd));
+        worker = worker(runtime);
+        tick();
+        assertEquals("RETIRED",status(cmd));
+        verify(runtime).retire(cmd);
+        var next = request();
+        submit(next);
+        tick();
+        assertEquals("CLUSTER_DENIED",stateCode(next));
+    }
+
+    String stateCode(GroupInfrastructureRequestedEvent cmd) {
+        return db.queryForObject("select result#>>'{payload,errorCode}' from sandbox_commands where command_id=?",
+                String.class,cmd.commandId());
+    }
+
+    @Test
+    void fullNodeHandsOffBeforeAnySideEffects() {
+        db.update("update sandbox_nodes set memory_mb=64");
+        db.update("insert into sandbox_nodes values ('engine-b',true,8192,8000)");
+        db.update("insert into sandbox_cluster_members values (?,'test','engine-b')",project);
+        var cmd = request();
+        submit(cmd);
+        tick();
+        assertEquals("PENDING",status(cmd));
+        assertEquals("engine-b",db.queryForObject("select engine_id from sandbox_commands",String.class));
+        verifyNoInteractions(runtime);
+        worker = new SandboxWorker(db,json,new SandboxPolicy(db,registry),runtime,kafka,
+                mock(SandboxDatabases.class),mock(SandboxImages.class),cluster(db,"engine-b"));
+        tick();
+        assertEquals("STAGING",status(cmd));
+        db.update("delete from sandbox_cluster_members where engine_id='engine-b'");
+        tick();
+        assertEquals("CLUSTER_DENIED",stateCode(cmd));
+        verify(runtime,never()).prepare(any(),any());
+    }
+
+    @Test
+    void cancellationBeforePlacementDoesNotRequireAnEngine() {
+        var cmd = request();
+        submit(cmd);
+        db.update("update sandbox_commands set status='RETIRING'");
+        tick();
+        assertEquals("RETIRED",status(cmd));
+        verifyNoInteractions(runtime);
+    }
+
+    @Test
+    void noScopeOrInsufficientCapacityBlocksProvisioning() {
+        db.update("delete from sandbox_cluster_members");
+        denied("CLUSTER_DENIED");
+        db.update("insert into sandbox_cluster_members values (?,'test','engine-a')",project);
+        db.update("update sandbox_nodes set memory_mb=64");
+        denied("CLUSTER_CAPACITY");
+    }
+
     SandboxWorker worker(SandboxRuntime docker) {
-        return new SandboxWorker(db, json, new SandboxPolicy(db, registry), docker, kafka, mock(SandboxDatabases.class), mock(SandboxImages.class));
+        return new SandboxWorker(db, json, new SandboxPolicy(db, registry), docker, kafka, mock(SandboxDatabases.class), mock(SandboxImages.class), SandboxWorkerTest.cluster(db,"engine-a"));
     }
 
     GroupInfrastructureRequestedEvent request() {
@@ -127,7 +208,7 @@ class SandboxWorkerTest {
     void legacyReviewFlagsCannotBypassSignedEvidenceOrStartMigrations() {
         var databases = mock(SandboxDatabases.class);
         worker = new SandboxWorker(db,json,new SandboxPolicy(db,registry),runtime,kafka,databases,
-                new SandboxImages(db,json,registry,"http","",""));
+                new SandboxImages(db,json,registry,"http","",""), cluster(db,"engine-a"));
         denied("IMAGE_REJECTED");
         verifyNoInteractions(databases);
         assertEquals(0,db.queryForObject("select count(*) from sandbox_image_holds",Integer.class));

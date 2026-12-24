@@ -2,7 +2,7 @@
 
 [Phân tích vấn đề và sơ đồ](README.md) · [Luồng một ứng dụng hiện tại](../deployment-flow.md) · Nhánh `feat/microservices-support` · Mốc `6e4b4f8`
 
-**Trạng thái** · Đã hoàn thành [bước 0](baseline.md), [bước 1](contracts.md), [bước 2](discovery.md), [bước 3](build-context.md), [bước 4](release-groups.md), [bước 5 cho fixture local](group-builds.md), [bước 6](group-results.md) và [bước 7 với 10/10 service](self-build-results.md). Đang làm [bước 8](#step-8). Đã có [sandbox Docker local](sandbox.md) để chuẩn bị workload, [migration PostgreSQL theo service](sandbox-databases.md) và [xác minh image trước phát hành](image-policy.md). Tên API, bảng và trạng thái của các bước sau là dự kiến. Bước 0–7 ưu tiên build thật cho monorepo. Bước 8–9 nghiệm thu runtime trên môi trường thử. Bước 10 mở rộng theo nhu cầu.
+**Trạng thái** · Đã hoàn thành [bước 0](baseline.md), [bước 1](contracts.md), [bước 2](discovery.md), [bước 3](build-context.md), [bước 4](release-groups.md), [bước 5 cho fixture local](group-builds.md), [bước 6](group-results.md) và [bước 7 với 10/10 service](self-build-results.md). Đã hoàn thành [bước 8 trên sandbox Docker](sandbox-runtime.md). Tiếp theo là [bước 9](#step-9). Đã có [sandbox Docker local](sandbox.md) để chuẩn bị workload, [migration PostgreSQL theo service](sandbox-databases.md) và [xác minh image trước phát hành](image-policy.md). Tên API, bảng và trạng thái của các bước sau là dự kiến. Bước 0–7 ưu tiên build thật cho monorepo. Bước 8–9 nghiệm thu runtime trên môi trường thử. Bước 10 mở rộng theo nhu cầu.
 
 **Cách làm mỗi bước** · Viết test tái hiện trước, chạy để thấy đúng nguyên nhân thất bại, triển khai phần nhỏ nhất, chạy lại test mới và hồi quy module. Khi thay contract, chạy cả bên gửi lẫn bên nhận. Ghi commit, lệnh, kết quả, số test bỏ qua và phần còn mô phỏng vào PR. Chỉ đánh dấu xong khi có bằng chứng cho tiêu chí đạt.
 
@@ -161,7 +161,7 @@ Xem [phạm vi, cách vận hành và kiểm thử sandbox](sandbox.md).
 
 - [x] `infrastructure-service` quản lý network, DNS nội bộ và load balancer theo project và môi trường trên một Docker Engine dành riêng cho thử nghiệm. Tách workload, cổng, tài nguyên, quyền và health check theo service. Chỉ mở ingress công khai cho service được khai báo. Đối chiếu trạng thái thực khi lệnh được gửi lại.
 - [x] Tách cấu hình build và runtime theo service, môi trường. Dùng secret reference có phiên bản, cấp quyền đọc lúc chạy. Lập kế hoạch chuyển dữ liệu cũ trong `deployment_env_vars` sang kho secret, xác minh đọc lại trước khi loại bỏ giá trị cũ.
-- [ ] Quản lý cluster theo project và môi trường trên hạ tầng đích. Tích hợp kho secret và kiểm tra phiên bản đã chuyển.
+- [x] [Bước 8.4](sandbox-runtime.md) quản lý cluster Docker thử nghiệm theo project và môi trường, cấp phát theo hạn mức từng node, tích hợp Vault KV v2, đọc lại phiên bản đã chuyển và kiểm tra PostgreSQL từ mạng runtime. Đã thử một Engine thật và mô phỏng hai node. Chưa cấp cluster cloud hay chuyển dữ liệu thật.
 - [x] [Bước 8.2](sandbox-databases.md) khai báo chủ sở hữu database, quyền runtime và phiên bản schema cho từng service trên PostgreSQL thử nghiệm. Khóa chống chạy trùng, kiểm tra phê duyệt, chỉ tạo bảng và thêm cột nullable để giữ khả năng rollback. Hoãn thao tác xóa dữ liệu tới sau thời hạn rollback.
 - [x] [Bước 8.3](image-policy.md) kiểm tra hạn mức và cô lập builder, quyền registry theo project trên Zot thử nghiệm, quét image bằng Trivy, SBOM, provenance, chữ ký và thời gian giữ digest đang chạy hoặc còn dùng để rollback. Chặn phát hành nếu kiểm tra bắt buộc thất bại.
 

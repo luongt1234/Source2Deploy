@@ -41,7 +41,7 @@ class SandboxPolicy {
         var env = request.environment();
         request.workloads().forEach((key, spec) -> {
             var check = spec.readiness();
-            if (key.length() > 63 || !key.matches("[a-z0-9]+(-[a-z0-9]+)*") || key.equals("localhost") || key.equals("ingress-proxy")
+            if (key.length() > 63 || !key.matches("[a-z0-9]+(-[a-z0-9]+)*") || key.equals("localhost") || key.equals("ingress-proxy") || key.startsWith("s2d-db-")
                     || check != null && (!check.path().matches("/[a-zA-Z0-9/._-]{0,255}") || check.timeoutSeconds() > 300))
                 throw new Denied("INVALID_WORKLOAD");
             var image = request.images().get(key);

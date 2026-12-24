@@ -60,7 +60,9 @@ class SandboxDatabaseTest {
         Flyway.configure().dataSource(data).load().migrate();
         db = new JdbcTemplate(data);
         tx = new TransactionTemplate(new DataSourceTransactionManager(data));
-        db.execute("truncate sandbox_services,sandbox_commands cascade");
+        db.execute("truncate sandbox_services,sandbox_commands,sandbox_nodes cascade");
+        db.update("insert into sandbox_nodes values ('engine-a',true,8192,8000)");
+        db.update("insert into sandbox_cluster_members values (?,'test','engine-a')",project);
         db.execute("create role " + owner + " login password 'fixture'");
         db.execute("create role " + runtime + " login password 'fixture'");
         db.execute("create database " + database + " owner " + owner);
@@ -70,7 +72,7 @@ class SandboxDatabaseTest {
         app = new JdbcTemplate(new DriverManagerDataSource(url, runtime, "fixture"));
         var password = Files.writeString(dir.resolve("owner.txt"), "fixture\n");
         targets = new SandboxDatabaseTargets(List.of(new SandboxDatabaseTargets.Target(project, "test", "api",
-                database, pg.getHost(), pg.getFirstMappedPort(), owner, password, runtime)));
+                database, pg.getHost(), pg.getFirstMappedPort(), owner, password, runtime, null)));
         db.update("insert into sandbox_services values (?,'test','api',8080,false,10001,128,250,true,?,1)", project, database);
         db.update("insert into sandbox_image_reviews values (?,'test','api',?,true,true,true,true,now()+interval '9 days')",
                 project, image);
@@ -81,7 +83,7 @@ class SandboxDatabaseTest {
     SandboxWorker newWorker() {
         var mapper = new ObjectMapper().findAndRegisterModules();
         return new SandboxWorker(db, mapper, new SandboxPolicy(db, registry), docker, mock(KafkaTemplate.class),
-                new SandboxDatabases(db, mapper, targets), mock(SandboxImages.class));
+                new SandboxDatabases(db, mapper, targets), mock(SandboxImages.class), SandboxWorkerTest.cluster(db,"engine-a"));
     }
 
     void plan(int version, String changes) {
@@ -180,7 +182,7 @@ class SandboxDatabaseTest {
         tick(false);
         assertEquals("STAGING", state(fresh));
         assertEquals(2,target.queryForObject("select count(*) from s2d_meta.history",Integer.class));
-        verifyNoInteractions(docker);
+        verify(docker,never()).prepare(any(),any());
     }
 
     @Test
@@ -200,7 +202,7 @@ class SandboxDatabaseTest {
         tick(false);
         assertEquals("STAGING",state(id));
         assertEquals(1,target.queryForObject("select count(*) from s2d_meta.history",Integer.class));
-        verifyNoInteractions(docker);
+        verify(docker,never()).prepare(any(),any());
     }
 
     @Test
@@ -241,7 +243,7 @@ class SandboxDatabaseTest {
         tick(false);
         assertEquals("MIGRATION_BLOCKED", state(id));
         assertNull(target.queryForObject("select to_regclass('s2d_app.orders')", String.class));
-        verifyNoInteractions(docker);
+        verify(docker,never()).prepare(any(),any());
     }
 
     @Test
@@ -268,7 +270,7 @@ class SandboxDatabaseTest {
         db.execute("create database " + second + " owner " + login);
         db.execute("revoke all on database " + second + " from public");
         var other = new SandboxDatabaseTargets.Target(project, "test", "billing", second,
-                pg.getHost(), pg.getFirstMappedPort(), login, dir.resolve("owner.txt"), user);
+                pg.getHost(), pg.getFirstMappedPort(), login, dir.resolve("owner.txt"), user, null);
         targets = new SandboxDatabaseTargets(List.of(targets.targets().getFirst(),other));
         worker = newWorker();
         String otherImage = registry + "/" + project + "/billing@sha256:" + "b".repeat(64);
@@ -295,7 +297,7 @@ class SandboxDatabaseTest {
         var failedTarget = new JdbcTemplate(new DriverManagerDataSource(
                 "jdbc:postgresql://" + pg.getHost() + ":" + pg.getFirstMappedPort() + "/" + second, login, "fixture"));
         assertNull(failedTarget.queryForObject("select to_regclass('s2d_meta.history')",String.class));
-        verifyNoInteractions(docker);
+        verify(docker,never()).prepare(any(),any());
     }
 
     @Test
@@ -305,7 +307,7 @@ class SandboxDatabaseTest {
         tick(false);
         assertEquals("IMAGE_REJECTED", state(id));
         assertNull(target.queryForObject("select to_regclass('s2d_app.orders')", String.class));
-        verifyNoInteractions(docker);
+        verify(docker,never()).prepare(any(),any());
     }
 
     @Test
@@ -326,6 +328,6 @@ class SandboxDatabaseTest {
         tick(false);
         assertEquals("MIGRATION_BLOCKED", state(id));
         assertNull(target.queryForObject("select to_regclass('s2d_app.orders')",String.class));
-        verifyNoInteractions(docker);
+        verify(docker,never()).prepare(any(),any());
     }
 }
