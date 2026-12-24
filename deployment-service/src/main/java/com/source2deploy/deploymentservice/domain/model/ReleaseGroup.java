@@ -1,6 +1,8 @@
 package com.source2deploy.deploymentservice.domain.model;
 
 import com.source2deploy.event.manifest.ApprovedRelease;
+import com.source2deploy.event.manifest.GroupRolloutEvent;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.source2deploy.event.manifest.ManifestProposedEvent;
 import com.source2deploy.event.manifest.ManifestSource;
 
@@ -40,7 +42,7 @@ public record ReleaseGroup(UUID id, UUID coordinatorId, Status status, UUID stag
     }
     public record Details(UUID id, UUID projectId, String environment, Status status, String errorCode,
                           Instant snapshotExpiresAt, ManifestProposedEvent proposal, ApprovedRelease approval,
-                          List<Child> children) {
+                          List<Child> children, @JsonInclude(JsonInclude.Include.NON_NULL) GroupRolloutEvent rollout) {
         public Details {
             if (approval != null) {
                 var ready = children.stream().filter(c -> "BUILD_SUCCEEDED".equals(c.status()))

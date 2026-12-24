@@ -2,7 +2,7 @@
 
 [Trở về kế hoạch](implementation-plan.md#step-8) · [Điều kiện phát lệnh](group-results.md) · [Cấu trúc dữ liệu](../../infrastructure-service/src/main/resources/db/migration/V2__sandbox.sql)
 
-Worker mặc định tắt. Phạm vi thử nghiệm là **mỗi nhóm gắn với một Docker Engine trong cluster thử và mỗi cặp project, môi trường chỉ có một nhóm hoạt động**. Chỉ dùng với image đã duyệt trên máy thử. Chưa có cluster cloud, IAM hay điều phối rollout. `PREPARED` xác nhận tài nguyên đã được tạo. Ứng dụng vẫn ở trạng thái `created` khi chuẩn bị lần đầu. Riêng bài test khởi động hai ứng dụng mẫu để kiểm tra kết nối.
+Worker mặc định tắt. Phạm vi thử nghiệm là **mỗi nhóm gắn với một Docker Engine trong cluster thử và mỗi cặp project, môi trường chỉ có một nhóm hoạt động**. Chỉ dùng với image đã duyệt trên máy thử. Chưa có cluster cloud hay IAM. `PREPARED` xác nhận tài nguyên đã được tạo. Ứng dụng vẫn ở trạng thái `created` khi chuẩn bị lần đầu. [Bộ điều phối ở bước 9.1](rollout.md) có thể khởi động các ứng dụng sau khi nhận kết quả.
 
 ## Luồng lệnh
 
@@ -46,8 +46,8 @@ sequenceDiagram
 
 1. Cần bật `RELEASE_ROLLOUT_ENABLED=true` ở deployment-service và duyệt `rollout=true`, `ALL_OR_NOTHING`. Chỉ phát lệnh khi toàn bộ service đã chọn build thành công. `images` chứa tham chiếu theo digest. `workloads` lấy cổng, visibility, readiness và `configRefs` từ bản đã duyệt, kèm `origin` của job thành công. Thiếu origin hoặc bằng chứng hợp lệ sẽ chặn cấp phát. Yêu cầu cũ thiếu workload nhận `MISSING_WORKLOADS`.
 2. [SandboxWorker](../../infrastructure-service/src/main/java/com/source2deploy/infrastructureservice/sandbox/SandboxWorker.java) kiểm tra ID lệnh và nhóm. Unique index giữ chỗ cả khi worker bị dừng giữa chừng. Lệnh mới cho môi trường đang bận nhận `ENVIRONMENT_BUSY`. Dữ liệu khác dùng lại ID cũ không ghi đè được. Việc cấp phát và gửi kết quả dùng khóa hàng PostgreSQL với `SKIP LOCKED`.
-3. [DockerSandbox](../../infrastructure-service/src/main/java/com/source2deploy/infrastructureservice/sandbox/DockerSandbox.java) dùng tên và nhãn theo phạm vi. Gửi lại cùng lệnh đã chuẩn bị sẽ kiểm tra tài nguyên, tạo lại phần bị mất và giữ nguyên tài nguyên phù hợp. Docker lỗi, chưa nạp image hoặc cấu hình bị sửa ngoài hệ thống sẽ được kiểm tra lại sau 30 giây. Nếu lỗi kéo dài, kiểm tra Docker và xử lý sai lệch hoặc thu hồi lệnh. Worker không tự xóa container lạ.
-4. Kết quả chứa ID lệnh và nhóm, project, môi trường, phiên bản manifest, tên mạng, tên container, cổng loopback nếu có và `errorCode` nếu từ chối. Bên nhận cần khử trùng theo `eventId` vì tiến trình có thể dừng sau ACK trước khi đánh dấu gửi. Khi trạng thái tài nguyên không đổi, phát lại lệnh giữ nguyên bản ghi kết quả. Bước 9 sẽ xử lý kết quả này. Nhóm hiện vẫn ở `BUILD_SUCCEEDED`.
+3. [DockerSandbox](../../infrastructure-service/src/main/java/com/source2deploy/infrastructureservice/sandbox/DockerSandbox.java) dùng tên và nhãn theo phạm vi. Trước quyết định rollout đầu tiên, gửi lại cùng lệnh đã chuẩn bị sẽ kiểm tra tài nguyên, tạo lại phần bị mất và giữ nguyên tài nguyên phù hợp. Docker lỗi, chưa nạp image hoặc cấu hình bị sửa ngoài hệ thống sẽ được kiểm tra lại sau 30 giây. Nếu lỗi kéo dài, kiểm tra Docker và xử lý sai lệch hoặc thu hồi lệnh. Worker không tự xóa container lạ.
+4. Kết quả chứa ID lệnh và nhóm, project, môi trường, phiên bản manifest, tên mạng, tên container, cổng loopback nếu có và `errorCode` nếu từ chối. Bên nhận cần khử trùng theo `eventId` vì tiến trình có thể dừng sau ACK trước khi đánh dấu gửi. Khi trạng thái tài nguyên không đổi, phát lại lệnh giữ nguyên bản ghi kết quả. Kết quả mới thêm `targets` gồm digest, điều kiện và thời hạn. Trạng thái build của nhóm giữ nguyên `BUILD_SUCCEEDED` trong suốt rollout.
 
 ## Vận hành trên máy thử
 

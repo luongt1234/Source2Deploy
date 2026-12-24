@@ -70,7 +70,7 @@ public class SandboxWorker {
         if (inserted == 1) return;
         if (db.update("""
                 update sandbox_commands set next_attempt=now()
-                where command_id=? and payload=?::jsonb and status in ('PENDING','PREPARED')
+                where command_id=? and payload=?::jsonb and status in ('PENDING','PREPARED') and rollout_revision=0
                 """, cmd.commandId(), payload) == 1) return;
         // A conflicting command/group ID must never replace a stored command, even after retirement.
         db.update("""
@@ -142,7 +142,7 @@ public class SandboxWorker {
         db.update("update sandbox_commands set published_at=now() where command_id=?", event.payload().commandId());
     }
 
-    private void protectRollback(GroupInfrastructureRequestedEvent cmd) {
+    void protectRollback(GroupInfrastructureRequestedEvent cmd) {
         db.update("""
                 update sandbox_image_holds set protected_until=now()+interval '7 days'
                 where command_id=? and protected_until='infinity'

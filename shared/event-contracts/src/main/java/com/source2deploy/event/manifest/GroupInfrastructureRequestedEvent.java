@@ -9,8 +9,17 @@ import java.util.UUID;
 public record GroupInfrastructureRequestedEvent(UUID commandId, UUID releaseGroupId, long manifestVersion,
                                                 UUID projectId, String environment, Map<String, String> images,
                                                 Map<String, Workload> workloads) {
+    public enum Condition { STARTED, READY, COMPLETED }
+
     public record Workload(int port, ServiceDefinition.Visibility visibility, ServiceDefinition.Readiness readiness,
-                           Map<String, String> configRefs, ImageEvidence.Origin origin) {
+                           Map<String, String> configRefs, ImageEvidence.Origin origin,
+                           @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+                           Map<String, Condition> requires) {
+        public Workload(int port, ServiceDefinition.Visibility visibility, ServiceDefinition.Readiness readiness,
+                        Map<String, String> configRefs, ImageEvidence.Origin origin) {
+            this(port, visibility, readiness, configRefs, origin, null);
+        }
+
         public Workload(int port, ServiceDefinition.Visibility visibility, ServiceDefinition.Readiness readiness,
                         Map<String, String> configRefs) {
             this(port, visibility, readiness, configRefs, null);
@@ -19,13 +28,20 @@ public record GroupInfrastructureRequestedEvent(UUID commandId, UUID releaseGrou
         public Workload {
             if (port < 1 || port > 65535) throw new IllegalArgumentException("Invalid port");
             Objects.requireNonNull(visibility);
+            if (requires != null) requires = Map.copyOf(requires);
             configRefs = Map.copyOf(configRefs);
             ServiceDefinition.validateConfigRefs(configRefs);
         }
 
         public static Workload from(ServiceDefinition service, ImageEvidence.Origin origin) {
+            var requires = new java.util.TreeMap<String, Condition>();
+            for (var link : service.runtimeLinks()) {
+                if (link.requiredStart()) requires.put(link.target(),
+                        link.relation().equals("service_started") ? Condition.STARTED : Condition.COMPLETED);
+            }
+            service.readyAfter().forEach(key -> requires.put(key, Condition.READY));
             return new Workload(service.buildPlan().targetPort(), service.visibility(), service.readiness(),
-                    service.configRefs(), origin);
+                    service.configRefs(), origin, requires);
         }
     }
 

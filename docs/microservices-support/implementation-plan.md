@@ -2,7 +2,7 @@
 
 [Phân tích vấn đề và sơ đồ](README.md) · [Luồng một ứng dụng hiện tại](../deployment-flow.md) · Nhánh `feat/microservices-support` · Mốc `6e4b4f8`
 
-**Trạng thái** · Đã hoàn thành [bước 0](baseline.md), [bước 1](contracts.md), [bước 2](discovery.md), [bước 3](build-context.md), [bước 4](release-groups.md), [bước 5 cho fixture local](group-builds.md), [bước 6](group-results.md) và [bước 7 với 10/10 service](self-build-results.md). Đã hoàn thành [bước 8 trên sandbox Docker](sandbox-runtime.md). Tiếp theo là [bước 9](#step-9). Đã có [sandbox Docker local](sandbox.md) để chuẩn bị workload, [migration PostgreSQL theo service](sandbox-databases.md) và [xác minh image trước phát hành](image-policy.md). Tên API, bảng và trạng thái của các bước sau là dự kiến. Bước 0–7 ưu tiên build thật cho monorepo. Bước 8–9 nghiệm thu runtime trên môi trường thử. Bước 10 mở rộng theo nhu cầu.
+**Trạng thái** · Đã hoàn thành [bước 0](baseline.md), [bước 1](contracts.md), [bước 2](discovery.md), [bước 3](build-context.md), [bước 4](release-groups.md), [bước 5 cho fixture local](group-builds.md), [bước 6](group-results.md) và [bước 7 với 10/10 service](self-build-results.md). Đã hoàn thành [bước 8 trên sandbox Docker](sandbox-runtime.md). Đã triển khai [bước 9.1 cho lần phát hành đầu tiên](rollout.md). Bước tiếp theo là [9.2 phục hồi bản ổn định](#step-9). Đã có [sandbox Docker local](sandbox.md) để chuẩn bị workload, [migration PostgreSQL theo service](sandbox-databases.md) và [xác minh image trước phát hành](image-policy.md). Tên API, bảng và trạng thái của các bước sau là dự kiến. Bước 0–7 ưu tiên build thật cho monorepo. Bước 8–9 nghiệm thu runtime trên môi trường thử. Bước 10 mở rộng theo nhu cầu.
 
 **Cách làm mỗi bước** · Viết test tái hiện trước, chạy để thấy đúng nguyên nhân thất bại, triển khai phần nhỏ nhất, chạy lại test mới và hồi quy module. Khi thay contract, chạy cả bên gửi lẫn bên nhận. Ghi commit, lệnh, kết quả, số test bỏ qua và phần còn mô phỏng vào PR. Chỉ đánh dấu xong khi có bằng chứng cho tiêu chí đạt.
 
@@ -170,10 +170,10 @@ Xem [phạm vi, cách vận hành và kiểm thử sandbox](sandbox.md).
 <a id="step-9"></a>
 ## Bước 9 — Rollout, rollback và quan sát runtime
 
-- [ ] `deploy-service` triển khai theo digest, lưu bản ổn định trước đó, chờ readiness với deadline. Bộ điều phối chỉ mở service kế tiếp khi các điều kiện bắt buộc đã đạt. Ghi riêng trạng thái build, rollout và health.
-- [ ] Với `ALL_OR_NOTHING`, nếu rollout lỗi thì dừng các service chưa chạy và phục hồi các service đã cập nhật theo thứ tự ngược phù hợp. Xác minh lại readiness, ghi rõ `ROLLED_BACK` hoặc `ROLLBACK_FAILED`. Nếu chưa có bản trước, thu hồi workload mới theo chính sách đã duyệt. Không tự đảo migration dữ liệu.
-- [ ] Bổ sung quan sát theo nhóm và service gồm logs, CPU, RAM, restart, độ trễ, tỷ lệ lỗi và lịch sử đổi digest. Phát cảnh báo khi quá hạn hoặc rollback thất bại.
-- [ ] Mở tính năng theo project thử nghiệm trước. Khi tắt cờ, ngừng tạo nhóm mới, cho phép theo dõi và hoàn tất hoặc hủy nhóm đang chạy. Giữ consumer đọc được event đã phát và giữ dữ liệu lịch sử.
+- [x] [9.1 — Lần phát hành đầu tiên](rollout.md). Triển khai theo digest trên sandbox có bật cờ cho project và môi trường. Chờ điều kiện khởi chạy, readiness và deadline. Lưu riêng trạng thái build, rollout và health. Tắt nhận nhóm mới vẫn cho nhóm đang chạy hoàn tất. Khi lỗi, thu hồi workload theo thứ tự ngược, xác nhận kết quả trước khi báo `ROLLED_BACK` hoặc `ROLLBACK_FAILED`. Giữ dữ liệu và migration.
+- [ ] 9.2 — Lưu bản ổn định trước đó. Cho phép chuẩn bị phiên bản kế tiếp trong cùng môi trường, chuyển ingress khi sẵn sàng, phục hồi từng digest theo thứ tự ngược nếu có lỗi. Kiểm tra readiness và đường truy cập sau phục hồi. Thử mất node, lỗi restore và worker chết khi đang chuyển phiên bản.
+- [ ] 9.3 — Bổ sung logs, CPU, RAM, restart, độ trễ, tỷ lệ lỗi và lịch sử đổi digest theo nhóm và service. Phát cảnh báo khi quá hạn hoặc rollback thất bại.
+- [ ] 9.4 — Cho phép hủy rollout đang chạy và xử lý nhóm cần can thiệp. Kiểm tra nâng cấp với event cũ, bật tắt theo project và giữ lịch sử qua nhiều phiên bản.
 
 **Test và tiêu chí đạt** · Một service lên chậm phải giữ service phụ thuộc ở trạng thái chờ. Thử workload chạy nhưng readiness lỗi, timeout, rollback thành công, rollback lỗi và truy cập endpoint qua ingress thật. Ghi bằng chứng từ môi trường thử riêng với kết quả mô phỏng.
 

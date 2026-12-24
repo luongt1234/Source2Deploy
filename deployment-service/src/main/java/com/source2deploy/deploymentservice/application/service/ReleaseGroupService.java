@@ -70,7 +70,7 @@ public class ReleaseGroupService {
     public Details details(UUID id, String subject) {
         var g = authorized(id, subject, false);
         return new Details(id, g.projectId(), g.environment(), g.status(), g.errorCode(),
-                g.snapshotExpiresAt(), store.proposal(g), store.approval(g), store.children(id));
+                g.snapshotExpiresAt(), store.proposal(g), store.approval(g), store.children(id), store.rollout(id));
     }
 
     private void requireLiveSource(ReleaseGroup group) {

@@ -319,6 +319,7 @@ class ReleaseGroupIntegrationTest {
     @Autowired ReleaseBuildStore builds;
     @Autowired DeploymentOutboxPort commands;
     @Autowired GroupBuildResultConsumer results;
+    @Autowired com.source2deploy.deploymentservice.infrastructure.messaging.consumer.GroupRolloutConsumer rollout;
 
     ReleaseBuildScheduler scheduler(int capacity, String pin) {
         return new ReleaseBuildScheduler(releases, builds, commands, transactions,
@@ -541,7 +542,7 @@ class ReleaseGroupIntegrationTest {
         var id = draft();
         String ref = "s2d-secret://" + UUID.randomUUID() + "/TOKEN";
         String request = APPROVE.replace("\"manifestVersion\"", "\"rollout\":true,\"manifestVersion\"")
-                .replace("\"visibility\"", "\"configRefs\":{\"TOKEN\":\"" + ref + "\"},\"visibility\"");
+                .replace("\"visibility\"", "\"readyAfter\":[\"app-2\"],\"configRefs\":{\"TOKEN\":\"" + ref + "\"},\"visibility\"");
         command("/" + id + "/approve", "invalid", request.replace(ref, "raw")).andExpect(status().isBadRequest());
         command("/" + id + "/approve", "deploy", request).andExpect(status().isAccepted());
         assertEquals(2, scheduler(2).dispatch());
@@ -572,6 +573,20 @@ class ReleaseGroupIntegrationTest {
         assertEquals("INTERNAL", payload.at("/workloads/app-2/visibility").asText());
         assertEquals(8080, payload.at("/workloads/app-1/port").asInt());
         assertEquals(ref, payload.at("/workloads/app-1/configRefs/TOKEN").asText());
+        assertEquals("READY",payload.at("/workloads/app-1/requires/app-2").asText());
+        var cmd = json.treeToValue(payload,GroupInfrastructureRequestedEvent.class);
+        var services = new java.util.TreeMap<String,GroupRolloutEvent.Service>();
+        cmd.images().forEach((key,image) -> services.put(key,new GroupRolloutEvent.Service(image,
+                GroupRolloutEvent.Status.READY,GroupRolloutEvent.Health.HEALTHY,null)));
+        for (long revision : new long[]{2,1,2,3,4}) {
+            var progress = new GroupRolloutEvent(revision==3 ? UUID.randomUUID() : cmd.commandId(),id,project,
+                    cmd.environment(),1,revision,GroupRolloutEvent.Phase.HEALTHY,List.of("app-2","app-1"),null,
+                    revision==4 ? java.util.Map.of() : services,null);
+            rollout.receive(DomainEvent.of("GroupRolloutEvent",id,id,progress));
+        }
+        read(id,owner).andExpect(jsonPath("$.data.status").value("BUILD_SUCCEEDED"))
+                .andExpect(jsonPath("$.data.rollout.revision").value(2))
+                .andExpect(jsonPath("$.data.rollout.services.app-1.health").value("HEALTHY"));
         var origin = payload.at("/workloads/app-1/origin");
         assertEquals(id.toString(), origin.at("/group/releaseGroupId").asText());
         assertEquals(project.toString(), origin.at("/source/projectId").asText());

@@ -93,7 +93,7 @@ class DockerSandbox implements SandboxRuntime {
         });
         var port = ingress(scope, config);
         return new GroupInfrastructureResultEvent(cmd.commandId(), cmd.releaseGroupId(), cmd.manifestVersion(),
-                cmd.projectId(), cmd.environment(), scope, port, containers, null);
+                cmd.projectId(), cmd.environment(), scope, port, containers, null, GroupInfrastructureResultEvent.targetsFor(cmd));
     }
 
     private void network(String name, boolean internal, String scope) {
@@ -156,8 +156,14 @@ class DockerSandbox implements SandboxRuntime {
             docker.run(args.toArray(String[]::new));
             existing = docker.inspect("container", name);
         }
+        if (existing == null || !hash.equals(existing.at("/Config/Labels/s2d.spec").asText()))
+            throw new SandboxUnavailable();
+        checkContainer(existing,scope,limits,proxy);
+        return existing;
+    }
+
+    void checkContainer(JsonNode existing, String scope, SandboxPolicy.Grant limits, boolean proxy) {
         if (existing == null || !scope.equals(existing.at("/Config/Labels/s2d.scope").asText())
-                || !hash.equals(existing.at("/Config/Labels/s2d.spec").asText())
                 || !existing.at("/NetworkSettings/Networks").has(scope)
                 || existing.at("/NetworkSettings/Networks").size() != (proxy ? 2 : 1)
                 || proxy && (!ownedProxy(existing, scope) || !existing.at("/NetworkSettings/Networks").has(scope + "-edge"))
@@ -168,7 +174,6 @@ class DockerSandbox implements SandboxRuntime {
                 || !existing.at("/HostConfig/ReadonlyRootfs").asBoolean()
                 || !proxy && !existing.at("/HostConfig/PortBindings").isEmpty())
             throw new SandboxUnavailable();
-        return existing;
     }
 
     private boolean ownedProxy(JsonNode container, String scope) {
@@ -178,13 +183,32 @@ class DockerSandbox implements SandboxRuntime {
 
     @Override
     public void retire(GroupInfrastructureRequestedEvent cmd) {
+        remove(cmd, List.of(), false);
+    }
+
+    void retire(GroupInfrastructureRequestedEvent cmd, List<String> startOrder) {
+        remove(cmd, startOrder, true);
+    }
+
+    private void remove(GroupInfrastructureRequestedEvent cmd, List<String> startOrder, boolean verify) {
         var scope = scope(cmd);
-        for (var key : cmd.workloads().keySet()) {
-            var previous = docker.inspect("container", scope + "-" + key);
-            if (previous != null && scope.equals(previous.at("/Config/Labels/s2d.scope").asText())
-                    && cmd.commandId().toString().equals(previous.at("/Config/Labels/s2d.command").asText()))
-                docker.run("rm", "-f", previous.path("Id").asText());
-            if (!cmd.workloads().get(key).configRefs().isEmpty()) secrets.retire(cmd,key);
+        var keys = new java.util.LinkedHashSet<>(startOrder.reversed());
+        keys.addAll(cmd.workloads().keySet());
+        boolean incomplete = false;
+        for (var key : keys) {
+            try {
+                var previous = docker.inspect("container", scope + "-" + key);
+                if (previous != null && scope.equals(previous.at("/Config/Labels/s2d.scope").asText())
+                        && cmd.commandId().toString().equals(previous.at("/Config/Labels/s2d.command").asText()))
+                    docker.run("rm", "-f", previous.path("Id").asText());
+                if (verify && docker.inspect("container",scope + "-" + key) != null)
+                    throw new SandboxUnavailable();
+                if (!cmd.workloads().get(key).configRefs().isEmpty()) secrets.retire(cmd,key);
+            } catch (SandboxUnavailable unavailable) {
+                // Attempt the rest of the group even if one resource could not be safely removed.
+                incomplete = true;
+            }
         }
+        if (incomplete) throw new SandboxUnavailable();
     }
 }

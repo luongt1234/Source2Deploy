@@ -6,6 +6,8 @@ import com.source2deploy.event.manifest.GroupInfrastructureRequestedEvent;
 import com.source2deploy.event.manifest.GroupInfrastructureRequestedEvent.Workload;
 import com.source2deploy.event.manifest.GroupInfrastructureResultEvent;
 import com.source2deploy.event.manifest.ServiceDefinition.Visibility;
+import com.source2deploy.event.manifest.GroupRolloutEvent;
+import java.util.List;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -237,6 +239,70 @@ class SandboxWorkerTest {
         denied("SECRET_DENIED");
         db.update("update sandbox_services set allow_public=false");
         denied("SERVICE_DENIED");
+    }
+
+    @Test
+    void rolloutFencesWrongDigestEngineReplayAndFailedRetirement() throws Exception {
+        var cmd = new GroupInfrastructureRequestedEvent(UUID.randomUUID(),UUID.randomUUID(),1,project,"test",
+                Map.of("api",image),Map.of("api",new Workload(8080,Visibility.PUBLIC,null,api.configRefs(),null,Map.of())));
+        var group = cmd.releaseGroupId();
+        when(runtime.prepare(eq(cmd),any())).thenReturn(new GroupInfrastructureResultEvent(
+                cmd.commandId(),group,1,project,"test","private",2345,Map.of("api","api"),null,
+                GroupInfrastructureResultEvent.targetsFor(cmd)));
+        submit(cmd);
+        tick();
+        tick();
+        assertEquals("PREPARED",status(cmd));
+        var cli = mock(DockerCli.class);
+        var sandbox = mock(DockerSandbox.class);
+        var rollout = new SandboxRollout(db,json,cli,sandbox,new SandboxPolicy(db,registry),worker,kafka);
+        for (var digest : List.of(image.replace("sha256:", "sha256:0"),image)) {
+            var apiState = new GroupRolloutEvent.Service(digest,GroupRolloutEvent.Status.STARTING,
+                    GroupRolloutEvent.Health.UNKNOWN,Instant.now().plusSeconds(60));
+            var action = new GroupRolloutEvent(cmd.commandId(),group,project,"test",1,1,
+                    GroupRolloutEvent.Phase.STARTING,List.of("api"),"api",Map.of("api",apiState),null);
+            rollout.receive(DomainEvent.of("GroupRolloutEvent",group,group,action));
+            assertEquals(digest.equals(image) ? 1 : 0,db.queryForObject(
+                    "select rollout_revision from sandbox_commands",Integer.class));
+        }
+        when(cli.run("info","--format","{{.ID}}")).thenReturn("engine-b","engine-a");
+        rollout.execute();
+        verify(cli,never()).inspect(any(),any());
+        submit(cmd);
+        assertNull(db.queryForObject("select next_attempt from sandbox_commands",String.class));
+        var rollback = new GroupRolloutEvent(cmd.commandId(),group,project,"test",1,2,
+                GroupRolloutEvent.Phase.ROLLING_BACK,List.of("api"),null,Map.of("api",
+                new GroupRolloutEvent.Service(image,GroupRolloutEvent.Status.FAILED,
+                        GroupRolloutEvent.Health.UNHEALTHY,null)),GroupRolloutEvent.Failure.UNHEALTHY);
+        doThrow(new SandboxUnavailable()).when(sandbox).retire(cmd,List.of("api"));
+        for (int i=0;i<2;i++) {
+            rollout.receive(DomainEvent.of("GroupRolloutEvent",group,group,rollback));
+            rollout.execute();
+        }
+        verify(sandbox,times(1)).retire(cmd,List.of("api"));
+        assertEquals("ERROR",db.queryForObject("select runtime_result->'payload'->>'outcome' from sandbox_commands",
+                String.class));
+        assertEquals("PREPARED",status(cmd));
+    }
+
+    @Test
+    void removesInReverseOrderAndPreservesForeignWorkload() {
+        var cmd = new GroupInfrastructureRequestedEvent(UUID.randomUUID(),UUID.randomUUID(),1,project,"test",
+                Map.of("api",image,"job",image,"other",image),Map.of("api",api,"job",api,"other",api));
+        var cli = mock(DockerCli.class);
+        var sandbox = new DockerSandbox(cli,mock(RuntimeSecrets.class),mock(RuntimeDatabase.class));
+        String scope = DockerSandbox.scope(cmd);
+        for (var key : List.of("api","job","other")) {
+            var container = json.createObjectNode().put("Id",key);
+            container.putObject("Config").putObject("Labels").put("s2d.scope",scope)
+                    .put("s2d.command",key.equals("other") ? "foreign" : cmd.commandId().toString());
+            when(cli.inspect("container",scope+"-"+key)).thenReturn(container,key.equals("other") ? container : null);
+        }
+        assertThrows(SandboxUnavailable.class,() -> sandbox.retire(cmd,List.of("job","api","other")));
+        var ordered = inOrder(cli);
+        ordered.verify(cli).run("rm","-f","api");
+        ordered.verify(cli).run("rm","-f","job");
+        verify(cli,never()).run("rm","-f","other");
     }
 
     @Test

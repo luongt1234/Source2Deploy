@@ -88,6 +88,8 @@ Kafka chuyển **tham chiếu đến snapshot** qua `storagePath`. Analyzer đ�
 
 Tại bước `ANALYZING`, analyzer [phân loại thành phần](microservices-support/discovery.md) trước khi chọn ứng dụng. POM tổng hợp, thư viện, test, migration và công cụ không nhận BuildPlan. Nếu có nhiều ứng dụng hoặc bằng chứng mâu thuẫn, luồng một ứng dụng dừng ở `AMBIGUOUS_PROJECT` trước khi tạo job. Với ứng dụng đã chọn, analyzer [xác định context](microservices-support/build-context.md) riêng với thư mục ứng dụng. Ví dụ `build-service` dùng Dockerfile trong thư mục service và context ở gốc snapshot. Luồng [release group](microservices-support/release-groups.md) dùng API riêng để lưu bản nháp và duyệt nhiều service từ cùng snapshot. Mỗi service được chọn có một deployment con. [Scheduler build nhóm](microservices-support/group-builds.md) cấp job cho fixture local được phép, giữ slot đến khi nhận kết quả chính hoặc hết hạn. [Deployment tổng hợp kết quả nhóm](microservices-support/group-results.md) và mặc định dừng ở kết quả build. Khi bật rollout trên máy chủ và trong bản duyệt, nhóm chỉ gửi lệnh hạ tầng chung sau khi tất cả service đã chọn có digest hợp lệ.
 
+Khi sandbox đã chuẩn bị container, [luồng rollout lần đầu](microservices-support/rollout.md) cho phép `deploy-service` điều phối khởi chạy qua Kafka. `infrastructure-service` quan sát sức khỏe trên Docker Engine đã cấp phát. Nếu một service lỗi, nhóm ngừng khởi chạy và thu hồi workload mới. API nhóm giữ kết quả build và trả tiến độ riêng trong `data.rollout`.
+
 Xem [cách vận hành và kiểm thử build-service](build-service/README.md) để theo dõi cách xử lý snapshot, BuildPlan, image và sự kiện khi gửi lại lệnh.
 
 ## 3. Tra cứu sự kiện Kafka

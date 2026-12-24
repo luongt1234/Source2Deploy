@@ -189,6 +189,33 @@ public class ReleaseStore {
         transition(g, Status.APPROVED, null);
     }
 
+    public GroupRolloutEvent rollout(UUID id) {
+        return db.queryForList("select progress from release_rollout where release_group_id=?",String.class,id)
+                .stream().map(value -> decode(value,GroupRolloutEvent.class)).findFirst().orElse(null);
+    }
+
+    public void recordRollout(GroupRolloutEvent progress) {
+        UUID id = progress.releaseGroupId();
+        if (progress.revision() < 1 || progress.phase() == null || db.queryForList("""
+                select 1 from release_transitions t join release_groups g on g.id=t.release_group_id
+                  join deployments d on d.id=g.coordinator_id
+                where t.command_id=? and t.release_group_id=? and t.manifest_version=?
+                  and t.transition='REQUEST_INFRASTRUCTURE' and d.project_id=? and d.environment=?
+                """,Integer.class,progress.commandId(),id,progress.manifestVersion(),
+                progress.projectId(),progress.environment()).isEmpty()) return;
+        var children = children(id);
+        if (children.size() != progress.services().size() || children.stream().anyMatch(c -> {
+            var s = progress.services().get(c.serviceKey());
+            return s == null || !"BUILD_SUCCEEDED".equals(c.status()) || !c.image().equals(s.image());
+        })) return;
+        db.update("""
+                insert into release_rollout(command_id,release_group_id,revision,progress)
+                values (?,?,?,?::jsonb) on conflict (command_id) do update
+                set progress=excluded.progress,revision=excluded.revision
+                where release_rollout.revision < excluded.revision
+                """,progress.commandId(),id,progress.revision(),encode(progress));
+    }
+
     public List<Child> children(UUID id) {
         return db.query("""
                 select d.id,d.service_key,d.status,d.build_job_id,d.image_repository,d.image_digest,d.error_code,

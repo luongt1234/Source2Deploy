@@ -118,15 +118,30 @@ class SandboxDockerIT {
         var holder = "s2d-secrets-" + command + "-api";
         var image = build(prefix + "api");
         String scope = null;
+        String mode = System.getProperty("rollout.mode", "manual");
+        assertTrue(List.of("manual","healthy","timeout","unhealthy","rollback-failed").contains(mode));
+        boolean automatic = !"manual".equals(mode);
+        Process deploy = null;
         try {
+            if (automatic) {
+                db.execute("create schema deploy_it");
+                deploy = launchDeploy();
+                org.awaitility.Awaitility.await().atMost(Duration.ofSeconds(50)).until(() ->
+                        db.queryForObject("select to_regclass('deploy_it.rollout_projects') is not null",Boolean.class));
+                db.update("insert into deploy_it.rollout_projects values (?,'test',true)",project);
+            }
             docker.run("tag", prefix + "api:fixture", prefix + "worker:fixture");
             var worker = digest(prefix + "worker");
             var request = new GroupInfrastructureRequestedEvent(command, proofs.release, 1,
                     project, "test", Map.of("api", image, "worker", worker),
-                    Map.of("api", new Workload(8080, Visibility.PUBLIC, new Readiness("/", 3),
+                    Map.of("api", new Workload(8080, Visibility.PUBLIC, new Readiness("/", 40),
                                     Map.of("TOKEN", "s2d-secret://" + token + "/TOKEN",
-                                            "PGPASSFILE","s2d-secret://" + pass + "/PGPASSFILE"), proofs.sign("api",image)),
-                            "worker", new Workload(8080, Visibility.INTERNAL, null, Map.of(), proofs.sign("worker",worker))));
+                                            "PGPASSFILE","s2d-secret://" + pass + "/PGPASSFILE"), proofs.sign("api",image),
+                                    Map.of("worker",GroupInfrastructureRequestedEvent.Condition.READY)),
+                            "worker", new Workload(8080, Visibility.INTERNAL,
+                                    new Readiness(mode.equals("unhealthy") || mode.equals("rollback-failed") ? "/missing" : "/",
+                                            mode.equals("timeout") ? 2 : 90),
+                                    Map.of(), proofs.sign("worker",worker),Map.of())));
             scope = DockerSandbox.scope(request);
             var admin = new JdbcTemplate(new org.springframework.jdbc.datasource.DriverManagerDataSource(
                     appPg.getJdbcUrl(),appPg.getUsername(),appPg.getPassword()));
@@ -169,29 +184,78 @@ class SandboxDockerIT {
             var proxyId = id(proxy);
             var apiName = prepared.containers().get("api");
             var internal = prepared.containers().get("worker");
-            var apiId = id(apiName);
-            var internalId = id(internal);
             assertEquals(engine,db.queryForObject("select engine_id from sandbox_commands",String.class));
             assertFalse(db.queryForObject("select payload::text || result::text from sandbox_commands",String.class).contains(password));
             assertFalse(docker.inspect("container",apiName).toString().contains(password));
             assertEquals("tmpfs",docker.inspect("volume",holder).at("/Options/type").asText());
-            assertEquals("created", docker.inspect("container", apiName).at("/State/Status").asText());
-            assertEquals(prepared, sandbox.prepare(request, grants));
-            assertEquals(apiId, id(apiName));
-            assertEquals(internalId, id(internal));
-            docker.run("rm", internal);
-            send(request);
-            org.awaitility.Awaitility.await().atMost(Duration.ofSeconds(60)).until(() ->
-                    docker.inspect("container", internal) != null && db.queryForObject(
-                            "select count(*) from sandbox_commands where status='PREPARED' and next_attempt is null and published_at is not null",
-                            Integer.class) == 1);
-            assertNotEquals(internalId, id(internal));
-            assertEquals("fixture", app.queryForObject("select note from s2d_app.orders", String.class));
-            assertEquals(proxyId, id(proxy));
-            docker.run("update", "--cpus", "0.5", internal);
-            assertThrows(SandboxUnavailable.class, () -> sandbox.prepare(request, grants));
-            docker.run("update", "--cpus", "0.25", internal);
-            docker.run("start", internal, apiName);
+            if (!automatic) {
+                var apiId = id(apiName);
+                var internalId = id(internal);
+                assertEquals("created", docker.inspect("container", apiName).at("/State/Status").asText());
+                assertEquals(prepared, sandbox.prepare(request, grants));
+                assertEquals(apiId, id(apiName));
+                assertEquals(internalId, id(internal));
+                docker.run("rm", internal);
+                send(request);
+                org.awaitility.Awaitility.await().atMost(Duration.ofSeconds(60)).until(() ->
+                        docker.inspect("container", internal) != null && db.queryForObject(
+                                "select count(*) from sandbox_commands where status='PREPARED' and next_attempt is null and published_at is not null",
+                                Integer.class) == 1);
+                assertNotEquals(internalId, id(internal));
+                assertEquals("fixture", app.queryForObject("select note from s2d_app.orders", String.class));
+                assertEquals(proxyId, id(proxy));
+                docker.run("update", "--cpus", "0.5", internal);
+                assertThrows(SandboxUnavailable.class, () -> sandbox.prepare(request, grants));
+                docker.run("update", "--cpus", "0.25", internal);
+                docker.run("start", internal, apiName);
+            } else {
+                String foreignId = null;
+                if ("rollback-failed".equals(mode)) {
+                    org.awaitility.Awaitility.await().atMost(Duration.ofSeconds(30)).until(() ->
+                            "running".equals(docker.inspect("container",internal).at("/State/Status").asText()));
+                    // Simulate an operator replacing a waiting container. Its name alone does not confer ownership.
+                    docker.run("rm",apiName);
+                    foreignId = docker.run("create","--pull=never","--network=none","--name",apiName,"python:3.12-alpine");
+                }
+                if ("healthy".equals(mode)) {
+                    org.awaitility.Awaitility.await().atMost(Duration.ofSeconds(30)).until(() ->
+                            "running".equals(docker.inspect("container",internal).at("/State/Status").asText()));
+                    assertEquals("created",docker.inspect("container",apiName).at("/State/Status").asText());
+                    db.update("update deploy_it.rollout_projects set enabled=false");
+                    stopDeploy(deploy);
+                    deploy = launchDeploy();
+                }
+                org.awaitility.Awaitility.await().atMost(Duration.ofSeconds(90)).until(() ->
+                        db.queryForObject("""
+                                select exists(select from deploy_it.rollout_groups
+                                where phase in ('HEALTHY','ROLLED_BACK','ROLLBACK_FAILED') and published_at is not null)
+                                """,Boolean.class));
+                var progress = json.readTree(db.queryForObject(
+                        "select decision::text from deploy_it.rollout_groups",String.class)).path("payload");
+                if ("rollback-failed".equals(mode)) {
+                    assertEquals("ROLLBACK_FAILED",progress.path("phase").asText(),progress.toString());
+                    assertEquals("RUNTIME_ERROR",progress.path("errorCode").asText());
+                    assertEquals(foreignId,id(apiName));
+                    assertNull(docker.inspect("container",internal));
+                    assertEquals("PREPARED",db.queryForObject("select status from sandbox_commands",String.class));
+                    assertEquals("fixture",app.queryForObject("select note from s2d_app.orders",String.class));
+                    return;
+                }
+                if (!mode.equals("healthy")) {
+                    assertEquals("ROLLED_BACK",progress.path("phase").asText(),progress.toString());
+                    assertEquals(mode.toUpperCase(java.util.Locale.ROOT),progress.path("errorCode").asText());
+                    assertEquals("[\"worker\"]",progress.path("startOrder").toString());
+                    assertNull(docker.inspect("container",internal));
+                    assertNull(docker.inspect("container",apiName));
+                    assertNull(docker.inspect("volume",holder));
+                    assertEquals("fixture",app.queryForObject("select note from s2d_app.orders",String.class));
+                    assertEquals("RETIRED",db.queryForObject("select status from sandbox_commands",String.class));
+                    return;
+                }
+                assertEquals("HEALTHY",progress.path("phase").asText(),progress.toString());
+                assertEquals("[\"worker\",\"api\"]",progress.path("startOrder").toString());
+                assertEquals("HEALTHY",progress.at("/services/api/health").asText());
+            }
             awaitHttp(prepared.loopbackPort(), "api", 200);
             awaitHttp(prepared.loopbackPort(), "worker", 403);
             assertEquals("200", docker.run("exec", apiName, "python", "-c",
@@ -231,6 +295,7 @@ class SandboxDockerIT {
             assertEquals(proxyId, id(proxy));
             assertTrue(docker.inspect("network", scope).path("Internal").asBoolean());
         } finally {
+            if (deploy != null) stopDeploy(deploy);
             if (scope != null) {
                 for (var suffix : List.of("-api", "-worker", "-ingress-proxy")) cleanup("rm", "-f", scope + suffix);
                 cleanup("network","disconnect",scope,appPg.getContainerId());
@@ -241,6 +306,26 @@ class SandboxDockerIT {
             cleanup("volume","rm",holder);
             cleanup("image", "rm", prefix + "worker:fixture", prefix + "api:fixture");
         }
+    }
+
+    private Process launchDeploy() throws Exception {
+        var jar = Path.of("../deploy-service/target/deploy-service-1.0.0-SNAPSHOT.jar").toAbsolutePath();
+        assertTrue(Files.isRegularFile(jar),"Package deploy-service before enabling rollout.mode");
+        var key = Files.writeString(root.resolve("deploy.key"),"c".repeat(64));
+        var builder = new ProcessBuilder("java","-jar",jar.toString(),"--server.port=0",
+                "--spring.kafka.consumer.properties.session.timeout.ms=12000",
+                "--spring.datasource.url="+pg.getJdbcUrl()+(pg.getJdbcUrl().contains("?") ? "&" : "?")+"currentSchema=deploy_it",
+                "--spring.kafka.bootstrap-servers="+broker.getBootstrapServers(),
+                "--security.gateway.key-file="+key,"--release.rollout.worker-enabled=true");
+        builder.environment().put("SPRING_DATASOURCE_USERNAME",pg.getUsername());
+        builder.environment().put("SPRING_DATASOURCE_PASSWORD",pg.getPassword());
+        return builder.redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.appendTo(
+                Path.of("target/rollout-deploy.log").toFile())).start();
+    }
+
+    private void stopDeploy(Process process) throws Exception {
+        process.destroy();
+        if (!process.waitFor(5, TimeUnit.SECONDS)) process.destroyForcibly().waitFor();
     }
 
     private void send(GroupInfrastructureRequestedEvent request) throws Exception {
