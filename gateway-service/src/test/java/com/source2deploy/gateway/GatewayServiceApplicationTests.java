@@ -131,8 +131,8 @@ class GatewayServiceApplicationTests {
     void releaseRoutesRequireMatchingPermissionAndForwardVerifiedSubject() throws JOSEException {
         var http = WebTestClient.bindToServer().baseUrl("http://127.0.0.1:" + port).build();
         String root = "/api/v1/release-groups";
-        for (String suffix : List.of("", "/42", "/42/approve", "/42/services/api/retry", "/42/cancel")) {
-            boolean read = suffix.equals("/42");
+        for (String suffix : List.of("", "/42", "/42/runtime", "/42/approve", "/42/services/api/retry", "/42/cancel")) {
+            boolean read = suffix.equals("/42") || suffix.equals("/42/runtime");
             String permission = read ? "deployment:read"
                     : suffix.endsWith("cancel") ? "deployment:cancel" : "deployment:create";
             String token = sign(claims(permission, List.of("USER"), List.of(permission)), SIGNING_KEY);

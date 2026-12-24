@@ -90,6 +90,8 @@ Tại bước `ANALYZING`, analyzer [phân loại thành phần](microservices-s
 
 Khi sandbox đã chuẩn bị container, [luồng rollout lần đầu](microservices-support/rollout.md) cho phép `deploy-service` điều phối khởi chạy qua Kafka. `infrastructure-service` quan sát sức khỏe trên Docker Engine đã cấp phát. Nếu một service lỗi, nhóm ngừng khởi chạy. [Khi nâng cấp](microservices-support/rollout-upgrades.md), worker giữ bản cũ trên mạng riêng và chỉ chuyển HAProxy sau khi bản mới đã đạt điều kiện khởi động. Nếu chuyển thất bại, worker kiểm tra lại digest, readiness và ingress của bản cũ trước khi thu hồi bản mới. API nhóm giữ kết quả build và trả tiến độ riêng trong `data.rollout`.
 
+[Giám sát runtime](microservices-support/runtime-monitoring.md) tiếp tục lấy mẫu trên Engine đã cấp phát. `infrastructure-service` gửi số liệu và log đã phân loại lên `group.runtime.samples`. `monitoring-service` đọc quyết định rollout và gửi cảnh báo lên `group.runtime.alerts`. `deployment-service` đối chiếu lệnh và quyền của người dùng trước khi trả số liệu, lịch sử digest và cảnh báo qua `GET /api/v1/release-groups/{id}/runtime`.
+
 Xem [cách vận hành và kiểm thử build-service](build-service/README.md) để theo dõi cách xử lý snapshot, BuildPlan, image và sự kiện khi gửi lại lệnh.
 
 ## 3. Tra cứu sự kiện Kafka

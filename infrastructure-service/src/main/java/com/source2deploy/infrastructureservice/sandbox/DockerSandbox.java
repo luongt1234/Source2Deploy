@@ -140,7 +140,7 @@ class DockerSandbox implements SandboxRuntime {
         var args = base(scope, name, PROXY_LIMITS);
         var data = Base64.getEncoder().encodeToString(config.getBytes(UTF_8));
         args.addAll(List.of("--network", edge, "--network", scope, "--publish", "127.0.0.1::8080",
-                "--label", "s2d.proxy=true", "--entrypoint", "sh", PROXY, "-ec",
+                "--label", "s2d.proxy=true", "--label", "s2d.access=true", "--entrypoint", "sh", PROXY, "-ec",
                 "echo " + data + " | base64 -d > /tmp/haproxy.cfg && exec haproxy -db -f /tmp/haproxy.cfg"));
         var proxy = ensure(name, scope, args, PROXY_LIMITS, true);
         if (!proxy.at("/State/Running").asBoolean()) {

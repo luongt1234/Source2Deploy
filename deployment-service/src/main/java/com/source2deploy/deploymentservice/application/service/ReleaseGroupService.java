@@ -7,6 +7,8 @@ import com.source2deploy.deploymentservice.domain.model.ReleaseGroup.*;
 import com.source2deploy.deploymentservice.domain.model.ReleasePolicy.Approve;
 import com.source2deploy.deploymentservice.domain.model.ReleasePolicy.Create;
 import com.source2deploy.deploymentservice.infrastructure.persistence.ReleaseStore;
+import com.source2deploy.deploymentservice.infrastructure.persistence.ReleaseRuntimeStore;
+import com.source2deploy.deploymentservice.domain.model.RuntimeReport;
 import com.source2deploy.event.KafkaTopics;
 import com.source2deploy.event.build.BuildCancelRequestedEvent;
 import com.source2deploy.event.build.BuildGroupRef;
@@ -28,16 +30,18 @@ import static com.source2deploy.deploymentservice.domain.model.ReleaseGroup.Stat
 @Transactional
 public class ReleaseGroupService {
     private final ReleaseStore store;
+    private final ReleaseRuntimeStore runtime;
     private final DeploymentOutboxPort outbox;
     private final Clock clock;
     private final Duration timeout;
     private final boolean rolloutEnabled;
 
-    public ReleaseGroupService(ReleaseStore store, DeploymentOutboxPort outbox, Clock clock,
+    public ReleaseGroupService(ReleaseStore store, ReleaseRuntimeStore runtime, DeploymentOutboxPort outbox, Clock clock,
                                @Value("${deployment.timeout.stage-minutes:15}") long minutes,
                                @Value("${RELEASE_ROLLOUT_ENABLED:false}") boolean rolloutEnabled) {
         this.rolloutEnabled = rolloutEnabled;
         this.store = store;
+        this.runtime = runtime;
         this.outbox = outbox;
         this.clock = clock;
         this.timeout = Duration.ofMinutes(minutes);
@@ -71,6 +75,14 @@ public class ReleaseGroupService {
         var g = authorized(id, subject, false);
         return new Details(id, g.projectId(), g.environment(), g.status(), g.errorCode(),
                 g.snapshotExpiresAt(), store.proposal(g), store.approval(g), store.children(id), store.rollout(id));
+    }
+
+    public RuntimeReport runtime(UUID id, String subject, String key, int limit) {
+        var group = authorized(id,subject,false);
+        if (limit<1 || limit>60) throw new IllegalArgumentException("Invalid sample limit");
+        if (key!=null && store.children(id).stream().noneMatch(child -> child.serviceKey().equals(key)))
+            throw new ReleaseException(NOT_FOUND,"SERVICE_NOT_FOUND");
+        return runtime.report(group,key,limit);
     }
 
     private void requireLiveSource(ReleaseGroup group) {

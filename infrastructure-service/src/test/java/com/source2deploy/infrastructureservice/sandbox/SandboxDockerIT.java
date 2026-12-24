@@ -66,6 +66,7 @@ class SandboxDockerIT {
 
     @DynamicPropertySource
     static void properties(DynamicPropertyRegistry registry) throws Exception {
+        registry.add("release.sandbox.sample-seconds",() -> "metrics".equals(System.getProperty("rollout.mode")) ? 3 : 15);
         proofs = new ImageProofFixture(root,project);
         registry.add("release.sandbox.registry", () -> proofs.registry);
         registry.add("release.sandbox.registry-scheme", () -> "http");
@@ -120,12 +121,17 @@ class SandboxDockerIT {
         var image = build(prefix + "api");
         String scope = null;
         String mode = System.getProperty("rollout.mode", "manual");
-        assertTrue(List.of("manual","healthy","timeout","unhealthy","rollback-failed","upgrade").contains(mode));
+        assertTrue(List.of("manual","healthy","timeout","unhealthy","rollback-failed","upgrade","metrics").contains(mode));
         boolean automatic = !"manual".equals(mode);
+        Process monitoring = null;
         try {
             if (automatic) {
                 db.execute("create schema deploy_it");
                 deploy = launchDeploy();
+                if (mode.equals("metrics")) {
+                    db.execute("create schema monitor_it");
+                    monitoring = launch("monitoring","monitor_it");
+                }
                 org.awaitility.Awaitility.await().atMost(Duration.ofSeconds(50)).until(() ->
                         db.queryForObject("select to_regclass('deploy_it.rollout_projects') is not null",Boolean.class));
                 db.update("insert into deploy_it.rollout_projects values (?,'test',true)",project);
@@ -241,7 +247,7 @@ class SandboxDockerIT {
                     assertEquals("fixture",app.queryForObject("select note from s2d_app.orders",String.class));
                     return;
                 }
-                if (!mode.equals("healthy") && !mode.equals("upgrade")) {
+                if (!List.of("healthy","upgrade","metrics").contains(mode)) {
                     assertEquals("ROLLED_BACK",progress.path("phase").asText(),progress.toString());
                     assertEquals(mode.toUpperCase(java.util.Locale.ROOT),progress.path("errorCode").asText());
                     assertEquals("[\"worker\"]",progress.path("startOrder").toString());
@@ -279,6 +285,11 @@ class SandboxDockerIT {
             assertEquals("blocked", docker.run("run", "--rm", "--network", scope + "-edge", "python:3.12-alpine",
                     "python", "-c", "import socket;s=socket.socket();s.settimeout(2);print('blocked' if s.connect_ex(('"
                     + privateIp + "',8080)) else 'exposed')"));
+            if (mode.equals("metrics")) {
+                awaitStable(request);
+                awaitHttp(prepared.loopbackPort(),"api",503,"/fail?private=must-not-leak");
+                new RuntimeMonitoringFixture(json,kafka,broker.getBootstrapServers()).verify(request);
+            }
             if (mode.equals("upgrade")) {
                 upgrades(request,prepared.loopbackPort(),app,proxyId);
                 return;
@@ -299,6 +310,7 @@ class SandboxDockerIT {
             assertEquals(proxyId, id(proxy));
             assertTrue(docker.inspect("network", scope).path("Internal").asBoolean());
         } finally {
+            if (monitoring != null) stopDeploy(monitoring);
             if (deploy != null) stopDeploy(deploy);
             if (scope != null) {
                 for (var suffix : List.of("-api", "-worker", "-ingress-proxy")) cleanup("rm", "-f", scope + suffix);
@@ -427,20 +439,24 @@ class SandboxDockerIT {
     }
 
     private Process launchDeploy() throws Exception {
-        var jar = Path.of("../deploy-service/target/deploy-service-1.0.0-SNAPSHOT.jar").toAbsolutePath();
-        assertTrue(Files.isRegularFile(jar),"Package deploy-service before enabling rollout.mode");
-        var executable = root.resolve("deploy.jar");
+        return launch("deploy","deploy_it");
+    }
+
+    private Process launch(String service, String schema) throws Exception {
+        var jar = Path.of("../"+service+"-service/target/"+service+"-service-1.0.0-SNAPSHOT.jar").toAbsolutePath();
+        assertTrue(Files.isRegularFile(jar),"Package "+service+"-service before enabling rollout.mode");
+        var executable = root.resolve(service+".jar");
         if (!Files.exists(executable)) Files.copy(jar,executable);
-        var key = Files.writeString(root.resolve("deploy.key"),"c".repeat(64));
+        var key = Files.writeString(root.resolve(service+".key"),"c".repeat(64));
         var builder = new ProcessBuilder("java","-jar",executable.toString(),"--server.port=0",
                 "--spring.kafka.consumer.properties.session.timeout.ms=12000",
-                "--spring.datasource.url="+pg.getJdbcUrl()+(pg.getJdbcUrl().contains("?") ? "&" : "?")+"currentSchema=deploy_it",
+                "--spring.datasource.url="+pg.getJdbcUrl()+(pg.getJdbcUrl().contains("?") ? "&" : "?")+"currentSchema="+schema,
                 "--spring.kafka.bootstrap-servers="+broker.getBootstrapServers(),
                 "--security.gateway.key-file="+key,"--release.rollout.worker-enabled=true");
         builder.environment().put("SPRING_DATASOURCE_USERNAME",pg.getUsername());
         builder.environment().put("SPRING_DATASOURCE_PASSWORD",pg.getPassword());
         return builder.redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.appendTo(
-                Path.of("target/rollout-deploy.log").toFile())).start();
+                Path.of("target/rollout-"+service+".log").toFile())).start();
     }
 
     private void stopDeploy(Process process) throws Exception {
@@ -494,6 +510,11 @@ class SandboxDockerIT {
                 """.formatted("bad".equals(version) ? 503 : 201);
         String command = "fixture".equals(version) ? json.writeValueAsString(List.of("python","-m","http.server","8080"))
                 : json.writeValueAsString(List.of("python","-c",python));
+        if ("metrics".equals(System.getProperty("rollout.mode"))) {
+            var script = python.replace("201 if self.headers.get('Host','').startswith('api.localhost')",
+                    "503 if self.path.startswith('/fail')");
+            command = json.writeValueAsString(List.of("python","-c",script));
+        }
         var build = new ProcessBuilder("docker","buildx","build","--quiet","--network=none","--provenance=false",
                 "--sbom=false","--load","-t",repo + ":" + version,"-").inheritIO().redirectInput(ProcessBuilder.Redirect.PIPE).start();
         try (var input = build.getOutputStream()) {
@@ -521,11 +542,15 @@ class SandboxDockerIT {
     }
 
     private void awaitHttp(int port, String host, int expected) throws Exception {
+        awaitHttp(port,host,expected,"/");
+    }
+
+    private void awaitHttp(int port, String host, int expected, String path) throws Exception {
         String status = null;
         for (int i = 0; i < 30; i++) {
             try (var socket = new Socket("127.0.0.1", port)) {
                 socket.setSoTimeout(3000);
-                socket.getOutputStream().write(("GET / HTTP/1.1\r\nHost: " + host + ".localhost:" + port
+                socket.getOutputStream().write(("GET "+path+" HTTP/1.1\r\nHost: " + host + ".localhost:" + port
                         + "\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
                 status = new String(socket.getInputStream().readNBytes(16), StandardCharsets.US_ASCII);
                 if (status.contains(" " + expected + " ")) return;

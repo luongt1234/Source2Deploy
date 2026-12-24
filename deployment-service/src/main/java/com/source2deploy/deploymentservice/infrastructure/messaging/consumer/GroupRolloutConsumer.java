@@ -30,6 +30,6 @@ public class GroupRolloutConsumer {
             return;
         }
         if (progress != null && progress.releaseGroupId() != null && progress.releaseGroupId().equals(event.aggregateId())
-                && progress.releaseGroupId().equals(event.correlationId())) store.recordRollout(progress);
+                && progress.releaseGroupId().equals(event.correlationId())) store.recordRollout(progress,event.occurredAt());
     }
 }

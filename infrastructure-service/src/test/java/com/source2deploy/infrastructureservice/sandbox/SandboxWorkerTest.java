@@ -460,4 +460,40 @@ class SandboxWorkerTest {
         verify(cli,never()).inspect(any(),any());
         assertEquals(first.commandId(),db.queryForObject("select command_id from sandbox_commands where stable",UUID.class));
     }
+
+    @Test void samplingFencesEngineAndContainerAndRetriesTheSameWindow() throws Exception {
+        var cmd = stable();
+        var cli = mock(DockerCli.class);
+        when(cli.run("info","--format","{{.ID}}")).thenReturn("engine-b","engine-a");
+        var telemetry = new DockerTelemetry(cli,json);
+        var sampler = new SandboxSampling(db,tx,json,cli,telemetry,kafka,15);
+        sampler.register();
+        sampler.register();
+        tx.executeWithoutResult(status -> sampler.sample());
+        verify(cli,never()).inspect(any(),any());
+        var foreign = json.createObjectNode().put("Id","1".repeat(64));
+        foreign.putObject("Config").putObject("Labels").put("s2d.command","foreign");
+        when(cli.inspect("container",DockerSandbox.scope(cmd)+"-api")).thenReturn(foreign);
+        tx.executeWithoutResult(status -> sampler.sample());
+        verify(cli,times(2)).run("info","--format","{{.ID}}");
+        verify(cli,times(2)).inspect(eq("container"),anyString());
+        verifyNoMoreInteractions(cli);
+        var pending = json.readTree(db.queryForObject("select pending from sandbox_sampling",String.class));
+        assertEquals("UNAVAILABLE",pending.at("/payload/services/api/state").asText());
+        assertTrue(pending.at("/payload/services/api/partial").asBoolean());
+        assertFalse(pending.toString().contains("foreign"));
+        when(kafka.send(anyString(),anyString(),any())).thenReturn(
+                CompletableFuture.failedFuture(new Exception()),CompletableFuture.completedFuture(null));
+        assertThrows(SandboxUnavailable.class,() -> tx.executeWithoutResult(status -> sampler.publish()));
+        var restarted = new SandboxSampling(db,tx,json,cli,telemetry,kafka,15);
+        tx.executeWithoutResult(status -> restarted.publish());
+        assertNull(db.queryForObject("select pending from sandbox_sampling",String.class));
+        var sent = org.mockito.ArgumentCaptor.forClass(DomainEvent.class);
+        verify(kafka,times(2)).send(eq("group.runtime.samples"),eq(cmd.releaseGroupId().toString()),sent.capture());
+        assertEquals(sent.getAllValues().getFirst(),sent.getAllValues().getLast());
+        db.update("update sandbox_commands set status='RETIRED'");
+        db.update("update sandbox_sampling set due_at=now()");
+        tx.executeWithoutResult(status -> restarted.sample());
+        assertNull(db.queryForObject("select pending from sandbox_sampling",String.class));
+    }
 }

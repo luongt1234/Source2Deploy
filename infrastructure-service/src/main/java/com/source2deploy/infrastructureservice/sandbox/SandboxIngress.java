@@ -21,6 +21,7 @@ final class SandboxIngress {
         StringBuilder config = new StringBuilder("""
                 global
                   maxconn 256
+                  log stdout format raw local0
                 defaults
                   mode http
                   timeout connect 2s
@@ -35,6 +36,8 @@ final class SandboxIngress {
                   hold nx 1s
                 frontend http
                   bind :8080
+                  log global
+                  log-format "s2d-http %b %si %ST %Ta"
                 """);
         var backends = new StringBuilder();
         new TreeMap<>(workloads).forEach((name, spec) -> {

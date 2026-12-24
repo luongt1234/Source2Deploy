@@ -18,6 +18,8 @@ public final class KafkaTopics {
     public static final String GROUP_INFRASTRUCTURE_EVENTS = "group.infrastructure.events";
     public static final String GROUP_INFRASTRUCTURE_RESULTS = "group.infrastructure.results";
     public static final String GROUP_ROLLOUT_EVENTS = "group.rollout.events";
+    public static final String GROUP_RUNTIME_SAMPLES = "group.runtime.samples";
+    public static final String GROUP_RUNTIME_ALERTS = "group.runtime.alerts";
     public static final String GROUP_RUNTIME_RESULTS = "group.runtime.results";
     public static final String GROUP_BUILD_EVENTS = "group.build.events";
     public static final String GROUP_REGISTRY_EVENTS = "group.registry.events";

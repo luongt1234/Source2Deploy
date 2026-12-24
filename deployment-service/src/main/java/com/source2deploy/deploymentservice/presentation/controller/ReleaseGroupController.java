@@ -8,6 +8,7 @@ import com.source2deploy.common.web.response.ApiResponse;
 import com.source2deploy.deploymentservice.application.service.ReleaseGroupService;
 import com.source2deploy.deploymentservice.domain.exception.ReleaseException;
 import com.source2deploy.deploymentservice.domain.model.ReleaseGroup.Details;
+import com.source2deploy.deploymentservice.domain.model.RuntimeReport;
 import com.source2deploy.deploymentservice.domain.model.ReleaseGroup.Receipt;
 import com.source2deploy.deploymentservice.domain.model.ReleasePolicy.Approve;
 import com.source2deploy.deploymentservice.domain.model.ReleasePolicy.Create;
@@ -43,6 +44,13 @@ public class ReleaseGroupController {
     @GetMapping("/{id}")
     public ApiResponse<Details> read(@PathVariable UUID id, @RequestHeader(GatewayHop.SUBJECT_HEADER) String subject) {
         return ApiResponse.ok(service.details(id, subject));
+    }
+
+    @GetMapping("/{id}/runtime")
+    public ApiResponse<RuntimeReport> runtime(
+            @PathVariable UUID id, @RequestHeader(GatewayHop.SUBJECT_HEADER) String subject,
+            @RequestParam(required=false) String serviceKey, @RequestParam(defaultValue="10") int limit) {
+        return ApiResponse.ok(service.runtime(id,subject,serviceKey,limit));
     }
 
     @PostMapping("/{id}/approve")

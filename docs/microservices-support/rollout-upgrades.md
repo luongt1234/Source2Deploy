@@ -1,6 +1,6 @@
 # Bước 9.2 — Nâng cấp và phục hồi bản ổn định
 
-[Kế hoạch](implementation-plan.md#step-9) · [Rollout lần đầu](rollout.md) · [Cấp phát Docker](sandbox-runtime.md) · [Bảo vệ image](image-policy.md)
+[Kế hoạch](implementation-plan.md#step-9) · [Rollout lần đầu](rollout.md) · [Cấp phát Docker](sandbox-runtime.md) · [Bảo vệ image](image-policy.md) · [Giám sát runtime](runtime-monitoring.md)
 
 Khi môi trường có bản ổn định, một release group mới có thể dùng lại địa chỉ truy cập của nhóm trước. Hai bản chạy trên cùng Docker Engine, mỗi bản có mạng nội bộ riêng. Giữ bản cũ đang chạy giúp phục hồi đúng các container đã qua kiểm tra mà không cần pull hoặc dựng lại image.
 

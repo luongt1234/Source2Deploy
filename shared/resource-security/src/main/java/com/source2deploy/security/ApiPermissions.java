@@ -15,6 +15,7 @@ public final class ApiPermissions {
             new Rule("GET", "/api/v1/projects/*", "project:read"),
             new Rule("POST", "/api/v1/release-groups", "deployment:create"),
             new Rule("GET", "/api/v1/release-groups/*", "deployment:read"),
+            new Rule("GET", "/api/v1/release-groups/*/runtime", "deployment:read"),
             new Rule("POST", "/api/v1/release-groups/*/approve", "deployment:create"),
             new Rule("POST", "/api/v1/release-groups/*/cancel", "deployment:cancel"),
             new Rule("POST", "/api/v1/release-groups/*/services/*/retry", "deployment:create"),

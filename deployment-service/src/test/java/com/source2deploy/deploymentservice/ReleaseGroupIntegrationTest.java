@@ -16,6 +16,8 @@ import com.source2deploy.deploymentservice.infrastructure.messaging.consumer.Gro
 import com.source2deploy.event.DomainEvent;
 import com.source2deploy.event.analysis.BuildPlanDto;
 import com.source2deploy.event.manifest.*;
+import com.source2deploy.event.runtime.GroupRuntimeAlert;
+import com.source2deploy.event.runtime.GroupRuntimeSample;
 import com.source2deploy.event.source.SourceFetchRequestedEvent;
 import com.source2deploy.event.source.SourceFetchedEvent;
 import com.source2deploy.security.GatewayHop;
@@ -316,6 +318,8 @@ class ReleaseGroupIntegrationTest {
     }
 
     @Autowired ReleaseStore releases;
+    @Autowired com.source2deploy.deploymentservice.infrastructure.persistence.ReleaseRuntimeStore runtimeStore;
+    @Autowired com.source2deploy.deploymentservice.infrastructure.messaging.consumer.RuntimeConsumer runtimeEvents;
     @Autowired ReleaseBuildStore builds;
     @Autowired DeploymentOutboxPort commands;
     @Autowired GroupBuildResultConsumer results;
@@ -592,6 +596,7 @@ class ReleaseGroupIntegrationTest {
                 .andExpect(jsonPath("$.data.rollout.previous.releaseGroupId").value(before.releaseGroupId().toString()))
                 .andExpect(jsonPath("$.data.rollout.previous.images.app-1").value(oldImage))
                 .andExpect(jsonPath("$.data.rollout.services.app-1.health").value("HEALTHY"));
+        checkRuntimeReport(cmd,oldImage);
         var origin = payload.at("/workloads/app-1/origin");
         assertEquals(id.toString(), origin.at("/group/releaseGroupId").asText());
         assertEquals(project.toString(), origin.at("/source/projectId").asText());
@@ -604,6 +609,57 @@ class ReleaseGroupIntegrationTest {
         var restarted = new DeploymentOutboxPublisher(outbox, kafka, json, transactions, 500, 30, 5);
         assertEquals(0, restarted.claimAndPublishBatch());
         assertEquals(2, jobs(id).size());
+    }
+
+    private ResultActions runtime(UUID id, String subject, String query) throws Exception {
+        return mvc.perform(get(URL+"/"+id+"/runtime"+query).header(GatewayHop.KEY_HEADER,KEY)
+                .header(GatewayHop.SUBJECT_HEADER,subject));
+    }
+
+    private void checkRuntimeReport(GroupInfrastructureRequestedEvent cmd, String oldImage) throws Exception {
+        UUID id = cmd.releaseGroupId();
+        runtime(id,owner,"").andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.samples").isEmpty());
+        var until = Instant.now();
+        for (int offset : new int[]{0,-15,0,15}) {
+            var services = new java.util.TreeMap<String,GroupRuntimeSample.Service>();
+            cmd.images().forEach((key,image) -> {
+                boolean api = key.equals("app-1");
+                services.put(key,new GroupRuntimeSample.Service(offset==15 ? oldImage : image,
+                        GroupRuntimeSample.State.RUNNING,GroupRuntimeSample.Health.HEALTHY,api ? 12.5 : 4.0,
+                        2048L,api ? 0 : 1,api ? new GroupRuntimeSample.Counts(3,1,90)
+                        : new GroupRuntimeSample.Counts(1,0,10),null,List.of(),false));
+            });
+            var sample = new GroupRuntimeSample(cmd.commandId(),id,project,cmd.environment(),1,
+                    until.plusSeconds(offset-15),until.plusSeconds(offset),services);
+            runtimeEvents.sample(DomainEvent.of("GroupRuntimeSample",id,id,json.convertValue(sample,Map.class)));
+        }
+        var alert = new GroupRuntimeAlert(cmd.commandId(),id,project,cmd.environment(),1,2,until,
+                GroupRuntimeAlert.Reason.ROLLOUT_TIMEOUT);
+        runtimeEvents.alert(DomainEvent.of("GroupRuntimeAlert",id,id,alert));
+        runtimeEvents.alert(DomainEvent.of("GroupRuntimeAlert",id,id,alert));
+        var foreign = new GroupRuntimeAlert(cmd.commandId(),id,UUID.randomUUID(),cmd.environment(),1,3,until,
+                GroupRuntimeAlert.Reason.ROLLBACK_FAILED);
+        runtimeEvents.alert(DomainEvent.of("GroupRuntimeAlert",id,id,foreign));
+        runtime(id,owner,"").andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.samples.length()").value(2))
+                .andExpect(jsonPath("$.data.samples[0].cpuPercent").value(16.5))
+                .andExpect(jsonPath("$.data.samples[0].memoryBytes").value(4096))
+                .andExpect(jsonPath("$.data.samples[0].restartCount").value(1))
+                .andExpect(jsonPath("$.data.samples[0].ingress.averageLatencyMs").value(25.0))
+                .andExpect(jsonPath("$.data.samples[0].ingress.errorRate").value(0.25))
+                .andExpect(jsonPath("$.data.alerts.length()").value(1))
+                .andExpect(jsonPath("$.data.digestHistory[0].previousImages.app-1").value(oldImage));
+        runtime(id,owner,"?serviceKey=app-1&limit=1").andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.samples.length()").value(1))
+                .andExpect(jsonPath("$.data.samples[0].services.app-2").doesNotExist())
+                .andExpect(jsonPath("$.data.samples[0].ingress.averageLatencyMs").value(30.0))
+                .andExpect(jsonPath("$.data.digestHistory[0].images.app-2").doesNotExist());
+        runtime(id,owner,"?serviceKey=unknown").andExpect(status().isNotFound());
+        runtime(id,owner,"?limit=61").andExpect(status().isBadRequest());
+        runtime(id,"other","").andExpect(status().isForbidden());
+        db.update("delete from release_project_grants where project_id=?",project);
+        runtime(id,owner,"").andExpect(status().isForbidden());
     }
 
     @Test
@@ -671,7 +727,7 @@ class ReleaseGroupIntegrationTest {
     @Test
     void rolloutDisabledRejectsApprovalAndInvalidResultsCannotReleaseCapacity() throws Exception {
         var id = draft();
-        var disabled = new ReleaseGroupService(releases, commands, java.time.Clock.systemUTC(), 15, false);
+        var disabled = new ReleaseGroupService(releases, runtimeStore, commands, java.time.Clock.systemUTC(), 15, false);
         var approval = json.readValue(APPROVE.replace("\"manifestVersion\"", "\"rollout\":true,\"manifestVersion\""),
                 ReleasePolicy.Approve.class);
         var error = assertThrows(ReleaseException.class, () -> transactions.execute(tx ->
