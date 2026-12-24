@@ -572,6 +572,11 @@ class ReleaseGroupIntegrationTest {
         assertEquals("INTERNAL", payload.at("/workloads/app-2/visibility").asText());
         assertEquals(8080, payload.at("/workloads/app-1/port").asInt());
         assertEquals(ref, payload.at("/workloads/app-1/configRefs/TOKEN").asText());
+        var origin = payload.at("/workloads/app-1/origin");
+        assertEquals(id.toString(), origin.at("/group/releaseGroupId").asText());
+        assertEquals(project.toString(), origin.at("/source/projectId").asText());
+        assertEquals(batch.stream().filter(j -> "app-1".equals(j.group().serviceKey())).findFirst()
+                .orElseThrow().buildJobId().toString(), origin.path("buildJobId").asText());
         assertTrue(payload.at("/images/app-1").asText().endsWith("@" + DIGEST));
         assertFalse(payload.toString().contains("s3://"));
         var relay = new DeploymentOutboxPublisher(outbox, kafka, json, transactions, 500, 30, 5);

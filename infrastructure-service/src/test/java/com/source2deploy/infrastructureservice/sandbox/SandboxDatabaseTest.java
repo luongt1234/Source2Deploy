@@ -81,7 +81,7 @@ class SandboxDatabaseTest {
     SandboxWorker newWorker() {
         var mapper = new ObjectMapper().findAndRegisterModules();
         return new SandboxWorker(db, mapper, new SandboxPolicy(db, registry), docker, mock(KafkaTemplate.class),
-                new SandboxDatabases(db, mapper, targets));
+                new SandboxDatabases(db, mapper, targets), mock(SandboxImages.class));
     }
 
     void plan(int version, String changes) {

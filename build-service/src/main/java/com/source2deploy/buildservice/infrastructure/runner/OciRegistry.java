@@ -4,6 +4,7 @@ import static java.net.http.HttpRequest.BodyPublishers;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.source2deploy.event.build.BuildRequestedEvent;
 import com.source2deploy.buildservice.application.port.output.BuildRunner.*;
 
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream;
@@ -35,6 +36,11 @@ final class OciRegistry {
         this.mapper = mapper;
         this.endpoint = endpoint;
         this.token = token;
+    }
+
+    OciRegistry authenticated(SignedPublisher publisher, BuildRequestedEvent request) {
+        String basic = publisher.credentials(endpoint, request.projectId());
+        return new OciRegistry(mapper, endpoint, () -> basic);
     }
 
     private HttpResponse<Void> send(
@@ -112,6 +118,11 @@ final class OciRegistry {
 
     Image publish(Path tar, String name, String tag, Context context, String logs)
             throws IOException, InterruptedException {
+        return publish(tar, name, tag, context, logs, null, null);
+    }
+
+    Image publish(Path tar, String name, String tag, Context context, String logs,
+                  SignedPublisher signer, BuildRequestedEvent job) throws IOException, InterruptedException {
         String repository = endpoint.getAuthority() + "/" + name;
         URI base = endpoint.resolve("/v2/" + name + "/");
         URI target = base.resolve("manifests/" + tag);
@@ -145,6 +156,12 @@ final class OciRegistry {
             throw new Failure("OCI_MANIFEST_INVALID", false);
         var json = mapper.readTree(data);
         var config = json.path("config");
+        if (signer != null) {
+            verifyBlob(root, config);
+            for (var layer : json.path("layers")) verifyBlob(root, layer);
+            Files.writeString(root.resolve("oci-layout"), "{\"imageLayoutVersion\":\"1.0.0\"}");
+            signer.attest(job, root, repository + "@" + digest, context);
+        }
         blob(base, config.path("digest").asText(), blobPath(root, config));
         long size = Files.size(manifest) + config.path("size").asLong();
         for (var layer : json.path("layers")) {
@@ -155,6 +172,15 @@ final class OciRegistry {
         // Persist the exact manifest before the only externally visible tag write.
         context.beforePush(new Intent(repository, digest, data, size));
         return commit(base, tag, digest, context, logs);
+    }
+
+    private void verifyBlob(Path root, JsonNode ref) throws IOException {
+        var hash = SnapshotReader.sha256();
+        try (var stream = new java.security.DigestInputStream(Files.newInputStream(blobPath(root, ref)), hash)) {
+            if (stream.transferTo(OutputStream.nullOutputStream()) != ref.path("size").asLong(-1)
+                    || !("sha256:" + HexFormat.of().formatHex(hash.digest())).equals(ref.path("digest").asText()))
+                throw new Failure("OCI_MANIFEST_INVALID", false);
+        }
     }
 
     private Image commit(URI base, String tag, String digest, Context context, String logs)

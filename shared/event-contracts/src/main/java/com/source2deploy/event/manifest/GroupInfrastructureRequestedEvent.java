@@ -1,5 +1,6 @@
 package com.source2deploy.event.manifest;
 
+import com.source2deploy.event.build.ImageEvidence;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
@@ -9,7 +10,12 @@ public record GroupInfrastructureRequestedEvent(UUID commandId, UUID releaseGrou
                                                 UUID projectId, String environment, Map<String, String> images,
                                                 Map<String, Workload> workloads) {
     public record Workload(int port, ServiceDefinition.Visibility visibility, ServiceDefinition.Readiness readiness,
-                           Map<String, String> configRefs) {
+                           Map<String, String> configRefs, ImageEvidence.Origin origin) {
+        public Workload(int port, ServiceDefinition.Visibility visibility, ServiceDefinition.Readiness readiness,
+                        Map<String, String> configRefs) {
+            this(port, visibility, readiness, configRefs, null);
+        }
+
         public Workload {
             if (port < 1 || port > 65535) throw new IllegalArgumentException("Invalid port");
             Objects.requireNonNull(visibility);
@@ -17,9 +23,9 @@ public record GroupInfrastructureRequestedEvent(UUID commandId, UUID releaseGrou
             ServiceDefinition.validateConfigRefs(configRefs);
         }
 
-        public static Workload from(ServiceDefinition service) {
+        public static Workload from(ServiceDefinition service, ImageEvidence.Origin origin) {
             return new Workload(service.buildPlan().targetPort(), service.visibility(), service.readiness(),
-                    service.configRefs());
+                    service.configRefs(), origin);
         }
     }
 

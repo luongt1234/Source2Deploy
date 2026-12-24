@@ -24,6 +24,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.utility.DockerImageName;
 
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
 import java.net.Socket;
@@ -40,6 +41,14 @@ import static org.junit.jupiter.api.Assertions.*;
 @SpringBootTest(properties = {"release.sandbox.enabled=true", "release.sandbox.registry=localhost:5000/source2deploy"})
 @org.springframework.test.annotation.DirtiesContext
 class SandboxDockerIT {
+    @org.junit.jupiter.api.io.TempDir static Path root;
+    static ImageProofFixture proofs;
+
+    @org.junit.jupiter.api.AfterAll
+    static void closeRegistry() {
+        if (proofs != null) proofs.close();
+    }
+
     static final UUID project = UUID.randomUUID();
     @Container
     static PostgreSQLContainer<?> pg = new PostgreSQLContainer<>("postgres:16-alpine");
@@ -48,6 +57,11 @@ class SandboxDockerIT {
 
     @DynamicPropertySource
     static void properties(DynamicPropertyRegistry registry) throws Exception {
+        proofs = new ImageProofFixture(root,project);
+        registry.add("release.sandbox.registry", () -> proofs.registry);
+        registry.add("release.sandbox.registry-scheme", () -> "http");
+        registry.add("release.sandbox.trust-dir", proofs.trust::toString);
+        registry.add("release.sandbox.evidence-dir", proofs.evidence::toString);
         var file = Files.createTempFile("sandbox-test-", ".key");
         Files.writeString(file, "c".repeat(64));
         file.toFile().deleteOnExit();
@@ -80,18 +94,18 @@ class SandboxDockerIT {
 
     @Test
     void reconcileOnRealDocker() throws Exception {
-        var prefix = "localhost:5000/source2deploy/" + project + "/";
+        var prefix = proofs.registry + "/" + project + "/";
         var token = UUID.randomUUID();
         var image = build(prefix + "api");
         String scope = null;
         try {
             docker.run("tag", prefix + "api:fixture", prefix + "worker:fixture");
             var worker = digest(prefix + "worker");
-            var request = new GroupInfrastructureRequestedEvent(UUID.randomUUID(), UUID.randomUUID(), 1,
+            var request = new GroupInfrastructureRequestedEvent(UUID.randomUUID(), proofs.release, 1,
                     project, "test", Map.of("api", image, "worker", worker),
                     Map.of("api", new Workload(8080, Visibility.PUBLIC, new Readiness("/", 3),
-                                    Map.of("TOKEN", "s2d-secret://" + token + "/TOKEN")),
-                            "worker", new Workload(8080, Visibility.INTERNAL, null, Map.of())));
+                                    Map.of("TOKEN", "s2d-secret://" + token + "/TOKEN"), proofs.sign("api",image)),
+                            "worker", new Workload(8080, Visibility.INTERNAL, null, Map.of(), proofs.sign("worker",worker))));
             scope = DockerSandbox.scope(request);
             var grants = Map.of("api", new SandboxPolicy.Grant(10001, 128, 250, Map.of("TOKEN", token)),
                     "worker", new SandboxPolicy.Grant(10002, 128, 250, Map.of()));
@@ -115,13 +129,11 @@ class SandboxDockerIT {
                     values (?,'test','api','orders',1,true,'PENDING',?::jsonb,'app_runtime','READ_WRITE')
                     """, project, SandboxDatabaseTest.CREATE);
             db.update("update sandbox_migrations m set approved_by='operator', approved_digest=sandbox_migration_digest(m)");
-            request.images().forEach((key, ref) -> db.update("""
-                    insert into sandbox_image_reviews values (?,'test',?,?,true,true,true,true,now()+interval '10 days')
-                    """, project, key, ref));
             send(request);
             send(request);
             var prepared = result(request);
             assertNull(prepared.errorCode());
+            assertEquals(2,db.queryForObject("select count(*) from sandbox_image_holds where protected_until='infinity'",Integer.class));
             assertEquals("APPLIED", db.queryForObject("select status from sandbox_migrations", String.class));
             var app = new JdbcTemplate(new org.springframework.jdbc.datasource.DriverManagerDataSource(
                     "jdbc:postgresql://" + pg.getHost() + ":" + pg.getFirstMappedPort() + "/orders", "app_runtime", "fixture"));
@@ -171,6 +183,10 @@ class SandboxDockerIT {
                     request.commandId()));
             org.awaitility.Awaitility.await().atMost(Duration.ofSeconds(30)).until(() ->
                     "RETIRED".equals(db.queryForObject("select status from sandbox_commands", String.class)));
+            assertEquals(2,db.queryForObject("""
+                    select count(*) from sandbox_image_holds where protected_until between now()+interval '6 days'
+                      and now()+interval '7 days'
+                    """,Integer.class));
             sandbox.retire(request);
             assertNull(docker.inspect("container", internal));
             assertNull(docker.inspect("container", apiName));

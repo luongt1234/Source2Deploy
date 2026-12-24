@@ -17,13 +17,15 @@ public final class ContainerRunner implements BuildRunner {
     private final OciRegistry registry;
     private final String builder;
     private final String prefix;
+    private final SignedPublisher signer;
 
     ContainerRunner(
             String mode,
             SnapshotReader reader,
             OciRegistry registry,
             String builder,
-            String prefix) {
+            String prefix, SignedPublisher signer) {
+        this.signer = signer;
         this.mode = mode;
         this.reader = reader;
         this.registry = registry;
@@ -40,6 +42,7 @@ public final class ContainerRunner implements BuildRunner {
         try {
             context.checkpoint();
             var group = request.group();
+            var publisher = signer == null ? registry : registry.authenticated(signer, request);
             String repository = group == null ? prefix + "/" + request.projectId()
                     : group.repository(prefix, request.projectId());
             String tag = group == null ? "job-" + request.buildJobId()
@@ -66,7 +69,7 @@ public final class ContainerRunner implements BuildRunner {
             }
             context.log("PUBLISHING_IMAGE");
             context.checkpoint();
-            return registry.publish(tar, repository, tag, context, logs);
+            return publisher.publish(tar, repository, tag, context, logs, signer, request);
         } catch (IOException ex) {
             throw new Failure("BUILD_IO_ERROR", true);
         } catch (InterruptedException ex) {

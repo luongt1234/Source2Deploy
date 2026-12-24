@@ -59,7 +59,7 @@ class SandboxWorkerTest {
     }
 
     SandboxWorker worker(SandboxRuntime docker) {
-        return new SandboxWorker(db, json, new SandboxPolicy(db, registry), docker, kafka, mock(SandboxDatabases.class));
+        return new SandboxWorker(db, json, new SandboxPolicy(db, registry), docker, kafka, mock(SandboxDatabases.class), mock(SandboxImages.class));
     }
 
     GroupInfrastructureRequestedEvent request() {
@@ -121,6 +121,16 @@ class SandboxWorkerTest {
         var crossProject = new GroupInfrastructureRequestedEvent(UUID.randomUUID(), UUID.randomUUID(), 1,
                 UUID.randomUUID(), "test", Map.of("api", image), Map.of("api", api));
         assertEquals("REGISTRY_DENIED", assertThrows(SandboxPolicy.Denied.class, () -> policy.authorize(crossProject)).getMessage());
+    }
+
+    @Test
+    void legacyReviewFlagsCannotBypassSignedEvidenceOrStartMigrations() {
+        var databases = mock(SandboxDatabases.class);
+        worker = new SandboxWorker(db,json,new SandboxPolicy(db,registry),runtime,kafka,databases,
+                new SandboxImages(db,json,registry,"http","",""));
+        denied("IMAGE_REJECTED");
+        verifyNoInteractions(databases);
+        assertEquals(0,db.queryForObject("select count(*) from sandbox_image_holds",Integer.class));
     }
 
     @Test

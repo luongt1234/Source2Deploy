@@ -12,12 +12,16 @@ sequenceDiagram
     participant K as Kafka
     participant I as infrastructure-service
     participant P as PostgreSQL điều phối
+    participant R as OCI registry
     participant A as PostgreSQL ứng dụng
     participant E as Docker Engine
     D->>K: GroupInfrastructureRequestedEvent
     K->>I: group.infrastructure.events
     I->>P: Ghi commandId, releaseGroupId, PENDING
-    I->>P: Kiểm tra quyền và plan đã duyệt
+    I->>P: Kiểm tra quyền và điều kiện của service
+    I->>I: Xác minh chữ ký, nguồn và SBOM
+    I->>R: HEAD digest và tag của job
+    I->>P: Giữ digest và kiểm tra plan migration
     opt Có database riêng
         I->>A: Khóa, áp dụng migration và đối chiếu schema
         A-->>I: Phiên bản và kết quả
@@ -33,7 +37,7 @@ sequenceDiagram
     I->>P: Ghi published_at sau ACK
 ```
 
-1. Cần bật `RELEASE_ROLLOUT_ENABLED=true` ở deployment-service và duyệt `rollout=true`, `ALL_OR_NOTHING`. Chỉ phát lệnh khi toàn bộ service đã chọn build thành công. `images` chứa tham chiếu theo digest. `workloads` lấy cổng, visibility, readiness và `configRefs` từ bản đã duyệt. Yêu cầu cũ thiếu workload nhận `MISSING_WORKLOADS`.
+1. Cần bật `RELEASE_ROLLOUT_ENABLED=true` ở deployment-service và duyệt `rollout=true`, `ALL_OR_NOTHING`. Chỉ phát lệnh khi toàn bộ service đã chọn build thành công. `images` chứa tham chiếu theo digest. `workloads` lấy cổng, visibility, readiness và `configRefs` từ bản đã duyệt, kèm `origin` của job thành công. Thiếu origin hoặc bằng chứng hợp lệ sẽ chặn cấp phát. Yêu cầu cũ thiếu workload nhận `MISSING_WORKLOADS`.
 2. [SandboxWorker](../../infrastructure-service/src/main/java/com/source2deploy/infrastructureservice/sandbox/SandboxWorker.java) kiểm tra ID lệnh và nhóm. Unique index giữ chỗ cả khi worker bị dừng giữa chừng. Lệnh mới cho môi trường đang bận nhận `ENVIRONMENT_BUSY`. Dữ liệu khác dùng lại ID cũ không ghi đè được. Việc cấp phát và gửi kết quả dùng khóa hàng PostgreSQL với `SKIP LOCKED`.
 3. [DockerSandbox](../../infrastructure-service/src/main/java/com/source2deploy/infrastructureservice/sandbox/DockerSandbox.java) dùng tên và nhãn theo phạm vi. Gửi lại cùng lệnh đã chuẩn bị sẽ kiểm tra tài nguyên, tạo lại phần bị mất và giữ nguyên tài nguyên phù hợp. Docker lỗi, chưa nạp image hoặc cấu hình bị sửa ngoài hệ thống sẽ được kiểm tra lại sau 30 giây. Nếu lỗi kéo dài, kiểm tra Docker và xử lý sai lệch hoặc thu hồi lệnh. Worker không tự xóa container lạ.
 4. Kết quả chứa ID lệnh và nhóm, project, môi trường, phiên bản manifest, tên mạng, tên container, cổng loopback nếu có và `errorCode` nếu từ chối. Bên nhận cần khử trùng theo `eventId` vì tiến trình có thể dừng sau ACK trước khi đánh dấu gửi. Khi trạng thái tài nguyên không đổi, phát lại lệnh giữ nguyên bản ghi kết quả. Bước 9 sẽ xử lý kết quả này. Nhóm hiện vẫn ở `BUILD_SUCCEEDED`.
@@ -41,6 +45,7 @@ sequenceDiagram
 ## Vận hành trên máy thử
 
 - Chạy JAR infrastructure-service trên máy có Docker CLI và quyền truy cập Engine thử nghiệm. Dùng PostgreSQL và Kafka của môi trường đó, đặt `GATEWAY_KEY_FILE` như các service khác. Chỉ cho producer tin cậy ghi vào topic lệnh. Tạo hai topic trong sơ đồ nếu broker tắt tự tạo. Các worker dùng chung database phải trỏ tới cùng Engine.
+- Cấu hình [ký, quét, kiểm tra quyền đọc registry và giữ digest](image-policy.md) trước khi phát lệnh. Mỗi worker cần đọc được bằng chứng và khóa công khai của project.
 - Nạp trước HAProxy theo digest bên dưới cùng từng image ứng dụng theo đúng tên `<registry>/<projectId>/<serviceKey>@sha256:…`. Biến `RELEASE_SANDBOX_REGISTRY` mặc định là `localhost:5000/source2deploy`, gồm cả tiền tố repository. Worker dùng `--pull=never`. Giữ các digest cho tới khi hết thời hạn rollback.
 - Cấp dữ liệu dưới đây cho từng service và bật `RELEASE_SANDBOX_ENABLED=true`. Khi bật lần đầu, consumer dùng `earliest`, nên kiểm tra các lệnh đang tồn trước khi mở quyền. Flyway V2 và V3 chuẩn bị bảng điều phối. Chỉ service có khai báo database mới cần cấu hình [đích PostgreSQL riêng](sandbox-databases.md).
 - Mỗi service có DNS alias trùng service key trên bridge nội bộ. Key phải là nhãn DNS chữ thường dài tối đa 63 ký tự, trừ `localhost` và `ingress-proxy`. Giới hạn mỗi nhóm là 20 service, 8192 MiB và 8 CPU. Container chạy bằng UID riêng, bỏ capabilities, root filesystem chỉ đọc, có vùng tạm và giới hạn PID. Nếu khai báo readiness, image phải cung cấp `wget` và shell. Không tự tạo volume từ chỉ thị `VOLUME` trong image.
@@ -49,11 +54,12 @@ sequenceDiagram
 | Bảng | Điều kiện bắt buộc |
 | --- | --- |
 | `sandbox_services` | Project, môi trường, service, cổng, UID 10000–60000, RAM và CPU. Cấp riêng `registry_read` và `allow_public`. |
-| `sandbox_image_reviews` | Đúng digest và phạm vi. Scan, SBOM, provenance và chữ ký đều đã được xác minh, thời hạn giữ còn trên 7 ngày. |
+| `sandbox_image_reviews` | Nếu có dòng đánh giá cũ thì mọi cờ phải đạt và thời hạn giữ còn trên 7 ngày. Cờ thủ công chỉ có thể chặn thêm. Worker luôn xác minh bằng chứng đã ký. |
+| `sandbox_image_holds` | Worker tự ghi sau khi kiểm tra registry và chữ ký. Giữ vô thời hạn khi lệnh đang hoạt động và thêm 7 ngày khi thu hồi. |
 | `sandbox_secret_versions` | Phiên bản UUID đã bật, đúng project, môi trường, service và tên biến. |
 | `sandbox_migrations` | Nếu service khai báo database, cần chuỗi phiên bản liên tục, tương thích ngược, đã duyệt đúng nội dung và phạm vi. Worker áp dụng bản `PENDING` và kiểm tra lại bản `APPLIED` trên đích. |
 
-Các bảng này là khai báo của người vận hành. Chỉ nhập sau khi có bằng chứng. [SandboxPolicy](../../infrastructure-service/src/main/java/com/source2deploy/infrastructureservice/sandbox/SandboxPolicy.java) kiểm tra các khai báo trước khi tạo tài nguyên. [Bước 8.2](sandbox-databases.md) đã cấp quyền trong database và chạy migration dưới khóa riêng. Việc phân quyền registry, quét image, kiểm chứng chữ ký và bảo vệ digest khỏi garbage collection còn ở bước 8. Không thực thi SQL do repository cung cấp.
+[SandboxPolicy](../../infrastructure-service/src/main/java/com/source2deploy/infrastructureservice/sandbox/SandboxPolicy.java) kiểm tra các khai báo trước khi tạo tài nguyên. [Bước 8.2](sandbox-databases.md) đã cấp quyền trong database và chạy migration dưới khóa riêng. [Bước 8.3](image-policy.md) kiểm tra image trước khi thay đổi database. Không thực thi SQL do repository cung cấp.
 
 ## Cấu hình và di chuyển dữ liệu
 

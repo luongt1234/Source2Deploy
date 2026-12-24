@@ -78,3 +78,6 @@ release:
   sandbox:
     enabled: ${RELEASE_SANDBOX_ENABLED:false}
     registry: ${RELEASE_SANDBOX_REGISTRY:localhost:5000/source2deploy}
+    registry-scheme: ${RELEASE_SANDBOX_REGISTRY_SCHEME:https}
+    evidence-dir: ${RELEASE_SANDBOX_EVIDENCE_DIR:}
+    trust-dir: ${RELEASE_SANDBOX_TRUST_DIR:}

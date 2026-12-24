@@ -20,6 +20,7 @@ import java.util.Set;
 public class GroupBuildResultConsumer {
     private static final Set<String> SAFE_ERRORS = Set.of("BUILD_CANCELLED", "BUILD_TIMEOUT",
             "DOCKER_BUILD_FAILED", "BUILD_IO_ERROR", "INVALID_IMAGE_INPUT", "REGISTRY_PUSH_FAILED",
+            "REGISTRY_ACCESS_DENIED", "IMAGE_SCAN_STALE", "IMAGE_SCAN_FAILED", "IMAGE_POLICY_REJECTED",
             "SNAPSHOT_EXPIRED", "CHECKSUM_MISMATCH");
     private final ReleaseBuildStore builds;
     private final ObjectMapper mapper;

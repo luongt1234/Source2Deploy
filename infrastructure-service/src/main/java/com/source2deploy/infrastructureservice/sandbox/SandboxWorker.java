@@ -30,10 +30,12 @@ public class SandboxWorker {
     private final SandboxPolicy policy;
     private final SandboxRuntime runtime;
     private final SandboxDatabases databases;
+    private final SandboxImages images;
     private final KafkaTemplate<String, Object> kafka;
 
     SandboxWorker(JdbcTemplate db, ObjectMapper json, SandboxPolicy policy, SandboxRuntime runtime,
-                  KafkaTemplate<String, Object> kafka, SandboxDatabases databases) {
+                  KafkaTemplate<String, Object> kafka, SandboxDatabases databases, SandboxImages images) {
+        this.images = images;
         this.databases = databases;
         this.db = db;
         this.json = json;
@@ -90,12 +92,14 @@ public class SandboxWorker {
         try {
             if ("RETIRING".equals(row.get("status"))) {
                 runtime.retire(cmd);
+                protectRollback(cmd);
                 db.update("update sandbox_commands set status='RETIRED',next_attempt=null where command_id=?", cmd.commandId());
                 return;
             }
             GroupInfrastructureResultEvent result;
             try {
                 var grants = policy.authorize(cmd);
+                images.verify(cmd);
                 databases.prepare(cmd, grants);
                 if ("PENDING".equals(row.get("status"))) {
                     db.update("update sandbox_commands set status='STAGING',next_attempt=now() where command_id=?",
@@ -110,6 +114,7 @@ public class SandboxWorker {
                 // Remove only objects labelled for this command, including any left by a previous partial attempt.
                 runtime.retire(cmd);
             }
+            if (result.errorCode() != null) protectRollback(cmd);
             var envelope = DomainEvent.of("GroupInfrastructureResultEvent", cmd.releaseGroupId(), cmd.releaseGroupId(), result);
             db.update("""
                     update sandbox_commands set status=?,next_attempt=null,result=?::jsonb,published_at=null
@@ -135,6 +140,13 @@ public class SandboxWorker {
         kafka.send(KafkaTopics.GROUP_INFRASTRUCTURE_RESULTS, event.correlationId().toString(), event)
                 .get(10, TimeUnit.SECONDS);
         db.update("update sandbox_commands set published_at=now() where command_id=?", event.payload().commandId());
+    }
+
+    private void protectRollback(GroupInfrastructureRequestedEvent cmd) {
+        db.update("""
+                update sandbox_image_holds set protected_until=now()+interval '7 days'
+                where command_id=? and protected_until='infinity'
+                """, cmd.commandId());
     }
 
     private GroupInfrastructureResultEvent rejection(GroupInfrastructureRequestedEvent cmd, String code) {

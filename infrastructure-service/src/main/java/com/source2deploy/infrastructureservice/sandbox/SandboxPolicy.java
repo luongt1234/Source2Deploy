@@ -64,11 +64,12 @@ class SandboxPolicy {
                 return new Grant(rs.getInt("uid"), rs.getInt("memory_mb"), rs.getInt("cpu_millis"), new TreeMap<>(),
                         rs.getString("database_name"), rs.getLong("schema_version"));
             }, project, env, key);
-            require("IMAGE_REJECTED", """
+            // Existing operator reviews can still veto a release. Only SandboxImages can authorize a digest.
+            if (!db.queryForList("""
                     select 1 from sandbox_image_reviews where project_id=? and environment=? and service_key=?
-                      and image_ref=? and scan_passed and sbom_verified and provenance_verified and signature_verified
-                      and retain_until > now() + interval '7 days' for share
-                    """, project, env, key, image);
+                      and image_ref=? and not (scan_passed and sbom_verified and provenance_verified and signature_verified
+                      and retain_until > now() + interval '7 days') for share
+                    """, Integer.class, project, env, key, image).isEmpty()) throw new Denied("IMAGE_REJECTED");
             spec.configRefs().forEach((name, ref) -> {
                 var version = UUID.fromString(ref.substring("s2d-secret://".length(), ref.lastIndexOf('/')));
                 require("SECRET_DENIED", """

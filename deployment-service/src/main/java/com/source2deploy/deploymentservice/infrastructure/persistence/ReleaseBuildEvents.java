@@ -5,6 +5,8 @@ import com.source2deploy.deploymentservice.domain.model.ReleaseGroup;
 import com.source2deploy.deploymentservice.domain.model.ReleaseGroup.Child;
 import com.source2deploy.event.KafkaTopics;
 import com.source2deploy.event.build.ReleaseBuildProgressEvent;
+import com.source2deploy.event.build.BuildGroupRef;
+import com.source2deploy.event.build.ImageEvidence;
 import com.source2deploy.event.manifest.ApprovedRelease;
 import com.source2deploy.event.manifest.GroupInfrastructureRequestedEvent;
 import com.source2deploy.event.manifest.ServiceDefinition;
@@ -54,9 +56,13 @@ public class ReleaseBuildEvents {
                 values (?,?,'REQUEST_INFRASTRUCTURE',?) on conflict do nothing
                 """, group.id(), group.manifestVersion(), commandId);
         if (created == 0) return;
+        var jobs = children.stream().collect(Collectors.toMap(Child::serviceKey, Child::buildJobId));
         var workloads = approval.manifest().services().stream()
                 .filter(service -> images.containsKey(service.serviceKey()))
-                .collect(Collectors.toMap(ServiceDefinition::serviceKey, GroupInfrastructureRequestedEvent.Workload::from));
+                .collect(Collectors.toMap(ServiceDefinition::serviceKey, service ->
+                        GroupInfrastructureRequestedEvent.Workload.from(service, new ImageEvidence.Origin(
+                                jobs.get(service.serviceKey()), new BuildGroupRef(group.id(), service.serviceKey(),
+                                group.manifestVersion(), group.source().sourceSnapshotId()), group.source()))));
         var command = new GroupInfrastructureRequestedEvent(commandId, group.id(), group.manifestVersion(),
                 group.projectId(), group.environment(), images, workloads);
         outbox.enqueue(commandId, group.coordinatorId(), group.stageId(), KafkaTopics.GROUP_INFRASTRUCTURE_EVENTS,
