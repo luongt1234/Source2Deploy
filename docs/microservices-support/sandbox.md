@@ -11,16 +11,21 @@ sequenceDiagram
     participant D as deployment-service
     participant K as Kafka
     participant I as infrastructure-service
-    participant P as PostgreSQL
+    participant P as PostgreSQL điều phối
+    participant A as PostgreSQL ứng dụng
     participant E as Docker Engine
     D->>K: GroupInfrastructureRequestedEvent
     K->>I: group.infrastructure.events
     I->>P: Ghi commandId, releaseGroupId, PENDING
-    I->>P: Kiểm tra quyền và ghi STAGING
-    I->>P: Khóa lệnh và kiểm tra lại quyền
+    I->>P: Kiểm tra quyền và plan đã duyệt
+    opt Có database riêng
+        I->>A: Khóa, áp dụng migration và đối chiếu schema
+        A-->>I: Phiên bản và kết quả
+    end
     alt Không đạt chính sách
         I->>P: REJECTED và mã lỗi
     else Đã duyệt
+        I->>P: Ghi STAGING và kiểm tra lại ở lượt sau
         I->>E: Đối chiếu network, workload, proxy
         I->>P: PREPARED và kết quả
     end
@@ -37,7 +42,7 @@ sequenceDiagram
 
 - Chạy JAR infrastructure-service trên máy có Docker CLI và quyền truy cập Engine thử nghiệm. Dùng PostgreSQL và Kafka của môi trường đó, đặt `GATEWAY_KEY_FILE` như các service khác. Chỉ cho producer tin cậy ghi vào topic lệnh. Tạo hai topic trong sơ đồ nếu broker tắt tự tạo. Các worker dùng chung database phải trỏ tới cùng Engine.
 - Nạp trước HAProxy theo digest bên dưới cùng từng image ứng dụng theo đúng tên `<registry>/<projectId>/<serviceKey>@sha256:…`. Biến `RELEASE_SANDBOX_REGISTRY` mặc định là `localhost:5000/source2deploy`, gồm cả tiền tố repository. Worker dùng `--pull=never`. Giữ các digest cho tới khi hết thời hạn rollback.
-- Cấp dữ liệu dưới đây cho từng service và bật `RELEASE_SANDBOX_ENABLED=true`. Khi bật lần đầu, consumer dùng `earliest`, nên kiểm tra các lệnh đang tồn trước khi mở quyền. Migration Flyway V2 chỉ tạo bảng và index. Không tự thêm quyền.
+- Cấp dữ liệu dưới đây cho từng service và bật `RELEASE_SANDBOX_ENABLED=true`. Khi bật lần đầu, consumer dùng `earliest`, nên kiểm tra các lệnh đang tồn trước khi mở quyền. Flyway V2 và V3 chuẩn bị bảng điều phối. Chỉ service có khai báo database mới cần cấu hình [đích PostgreSQL riêng](sandbox-databases.md).
 - Mỗi service có DNS alias trùng service key trên bridge nội bộ. Key phải là nhãn DNS chữ thường dài tối đa 63 ký tự, trừ `localhost` và `ingress-proxy`. Giới hạn mỗi nhóm là 20 service, 8192 MiB và 8 CPU. Container chạy bằng UID riêng, bỏ capabilities, root filesystem chỉ đọc, có vùng tạm và giới hạn PID. Nếu khai báo readiness, image phải cung cấp `wget` và shell. Không tự tạo volume từ chỉ thị `VOLUME` trong image.
 - Chỉ proxy được publish cổng động ở `127.0.0.1`. Dùng `curl.exe -H "Host: api.localhost" http://127.0.0.1:<loopbackPort>/` với service `api` đã khởi động. Host khác danh sách PUBLIC nhận 403. Nhóm chỉ có INTERNAL không cần proxy. Chỉ coi mạng này là cách ly giữa các container thử nghiệm. Người có quyền điều khiển Engine vẫn có thể truy cập tài nguyên.
 
@@ -46,9 +51,9 @@ sequenceDiagram
 | `sandbox_services` | Project, môi trường, service, cổng, UID 10000–60000, RAM và CPU. Cấp riêng `registry_read` và `allow_public`. |
 | `sandbox_image_reviews` | Đúng digest và phạm vi. Scan, SBOM, provenance và chữ ký đều đã được xác minh, thời hạn giữ còn trên 7 ngày. |
 | `sandbox_secret_versions` | Phiên bản UUID đã bật, đúng project, môi trường, service và tên biến. |
-| `sandbox_migrations` | Nếu service khai báo database, phải khớp chủ sở hữu, tên DB và phiên bản schema, có người duyệt, tương thích ngược và `APPLIED`. |
+| `sandbox_migrations` | Nếu service khai báo database, cần chuỗi phiên bản liên tục, tương thích ngược, đã duyệt đúng nội dung và phạm vi. Worker áp dụng bản `PENDING` và kiểm tra lại bản `APPLIED` trên đích. |
 
-Các bảng này là khai báo của người vận hành. Chỉ nhập sau khi có bằng chứng. [SandboxPolicy](../../infrastructure-service/src/main/java/com/source2deploy/infrastructureservice/sandbox/SandboxPolicy.java) kiểm tra các khai báo trước khi tạo tài nguyên. Việc cấp quyền thật trên DB và registry, tự chạy migration dưới khóa riêng, quét image, kiểm chứng chữ ký và bảo vệ digest khỏi garbage collection còn ở bước 8. Không thực thi SQL do repository cung cấp.
+Các bảng này là khai báo của người vận hành. Chỉ nhập sau khi có bằng chứng. [SandboxPolicy](../../infrastructure-service/src/main/java/com/source2deploy/infrastructureservice/sandbox/SandboxPolicy.java) kiểm tra các khai báo trước khi tạo tài nguyên. [Bước 8.2](sandbox-databases.md) đã cấp quyền trong database và chạy migration dưới khóa riêng. Việc phân quyền registry, quét image, kiểm chứng chữ ký và bảo vệ digest khỏi garbage collection còn ở bước 8. Không thực thi SQL do repository cung cấp.
 
 ## Cấu hình và di chuyển dữ liệu
 
@@ -93,7 +98,7 @@ mvn -B -ntp verify
 
 [SandboxWorkerTest](../../infrastructure-service/src/test/java/com/source2deploy/infrastructureservice/sandbox/SandboxWorkerTest.java) dùng PostgreSQL thật, giả lập Docker và Kafka để ép lỗi rồi tạo lại worker. [SandboxDockerIT](../../infrastructure-service/src/test/java/com/source2deploy/infrastructureservice/sandbox/SandboxDockerIT.java) chạy riêng với Spring Boot, Testcontainers, Kafka, PostgreSQL, Buildx, hai service Python và HAProxy. Bài test gửi lệnh trực tiếp vào Kafka, dùng dữ liệu xét duyệt mẫu và dọn tài nguyên sau khi kiểm tra. Phía phát lệnh được kiểm tra riêng trong [ReleaseGroupIntegrationTest](../../deployment-service/src/test/java/com/source2deploy/deploymentservice/ReleaseGroupIntegrationTest.java). Chưa chạy rollout mười service của Source2Deploy.
 
-## Kết quả ngày 24/12/2026
+## Kết quả bước 8.1 tại commit `98741bd` ngày 24/12/2026
 
 - `mvn verify` thành công ở 14/14 module với 204 test, 0 lỗi, 0 bỏ qua. Trong đó có hai test về cấu hình mặc định và hạn mức, bốn test xử lý lệnh trên PostgreSQL.
 - Lệnh kiểm thử riêng ở trên chạy 5 test, 0 lỗi, 0 bỏ qua. Bốn test PostgreSQL trùng với lần verify. Ca bổ sung là `SandboxDockerIT`.

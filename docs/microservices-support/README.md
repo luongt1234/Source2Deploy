@@ -1,6 +1,6 @@
 # Triển khai nhiều service từ một repository
 
-**Trạng thái** · Phân tích ban đầu tại `6e4b4f8` ngày 22/12/2026. Nhánh `feat/microservices-support` đã có [bộ mẫu](baseline.md), [hợp đồng dữ liệu](contracts.md), [phân loại thành phần](discovery.md), [lập kế hoạch build](build-context.md), [duyệt nhóm](release-groups.md), [build nhóm local](group-builds.md), [tổng hợp kết quả](group-results.md), [build 10 service](self-build-results.md) và [chuẩn bị hạ tầng Docker local](sandbox.md). Xem [kế hoạch triển khai và kiểm thử](implementation-plan.md) và [luồng đang chạy](../deployment-flow.md).
+**Trạng thái** · Phân tích ban đầu tại `6e4b4f8` ngày 22/12/2026. Nhánh `feat/microservices-support` đã có [bộ mẫu](baseline.md), [hợp đồng dữ liệu](contracts.md), [phân loại thành phần](discovery.md), [lập kế hoạch build](build-context.md), [duyệt nhóm](release-groups.md), [build nhóm local](group-builds.md), [tổng hợp kết quả](group-results.md), [build 10 service](self-build-results.md), [chuẩn bị hạ tầng Docker local](sandbox.md) và [migration PostgreSQL](sandbox-databases.md). Xem [kế hoạch triển khai và kiểm thử](implementation-plan.md) và [luồng đang chạy](../deployment-flow.md).
 
 Source2Deploy có hai luồng. `/api/v1/deployments` chạy pipeline của một ứng dụng. `/api/v1/release-groups` lấy một snapshot, phân tích nhiều ứng dụng và dừng để người dùng chọn service. Sau khi duyệt, mỗi service đã chọn có một deployment con. Khi bật cho fixture đã kiểm soát, scheduler phát job theo giới hạn và lưu digest của từng service.
 
@@ -72,7 +72,7 @@ Số thứ tự bám theo mục 14 của tài liệu *Source2Deploy Microservice
 | 8 | Registry | Có local và ECR. Cần kiểm tra quyền, lưu giữ image để rollback và đối chiếu digest. Harbor là lựa chọn adapter khi cần | 5, 8, 10 |
 | 9 | Triển khai theo nhóm | [Infrastructure](../../infrastructure-service/src/main/java/com/source2deploy/infrastructureservice/application/service/InfrastructureApplicationService.java#L35) tạo ARN mô phỏng. [Deploy](../../deploy-service/src/main/java/com/source2deploy/deployservice/application/service/DeployApplicationService.java#L65) ghi URL rồi kích hoạt release. Cần kiểm tra workload thực | 6, 8–9 |
 | 10 | Giao tiếp | Chưa cấp DNS nội bộ, network, cổng, TLS và ingress cho service của người dùng | 8 |
-| 11 | Database | Flyway của nền tảng quản lý schema nội bộ. Cần khai báo chủ sở hữu dữ liệu, migration và quyền phê duyệt theo ứng dụng | 8–9 |
+| 11 | Database | Flyway của nền tảng quản lý schema nội bộ. Sandbox áp dụng [migration đã duyệt](sandbox-databases.md) trên database ứng dụng riêng | 8–9 |
 | 12 | Cấu hình | [Adapter hiện tại](../../deployment-service/src/main/java/com/source2deploy/deploymentservice/infrastructure/persistence/JpaEnvironmentVariablesAdapter.java#L27) đưa reference vào event, còn giá trị gốc lưu ở DB. Thiếu phạm vi service, môi trường và cơ chế cấp secret lúc chạy | 4, 8 |
 | 13 | Lỗi một phần | Đã xử lý chờ, chặn theo phụ thuộc, tổng hợp lỗi, retry và hủy. Còn rollback khi triển khai | 6, 9 |
 | 14 | Giám sát | Đã có log theo nhóm, service và lần chạy, cùng số đếm trạng thái. Còn sức khỏe runtime | 6, 9 |

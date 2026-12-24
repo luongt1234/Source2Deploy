@@ -29,10 +29,12 @@ public class SandboxWorker {
     private final ObjectMapper json;
     private final SandboxPolicy policy;
     private final SandboxRuntime runtime;
+    private final SandboxDatabases databases;
     private final KafkaTemplate<String, Object> kafka;
 
     SandboxWorker(JdbcTemplate db, ObjectMapper json, SandboxPolicy policy, SandboxRuntime runtime,
-                  KafkaTemplate<String, Object> kafka) {
+                  KafkaTemplate<String, Object> kafka, SandboxDatabases databases) {
+        this.databases = databases;
         this.db = db;
         this.json = json;
         this.policy = policy;
@@ -94,6 +96,7 @@ public class SandboxWorker {
             GroupInfrastructureResultEvent result;
             try {
                 var grants = policy.authorize(cmd);
+                databases.prepare(cmd, grants);
                 if ("PENDING".equals(row.get("status"))) {
                     db.update("update sandbox_commands set status='STAGING',next_attempt=now() where command_id=?",
                             cmd.commandId());

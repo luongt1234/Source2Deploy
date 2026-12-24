@@ -59,7 +59,7 @@ class SandboxWorkerTest {
     }
 
     SandboxWorker worker(SandboxRuntime docker) {
-        return new SandboxWorker(db, json, new SandboxPolicy(db, registry), docker, kafka);
+        return new SandboxWorker(db, json, new SandboxPolicy(db, registry), docker, kafka, mock(SandboxDatabases.class));
     }
 
     GroupInfrastructureRequestedEvent request() {

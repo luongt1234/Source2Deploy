@@ -40,6 +40,7 @@ import static org.junit.jupiter.api.Assertions.*;
 @SpringBootTest(properties = {"release.sandbox.enabled=true", "release.sandbox.registry=localhost:5000/source2deploy"})
 @org.springframework.test.annotation.DirtiesContext
 class SandboxDockerIT {
+    static final UUID project = UUID.randomUUID();
     @Container
     static PostgreSQLContainer<?> pg = new PostgreSQLContainer<>("postgres:16-alpine");
     @Container
@@ -55,6 +56,19 @@ class SandboxDockerIT {
         registry.add("spring.datasource.password", pg::getPassword);
         registry.add("spring.kafka.bootstrap-servers", broker::getBootstrapServers);
         registry.add("security.gateway.key-file", file::toString);
+        var password = Files.createTempFile("sandbox-owner-", ".key");
+        Files.writeString(password, "fixture");
+        password.toFile().deleteOnExit();
+        var prefix = "release.sandbox.targets[0].";
+        registry.add(prefix + "project-id", project::toString);
+        registry.add(prefix + "environment", () -> "test");
+        registry.add(prefix + "service-key", () -> "api");
+        registry.add(prefix + "database-name", () -> "orders");
+        registry.add(prefix + "host", pg::getHost);
+        registry.add(prefix + "port", pg::getFirstMappedPort);
+        registry.add(prefix + "username", () -> "app_owner");
+        registry.add(prefix + "password-file", password::toString);
+        registry.add(prefix + "runtime-role", () -> "app_runtime");
     }
 
     @Autowired JdbcTemplate db;
@@ -66,7 +80,6 @@ class SandboxDockerIT {
 
     @Test
     void reconcileOnRealDocker() throws Exception {
-        var project = UUID.randomUUID();
         var prefix = "localhost:5000/source2deploy/" + project + "/";
         var token = UUID.randomUUID();
         var image = build(prefix + "api");
@@ -86,12 +99,22 @@ class SandboxDockerIT {
             docker.run("volume", "create", "--label", "s2d.scope=" + scope, "--label", "s2d.service=api", "s2d-secret-" + token);
             docker.run("run", "--rm", "--network", "none", "--volume", "s2d-secret-" + token + ":/data",
                     "python:3.12-alpine", "sh", "-ec", "echo fixture > /data/value && chmod 400 /data/value && chown 10001 /data/value");
+            db.execute("create role app_owner login password 'fixture'");
+            db.execute("create role app_runtime login password 'fixture'");
+            db.execute("create database orders owner app_owner");
+            db.execute("revoke all on database orders from public");
             db.update("""
                     insert into sandbox_services values
-                    (?,'test','api',8080,true,10001,128,250,true,null,null),
+                    (?,'test','api',8080,true,10001,128,250,true,'orders',1),
                     (?,'test','worker',8080,false,10002,128,250,true,null,null)
                     """, project, project);
             db.update("insert into sandbox_secret_versions values (?,?,'test','api','TOKEN',true)", token, project);
+            db.update("""
+                    insert into sandbox_migrations(project_id,environment,service_key,database_name,schema_version,
+                        backwards_compatible,status,plan,runtime_role,access_mode)
+                    values (?,'test','api','orders',1,true,'PENDING',?::jsonb,'app_runtime','READ_WRITE')
+                    """, project, SandboxDatabaseTest.CREATE);
+            db.update("update sandbox_migrations m set approved_by='operator', approved_digest=sandbox_migration_digest(m)");
             request.images().forEach((key, ref) -> db.update("""
                     insert into sandbox_image_reviews values (?,'test',?,?,true,true,true,true,now()+interval '10 days')
                     """, project, key, ref));
@@ -99,6 +122,10 @@ class SandboxDockerIT {
             send(request);
             var prepared = result(request);
             assertNull(prepared.errorCode());
+            assertEquals("APPLIED", db.queryForObject("select status from sandbox_migrations", String.class));
+            var app = new JdbcTemplate(new org.springframework.jdbc.datasource.DriverManagerDataSource(
+                    "jdbc:postgresql://" + pg.getHost() + ":" + pg.getFirstMappedPort() + "/orders", "app_runtime", "fixture"));
+            app.update("insert into s2d_app.orders(note) values ('fixture')");
             assertEquals(scope, prepared.network());
             var proxy = scope + "-ingress-proxy";
             var proxyId = id(proxy);
@@ -117,6 +144,7 @@ class SandboxDockerIT {
                             "select count(*) from sandbox_commands where status='PREPARED' and next_attempt is null and published_at is not null",
                             Integer.class) == 1);
             assertNotEquals(internalId, id(internal));
+            assertEquals("fixture", app.queryForObject("select note from s2d_app.orders", String.class));
             assertEquals(proxyId, id(proxy));
             docker.run("update", "--cpus", "0.5", internal);
             assertThrows(SandboxUnavailable.class, () -> sandbox.prepare(request, grants));

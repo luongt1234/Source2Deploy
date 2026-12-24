@@ -2,7 +2,7 @@
 
 [Phân tích vấn đề và sơ đồ](README.md) · [Luồng một ứng dụng hiện tại](../deployment-flow.md) · Nhánh `feat/microservices-support` · Mốc `6e4b4f8`
 
-**Trạng thái** · Đã hoàn thành [bước 0](baseline.md), [bước 1](contracts.md), [bước 2](discovery.md), [bước 3](build-context.md), [bước 4](release-groups.md), [bước 5 cho fixture local](group-builds.md), [bước 6](group-results.md) và [bước 7 với 10/10 service](self-build-results.md). Đang làm [bước 8](#step-8). Đã có [sandbox Docker local](sandbox.md) để chuẩn bị workload và kiểm tra điều kiện cấp hạ tầng. Tên API, bảng và trạng thái của các bước sau là dự kiến. Bước 0–7 ưu tiên build thật cho monorepo. Bước 8–9 nghiệm thu runtime trên môi trường thử. Bước 10 mở rộng theo nhu cầu.
+**Trạng thái** · Đã hoàn thành [bước 0](baseline.md), [bước 1](contracts.md), [bước 2](discovery.md), [bước 3](build-context.md), [bước 4](release-groups.md), [bước 5 cho fixture local](group-builds.md), [bước 6](group-results.md) và [bước 7 với 10/10 service](self-build-results.md). Đang làm [bước 8](#step-8). Đã có [sandbox Docker local](sandbox.md) để chuẩn bị workload và [migration PostgreSQL theo service](sandbox-databases.md). Tên API, bảng và trạng thái của các bước sau là dự kiến. Bước 0–7 ưu tiên build thật cho monorepo. Bước 8–9 nghiệm thu runtime trên môi trường thử. Bước 10 mở rộng theo nhu cầu.
 
 **Cách làm mỗi bước** · Viết test tái hiện trước, chạy để thấy đúng nguyên nhân thất bại, triển khai phần nhỏ nhất, chạy lại test mới và hồi quy module. Khi thay contract, chạy cả bên gửi lẫn bên nhận. Ghi commit, lệnh, kết quả, số test bỏ qua và phần còn mô phỏng vào PR. Chỉ đánh dấu xong khi có bằng chứng cho tiêu chí đạt.
 
@@ -162,7 +162,7 @@ Xem [phạm vi, cách vận hành và kiểm thử sandbox](sandbox.md).
 - [x] `infrastructure-service` quản lý network, DNS nội bộ và load balancer theo project và môi trường trên một Docker Engine dành riêng cho thử nghiệm. Tách workload, cổng, tài nguyên, quyền và health check theo service. Chỉ mở ingress công khai cho service được khai báo. Đối chiếu trạng thái thực khi lệnh được gửi lại.
 - [x] Tách cấu hình build và runtime theo service, môi trường. Dùng secret reference có phiên bản, cấp quyền đọc lúc chạy. Lập kế hoạch chuyển dữ liệu cũ trong `deployment_env_vars` sang kho secret, xác minh đọc lại trước khi loại bỏ giá trị cũ.
 - [ ] Quản lý cluster theo project và môi trường trên hạ tầng đích. Tích hợp kho secret và kiểm tra phiên bản đã chuyển.
-- [ ] Khai báo chủ sở hữu database, quyền truy cập, phiên bản schema, migration cần phê duyệt và khóa chống chạy trùng. Ưu tiên thay đổi schema tương thích với cả hai phiên bản ứng dụng. Hoãn thao tác xóa dữ liệu tới sau thời hạn rollback.
+- [x] [Bước 8.2](sandbox-databases.md) khai báo chủ sở hữu database, quyền runtime và phiên bản schema cho từng service trên PostgreSQL thử nghiệm. Khóa chống chạy trùng, kiểm tra phê duyệt, chỉ tạo bảng và thêm cột nullable để giữ khả năng rollback. Hoãn thao tác xóa dữ liệu tới sau thời hạn rollback.
 - [ ] Kiểm tra hạn mức và cô lập builder, phân quyền registry theo project, chính sách quét image, SBOM, provenance, chữ ký và thời gian giữ digest đang chạy hoặc còn dùng để rollback. Chặn phát hành nếu kiểm tra bắt buộc thất bại.
 
 **Test và tiêu chí đạt** · Cấp lại cùng lệnh không nhân đôi tài nguyên. Service nội bộ truy cập được qua DNS trong mạng, bị chặn từ ngoài. Thử secret sai môi trường, migration lỗi, thiếu quyền registry, image bị từ chối và dọn tài nguyên riêng mà vẫn giữ hạ tầng dùng chung.

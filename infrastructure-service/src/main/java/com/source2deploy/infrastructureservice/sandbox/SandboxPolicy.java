@@ -14,7 +14,12 @@ import java.util.UUID;
 @Component
 @ConditionalOnProperty(name = "release.sandbox.enabled", havingValue = "true")
 class SandboxPolicy {
-    record Grant(int uid, int memoryMb, int cpuMillis, Map<String, UUID> secrets) {}
+    record Grant(int uid, int memoryMb, int cpuMillis, Map<String, UUID> secrets,
+                 String database, long schemaVersion) {
+        Grant(int uid, int memoryMb, int cpuMillis, Map<String, UUID> secrets) {
+            this(uid, memoryMb, cpuMillis, secrets, null, 0);
+        }
+    }
 
     static class Denied extends RuntimeException {
         Denied(String code) { super(code); }
@@ -53,10 +58,11 @@ class SandboxPolicy {
                     require("MIGRATION_BLOCKED", """
                             select 1 from sandbox_migrations where project_id=? and environment=? and service_key=?
                               and database_name=? and schema_version=? and approved_by is not null
-                              and backwards_compatible and status='APPLIED' for share
+                              and backwards_compatible and status in ('APPLIED','PENDING') for share
                             """, project, env, key, rs.getString("database_name"), rs.getLong("schema_version"));
                 }
-                return new Grant(rs.getInt("uid"), rs.getInt("memory_mb"), rs.getInt("cpu_millis"), new TreeMap<>());
+                return new Grant(rs.getInt("uid"), rs.getInt("memory_mb"), rs.getInt("cpu_millis"), new TreeMap<>(),
+                        rs.getString("database_name"), rs.getLong("schema_version"));
             }, project, env, key);
             require("IMAGE_REJECTED", """
                     select 1 from sandbox_image_reviews where project_id=? and environment=? and service_key=?
