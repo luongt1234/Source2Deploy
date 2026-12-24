@@ -53,13 +53,32 @@ public class RolloutWorker {
         if (plan == null || plan.errorCode() != null || plan.commandId() == null || plan.manifestVersion() < 1
                 || !event.aggregateId().equals(plan.releaseGroupId()) || plan.targets().isEmpty()
                 || !plan.containers().keySet().equals(plan.targets().keySet())) return;
+        // Serialize admission and promotion on the project row, including the first release.
+        if (db.queryForList("""
+                select 1 from rollout_projects where project_id=? and environment=? and enabled for update
+                """,Integer.class,plan.projectId(),plan.environment()).isEmpty()) return;
+        var active = db.queryForList("""
+                select plan from rollout_groups where project_id=? and environment=? and stable
+                """,String.class,plan.projectId(),plan.environment());
+        if (active.isEmpty() != (plan.previous()==null)) return;
+        if (!active.isEmpty()) {
+            try {
+                var old = json.readValue(active.getFirst(),GroupInfrastructureResultEvent.class);
+                var images = new java.util.TreeMap<String,String>();
+                old.targets().forEach((key,t) -> images.put(key,t.image()));
+                if (!new GroupInfrastructureResultEvent.Stable(old.commandId(),old.releaseGroupId(),images)
+                        .equals(plan.previous())) return;
+            } catch (JsonProcessingException invalid) {
+                throw new IllegalStateException("Unreadable stable release");
+            }
+        }
         var decision = new Rollout(plan,null).begin(Instant.now());
         db.update("""
-                insert into rollout_groups(command_id,release_group_id,project_id,environment,plan,decision,phase,expires_at)
-                select ?,?,project_id,environment,?::jsonb,?::jsonb,?,? from rollout_projects
-                where project_id=? and environment=? and enabled on conflict do nothing
-                """,plan.commandId(),plan.releaseGroupId(),encode(plan),envelope(decision),decision.phase().name(),
-                expires(decision),plan.projectId(),plan.environment());
+                insert into rollout_groups(command_id,release_group_id,project_id,environment,plan,decision,phase,expires_at,previous_command_id)
+                values (?,?,?,?,?::jsonb,?::jsonb,?,?,?) on conflict do nothing
+                """,plan.commandId(),plan.releaseGroupId(),plan.projectId(),plan.environment(),encode(plan),
+                envelope(decision),decision.phase().name(),expires(decision),
+                plan.previous()==null ? null : plan.previous().commandId());
     }
 
     @Transactional
@@ -69,7 +88,7 @@ public class RolloutWorker {
         if (result == null || !event.aggregateId().equals(result.releaseGroupId())) return;
         var pending = db.query("""
                 select plan,decision from rollout_groups where command_id=? and release_group_id=?
-                and phase in ('STARTING','ROLLING_BACK') for update
+                and phase in ('STARTING','SWITCHING','ROLLING_BACK') and expires_at>now() for update
                 """, (rs,i) -> read(rs.getString(1),rs.getString(2)),result.commandId(),result.releaseGroupId());
         if (pending.isEmpty()) return;
         var current = pending.getFirst();
@@ -97,13 +116,14 @@ public class RolloutWorker {
                 """, (rs,i) -> read(rs.getString(1),rs.getString(2)));
         for (var current : expired) {
             var last = current.last;
-            if (last.phase() == STARTING) save(current.rollout.rollback(GroupRolloutEvent.Failure.TIMEOUT));
+            if (last.phase() == STARTING || last.phase() == SWITCHING) save(current.rollout.rollback(GroupRolloutEvent.Failure.TIMEOUT));
             else save(current.rollout.observe(last,new GroupRuntimeResult(last.commandId(),last.releaseGroupId(),
                     last.revision(),GroupRuntimeResult.Outcome.ERROR,java.util.Map.of()),Instant.now()));
         }
     }
 
     private Timestamp expires(GroupRolloutEvent decision) {
+        if (decision.phase() == SWITCHING) return Timestamp.from(Instant.now().plusSeconds(GroupRolloutEvent.SWITCH_SECONDS));
         if (decision.phase() == ROLLING_BACK) return Timestamp.from(Instant.now().plusSeconds(180));
         if (decision.phase() != STARTING) return null;
         return Timestamp.from(decision.services().values().stream().map(GroupRolloutEvent.Service::deadline)
@@ -111,10 +131,19 @@ public class RolloutWorker {
     }
 
     private void save(GroupRolloutEvent decision) {
+        if (decision.phase()==HEALTHY) {
+            db.queryForList("select 1 from rollout_projects where project_id=? and environment=? for update",
+                    decision.projectId(),decision.environment());
+            if (decision.previous()!=null && db.update("""
+                    update rollout_groups set stable=false where command_id=? and stable
+                    and project_id=? and environment=?
+                    """,decision.previous().commandId(),decision.projectId(),decision.environment())!=1)
+                throw new IllegalStateException("Stable release changed during promotion");
+        }
         db.update("""
-                update rollout_groups set decision=?::jsonb,phase=?,expires_at=?,published_at=null,updated_at=now()
+                update rollout_groups set stable=?,decision=?::jsonb,phase=?,expires_at=?,published_at=null,updated_at=now()
                 where command_id=?
-                """,envelope(decision),decision.phase().name(),expires(decision),decision.commandId());
+                """,decision.phase()==HEALTHY,envelope(decision),decision.phase().name(),expires(decision),decision.commandId());
     }
 
     private String envelope(GroupRolloutEvent decision) {

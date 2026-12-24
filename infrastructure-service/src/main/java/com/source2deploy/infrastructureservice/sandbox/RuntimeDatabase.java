@@ -35,8 +35,11 @@ class RuntimeDatabase {
     }
 
     List<String> connect(GroupInfrastructureRequestedEvent cmd, String key, SandboxPolicy.Grant grant) {
+        return connect(cmd,key,grant,DockerSandbox.scope(cmd));
+    }
+
+    List<String> connect(GroupInfrastructureRequestedEvent cmd, String key, SandboxPolicy.Grant grant, String network) {
         var target = validate(cmd,key,grant);
-        String network = DockerSandbox.scope(cmd);
         String alias = "s2d-db-" + grant.uid();
         var before = docker.inspect("container",target.containerId());
         if (before==null) throw new SandboxUnavailable();

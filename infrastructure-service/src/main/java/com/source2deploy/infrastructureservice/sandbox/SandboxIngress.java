@@ -1,6 +1,7 @@
 package com.source2deploy.infrastructureservice.sandbox;
 
 import com.source2deploy.event.manifest.GroupInfrastructureRequestedEvent.Workload;
+import com.source2deploy.event.manifest.GroupInfrastructureRequestedEvent;
 import com.source2deploy.event.manifest.ServiceDefinition.Visibility;
 
 import java.util.Map;
@@ -8,6 +9,13 @@ import java.util.TreeMap;
 
 final class SandboxIngress {
     private SandboxIngress() {}
+
+    static void checkUpgrade(GroupInfrastructureRequestedEvent previous, GroupInfrastructureRequestedEvent next) {
+        if (next.workloads().values().stream().anyMatch(w -> w.requires()==null
+                || w.visibility()==Visibility.PUBLIC && w.readiness()==null)
+                || !java.util.Objects.equals(config(previous.workloads()),config(next.workloads())))
+            throw new SandboxPolicy.Denied("INCOMPATIBLE_INGRESS");
+    }
 
     static String config(Map<String, Workload> workloads) {
         StringBuilder config = new StringBuilder("""

@@ -19,7 +19,8 @@ class SandboxCluster {
         this.docker = docker;
     }
 
-    record Claim(String engine, String payload, String status) {}
+    record Claim(String engine, String payload, String status, boolean alternate,
+                 String previous, Integer port, String action) {}
 
     Claim claim() {
         // A cancellation can precede the first claim. Such a command has never run Docker.
@@ -33,14 +34,18 @@ class SandboxCluster {
         if (engine.isBlank()) throw new SandboxUnavailable();
         // Unassigned commands are visible only to members. An empty cluster is a configuration error.
         var rows = db.query("""
-                select c.payload,c.status from sandbox_commands c where next_attempt<=now() and
-                (engine_id=? or (engine_id is null and status='PENDING' and (
+                select c.payload,c.status,c.alternate,p.payload,(p.result#>>'{payload,loopbackPort}')::integer,
+                       c.rollout_action
+                from sandbox_commands c left join sandbox_commands p on p.command_id=c.previous_command_id
+                where c.next_attempt<=now() and
+                (c.engine_id=? or (c.engine_id is null and c.status='PENDING' and (
                     exists(select from sandbox_cluster_members m join sandbox_nodes n using(engine_id)
                       where m.project_id=c.project_id and m.environment=c.environment and n.accepting and m.engine_id=?)
                     or not exists(select from sandbox_cluster_members m join sandbox_nodes n using(engine_id)
                       where m.project_id=c.project_id and m.environment=c.environment and n.accepting))))
-                order by next_attempt limit 1 for update of c skip locked
-                """, (rs,i) -> new Claim(engine,rs.getString(1),rs.getString(2)),engine,engine);
+                order by c.next_attempt limit 1 for update of c skip locked
+                """, (rs,i) -> new Claim(engine,rs.getString(1),rs.getString(2),rs.getBoolean(3),
+                        rs.getString(4),rs.getObject(5,Integer.class),rs.getString(6)),engine,engine);
         return rows.isEmpty() ? null : rows.getFirst();
     }
 
@@ -67,6 +72,7 @@ class SandboxCluster {
                 select n.engine_id,n.memory_mb,n.cpu_millis from sandbox_nodes n join sandbox_cluster_members m using(engine_id)
                 join sandbox_commands c on c.project_id=m.project_id and c.environment=m.environment
                 where c.command_id=? and (c.engine_id=n.engine_id or (c.engine_id is null and n.accepting))
+                  and (c.previous_command_id is null or n.accepting)
                 order by n.engine_id for update of n for share of m
                 """,cmd.commandId());
         if (nodes.isEmpty()) throw new SandboxPolicy.Denied("CLUSTER_DENIED");

@@ -36,6 +36,10 @@ class DockerSandbox implements SandboxRuntime {
         return "s2d-" + fingerprint(cmd.projectId() + "/" + cmd.environment());
     }
 
+    static String network(GroupInfrastructureRequestedEvent cmd, boolean alternate) {
+        return scope(cmd) + (alternate ? "-green" : "");
+    }
+
     private static String fingerprint(String value) {
         return UUID.nameUUIDFromBytes(value.getBytes(UTF_8)).toString();
     }
@@ -50,7 +54,13 @@ class DockerSandbox implements SandboxRuntime {
 
     @Override
     public GroupInfrastructureResultEvent prepare(GroupInfrastructureRequestedEvent cmd, Map<String, SandboxPolicy.Grant> grants) {
-        var scope = scope(cmd);
+        return prepareUpgrade(cmd,grants,scope(cmd),null,null);
+    }
+
+    @Override
+    public GroupInfrastructureResultEvent prepareUpgrade(GroupInfrastructureRequestedEvent cmd,
+            Map<String,SandboxPolicy.Grant> grants, String scope,
+            GroupInfrastructureResultEvent.Stable previous, Integer existingPort) {
         var config = SandboxIngress.config(cmd.workloads());
         // Inspect everything before creating the first resource. Never pull an unreviewed tag.
         for (var entry : grants.entrySet()) {
@@ -77,7 +87,7 @@ class DockerSandbox implements SandboxRuntime {
                 secrets.materialize(cmd,name,grant);
                 args.addAll(List.of("--mount",RuntimeSecrets.mount(cmd,name)));
             }
-            if (grant.database()!=null) args.addAll(database.connect(cmd,name,grant));
+            if (grant.database()!=null) args.addAll(database.connect(cmd,name,grant,scope));
             args.add(cmd.images().get(name));
             var workload = ensure(container, scope, args, grant, false);
             if (!cmd.commandId().toString().equals(workload.at("/Config/Labels/s2d.command").asText())
@@ -91,9 +101,9 @@ class DockerSandbox implements SandboxRuntime {
             }
             containers.put(name, container);
         });
-        var port = ingress(scope, config);
+        var port = previous == null ? ingress(scope,config) : existingPort;
         return new GroupInfrastructureResultEvent(cmd.commandId(), cmd.releaseGroupId(), cmd.manifestVersion(),
-                cmd.projectId(), cmd.environment(), scope, port, containers, null, GroupInfrastructureResultEvent.targetsFor(cmd));
+                cmd.projectId(), cmd.environment(), scope, port, containers, null, GroupInfrastructureResultEvent.targetsFor(cmd),previous);
     }
 
     private void network(String name, boolean internal, String scope) {
@@ -183,15 +193,19 @@ class DockerSandbox implements SandboxRuntime {
 
     @Override
     public void retire(GroupInfrastructureRequestedEvent cmd) {
-        remove(cmd, List.of(), false);
+        remove(cmd,List.of(),false,scope(cmd));
     }
 
     void retire(GroupInfrastructureRequestedEvent cmd, List<String> startOrder) {
-        remove(cmd, startOrder, true);
+        retire(cmd,startOrder,scope(cmd));
     }
 
-    private void remove(GroupInfrastructureRequestedEvent cmd, List<String> startOrder, boolean verify) {
-        var scope = scope(cmd);
+    @Override
+    public void retire(GroupInfrastructureRequestedEvent cmd, List<String> startOrder, String network) {
+        remove(cmd,startOrder,true,network);
+    }
+
+    private void remove(GroupInfrastructureRequestedEvent cmd, List<String> startOrder, boolean verify, String scope) {
         var keys = new java.util.LinkedHashSet<>(startOrder.reversed());
         keys.addAll(cmd.workloads().keySet());
         boolean incomplete = false;

@@ -56,8 +56,12 @@ final class Rollout {
     }
 
     GroupRolloutEvent observe(GroupRolloutEvent prior, GroupRuntimeResult result, Instant now) {
+        if (prior.phase() == SWITCHING) {
+            return result.outcome() == SWITCHED ? decision(HEALTHY,null,null) : rollback(Failure.INGRESS_ERROR);
+        }
         if (prior.phase() == ROLLING_BACK) {
-            if (result.outcome() != REMOVED) return decision(ROLLBACK_FAILED, null, prior.errorCode());
+            var expected = plan.previous() == null ? REMOVED : RESTORED;
+            if (result.outcome() != expected) return decision(ROLLBACK_FAILED, null, prior.errorCode());
             services.replaceAll((key,s) -> new Service(s.image(), Status.REMOVED, Health.UNKNOWN, null));
             return decision(ROLLED_BACK, null, prior.errorCode());
         }
@@ -122,7 +126,8 @@ final class Rollout {
         }
         boolean pending = services.values().stream().anyMatch(s ->
                 s.status() == Status.STARTING || s.status() == Status.WAITING);
-        return decision(pending ? STARTING : HEALTHY, null, null);
+        if (pending) return decision(STARTING,null,null);
+        return decision(plan.previous() == null ? HEALTHY : SWITCHING,null,null);
     }
 
     GroupRolloutEvent rollback(Failure error) {
@@ -133,6 +138,6 @@ final class Rollout {
 
     private GroupRolloutEvent decision(Phase phase, String key, Failure error) {
         return new GroupRolloutEvent(plan.commandId(), plan.releaseGroupId(), plan.projectId(), plan.environment(),
-                plan.manifestVersion(), revision, phase, order, key, services, error);
+                plan.manifestVersion(), revision, phase, order, key, services, error, plan.previous());
     }
 }

@@ -56,6 +56,10 @@ class ImageProofFixture implements AutoCloseable {
     }
 
     ImageEvidence.Origin sign(String service, String image) throws Exception {
+        return sign(service,image,release);
+    }
+
+    ImageEvidence.Origin sign(String service, String image, UUID release) throws Exception {
         var origin = new ImageEvidence.Origin(UUID.randomUUID(), new BuildGroupRef(release,service,1,snapshot),
                 new ManifestSource(project,snapshot,"a".repeat(40),"b".repeat(64),100));
         var now = Instant.now().getEpochSecond();

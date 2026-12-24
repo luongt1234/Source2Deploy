@@ -346,4 +346,118 @@ class SandboxWorkerTest {
         submit(cmd);
         assertEquals("RETIRED", status(cmd));
     }
+
+    private GroupInfrastructureRequestedEvent candidate(String path) {
+        return new GroupInfrastructureRequestedEvent(UUID.randomUUID(),UUID.randomUUID(),1,project,"test",
+                Map.of("api",image),Map.of("api",new Workload(8080,Visibility.PUBLIC,
+                new com.source2deploy.event.manifest.ServiceDefinition.Readiness(path,30),
+                api.configRefs(),null,Map.of())));
+    }
+
+    private GroupInfrastructureRequestedEvent stable() {
+        var first = candidate("/");
+        submit(first);
+        db.update("""
+                update sandbox_commands set status='PREPARED',engine_id='engine-a',stable=true,
+                next_attempt=null,rollout_revision=2,result='{"payload":{"loopbackPort":1234}}'
+                where command_id=?
+                """,first.commandId());
+        return first;
+    }
+
+    @Test void upgradePinsEngineAndSlotAndRejectsConflictingOrIncompatibleRelease() {
+        var first = stable();
+        var invalid = candidate("/different");
+        submit(invalid);
+        tick();
+        assertEquals("INCOMPATIBLE_INGRESS",stateCode(invalid));
+        db.update("update sandbox_nodes set accepting=false");
+        var draining = candidate("/");
+        submit(draining);
+        tick();
+        assertEquals("CLUSTER_DENIED",stateCode(draining));
+        db.update("update sandbox_nodes set accepting=true");
+        var cmd = candidate("/");
+        submit(cmd);
+        var second = candidate("/");
+        submit(second);
+        assertEquals("ENVIRONMENT_BUSY",stateCode(second));
+        var original = worker;
+        worker = new SandboxWorker(db,json,new SandboxPolicy(db,registry),runtime,kafka,
+                mock(SandboxDatabases.class),mock(SandboxImages.class),cluster(db,"engine-b"));
+        tick();
+        assertEquals("PENDING",status(cmd));
+        worker = original;
+        tick();
+        assertEquals("STAGING",status(cmd));
+        var previous = new GroupInfrastructureResultEvent.Stable(first.commandId(),first.releaseGroupId(),first.images());
+        String network = DockerSandbox.network(cmd,true);
+        var result = new GroupInfrastructureResultEvent(cmd.commandId(),cmd.releaseGroupId(),1,project,"test",
+                network,1234,Map.of("api",network+"-api"),null,GroupInfrastructureResultEvent.targetsFor(cmd),previous);
+        when(runtime.prepareUpgrade(eq(cmd),any(),eq(network),eq(previous),eq(1234))).thenReturn(result);
+        tick();
+        verify(runtime).prepareUpgrade(eq(cmd),any(),eq(network),eq(previous),eq(1234));
+        assertEquals("PREPARED",status(cmd));
+        assertEquals("PREPARED",status(first));
+        verify(runtime,never()).retire(first);
+    }
+
+    @Test void missingStableWorkloadCannotAcknowledgeRestoreOrPromoteWrongRelease() throws Exception {
+        var first = stable();
+        var next = candidate("/");
+        submit(next);
+        db.update("update sandbox_commands set status='PREPARED',next_attempt=null where command_id=?",next.commandId());
+        var cli = mock(DockerCli.class);
+        when(cli.run("info","--format","{{.ID}}")).thenReturn("engine-a");
+        var sandbox = new DockerSandbox(cli,mock(RuntimeSecrets.class),mock(RuntimeDatabase.class));
+        var rollout = new SandboxRollout(db,json,cli,sandbox,new SandboxPolicy(db,registry),worker,kafka);
+        var group = next.releaseGroupId();
+        for (var id : List.of(UUID.randomUUID(),first.commandId())) {
+            var previous = new GroupInfrastructureResultEvent.Stable(id,first.releaseGroupId(),first.images());
+            var action = new GroupRolloutEvent(next.commandId(),group,project,"test",1,2,
+                    GroupRolloutEvent.Phase.ROLLING_BACK,List.of("api"),null,Map.of("api",
+                    new GroupRolloutEvent.Service(image,GroupRolloutEvent.Status.FAILED,
+                            GroupRolloutEvent.Health.UNHEALTHY,null)),GroupRolloutEvent.Failure.UNHEALTHY,previous);
+            rollout.receive(DomainEvent.of("GroupRolloutEvent",group,group,action));
+            assertEquals(id.equals(first.commandId()) ? 2 : 0,db.queryForObject(
+                    "select rollout_revision from sandbox_commands where command_id=?",Integer.class,next.commandId()));
+        }
+        rollout.execute();
+        assertEquals("ERROR",db.queryForObject("""
+                select runtime_result->'payload'->>'outcome' from sandbox_commands where command_id=?
+                """,String.class,next.commandId()));
+        verify(cli).inspect("container",DockerSandbox.scope(first)+"-api");
+        verify(cli,never()).run(eq("rm"),anyString(),anyString());
+        assertEquals(first.commandId(),db.queryForObject("select command_id from sandbox_commands where stable",UUID.class));
+    }
+
+    @Test void unavailableNodeMustNotSwitchAfterTheDeadline() throws Exception {
+        var first = stable();
+        var next = candidate("/");
+        submit(next);
+        db.update("update sandbox_commands set status='PREPARED',next_attempt=null where command_id=?",next.commandId());
+        var cli = mock(DockerCli.class);
+        var runtime = mock(DockerSandbox.class);
+        when(cli.run("info","--format","{{.ID}}")).thenReturn("engine-b","engine-a");
+        var rollout = new SandboxRollout(db,json,cli,runtime,new SandboxPolicy(db,registry),worker,kafka);
+        var group = next.releaseGroupId();
+        var previous = new GroupInfrastructureResultEvent.Stable(first.commandId(),first.releaseGroupId(),first.images());
+        var action = new GroupRolloutEvent(next.commandId(),group,project,"test",1,1,
+                GroupRolloutEvent.Phase.SWITCHING,List.of("api"),null,Map.of("api",
+                new GroupRolloutEvent.Service(image,GroupRolloutEvent.Status.READY,
+                        GroupRolloutEvent.Health.HEALTHY,null)),null,previous);
+        rollout.receive(DomainEvent.of("GroupRolloutEvent",group,group,action));
+        rollout.execute();
+        assertNull(db.queryForObject("select runtime_result from sandbox_commands where command_id=?",
+                String.class,next.commandId()));
+        db.update("update sandbox_commands set switch_deadline=now()-interval '1 second' where command_id=?",
+                next.commandId());
+        rollout.execute();
+        assertEquals("ERROR",db.queryForObject("""
+                select runtime_result#>>'{payload,outcome}' from sandbox_commands where command_id=?
+                """,String.class,next.commandId()));
+        verifyNoInteractions(runtime);
+        verify(cli,never()).inspect(any(),any());
+        assertEquals(first.commandId(),db.queryForObject("select command_id from sandbox_commands where stable",UUID.class));
+    }
 }

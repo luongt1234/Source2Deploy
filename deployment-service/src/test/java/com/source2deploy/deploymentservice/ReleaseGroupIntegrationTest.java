@@ -578,14 +578,19 @@ class ReleaseGroupIntegrationTest {
         var services = new java.util.TreeMap<String,GroupRolloutEvent.Service>();
         cmd.images().forEach((key,image) -> services.put(key,new GroupRolloutEvent.Service(image,
                 GroupRolloutEvent.Status.READY,GroupRolloutEvent.Health.HEALTHY,null)));
+        String oldImage = cmd.images().get("app-1").replace(DIGEST,"sha256:"+"a".repeat(64));
+        var before = new GroupInfrastructureResultEvent.Stable(UUID.randomUUID(),UUID.randomUUID(),
+                Map.of("app-1",oldImage,"app-2",cmd.images().get("app-2")));
         for (long revision : new long[]{2,1,2,3,4}) {
             var progress = new GroupRolloutEvent(revision==3 ? UUID.randomUUID() : cmd.commandId(),id,project,
                     cmd.environment(),1,revision,GroupRolloutEvent.Phase.HEALTHY,List.of("app-2","app-1"),null,
-                    revision==4 ? java.util.Map.of() : services,null);
+                    revision==4 ? java.util.Map.of() : services,null,before);
             rollout.receive(DomainEvent.of("GroupRolloutEvent",id,id,progress));
         }
         read(id,owner).andExpect(jsonPath("$.data.status").value("BUILD_SUCCEEDED"))
                 .andExpect(jsonPath("$.data.rollout.revision").value(2))
+                .andExpect(jsonPath("$.data.rollout.previous.releaseGroupId").value(before.releaseGroupId().toString()))
+                .andExpect(jsonPath("$.data.rollout.previous.images.app-1").value(oldImage))
                 .andExpect(jsonPath("$.data.rollout.services.app-1.health").value("HEALTHY"));
         var origin = payload.at("/workloads/app-1/origin");
         assertEquals(id.toString(), origin.at("/group/releaseGroupId").asText());

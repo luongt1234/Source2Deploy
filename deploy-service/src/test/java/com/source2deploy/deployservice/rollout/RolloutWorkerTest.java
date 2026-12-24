@@ -97,4 +97,69 @@ class RolloutWorkerTest {
         assertEquals(GroupRolloutEvent.Phase.ROLLBACK_FAILED,last().phase());
         assertEquals(GroupRolloutEvent.Failure.TIMEOUT,last().errorCode());
     }
+
+    private void report(GroupInfrastructureResultEvent release, long revision, GroupRuntimeResult.Outcome outcome) {
+        var id = release.releaseGroupId();
+        var states = Map.of("worker",HEALTHY,"api",revision==1 ? CREATED : RUNNING);
+        worker.observed(DomainEvent.of("GroupRuntimeResult",id,id,
+                new GroupRuntimeResult(release.commandId(),id,revision,outcome,states)));
+    }
+
+    private GroupInfrastructureResultEvent upgrade(GroupInfrastructureResultEvent old) {
+        var updated = new GroupInfrastructureResultEvent(UUID.randomUUID(),UUID.randomUUID(),1,plan.projectId(),
+                "dev","alternate",1234,plan.containers(),null,plan.targets(),
+                new GroupInfrastructureResultEvent.Stable(old.commandId(),old.releaseGroupId(),
+                        Map.of("worker",RolloutTest.IMAGE,"api",RolloutTest.IMAGE)));
+        var id = updated.releaseGroupId();
+        worker.prepared(DomainEvent.of("GroupInfrastructureResultEvent",id,id,updated));
+        return updated;
+    }
+
+    private UUID stable() {
+        return db.queryForObject("select command_id from rollout_groups where stable",UUID.class);
+    }
+
+    private String phase(GroupInfrastructureResultEvent release) {
+        return db.queryForObject("select phase from rollout_groups where command_id=?",String.class,release.commandId());
+    }
+
+    @Test void requiresVerifiedSwitchOrRestoreAndRejectsStalePredecessor() {
+        var observed = GroupRuntimeResult.Outcome.OBSERVED;
+        db.update("insert into rollout_projects values (?,'dev',true)",plan.projectId());
+        worker.prepared(prepared);
+        report(plan,1,observed);
+        report(plan,2,observed);
+        assertEquals(plan.commandId(),stable());
+        var failed = upgrade(plan);
+        report(failed,1,observed);
+        report(failed,2,observed);
+        assertEquals("SWITCHING",phase(failed));
+        assertEquals(plan.commandId(),stable());
+        worker = new RolloutWorker(db,json,kafka);
+        db.update("update rollout_groups set expires_at=now() where phase='SWITCHING'");
+        report(failed,3,GroupRuntimeResult.Outcome.SWITCHED);
+        assertEquals(plan.commandId(),stable());
+        worker.expire();
+        report(failed,3,GroupRuntimeResult.Outcome.SWITCHED);
+        assertEquals("ROLLING_BACK",phase(failed));
+        report(failed,4,GroupRuntimeResult.Outcome.RESTORED);
+        assertEquals("ROLLED_BACK",phase(failed));
+        assertEquals(plan.commandId(),stable());
+
+        var next = upgrade(plan);
+        report(next,1,observed);
+        report(next,2,observed);
+        report(next,3,GroupRuntimeResult.Outcome.SWITCHED);
+        assertEquals(next.commandId(),stable());
+        upgrade(plan);
+        assertEquals(3,db.queryForObject("select count(*) from rollout_groups",Integer.class));
+
+        var broken = upgrade(next);
+        report(broken,1,GroupRuntimeResult.Outcome.ERROR);
+        report(broken,2,GroupRuntimeResult.Outcome.REMOVED);
+        assertEquals("ROLLBACK_FAILED",phase(broken));
+        assertEquals(next.commandId(),stable());
+        upgrade(next);
+        assertEquals(4,db.queryForObject("select count(*) from rollout_groups",Integer.class));
+    }
 }

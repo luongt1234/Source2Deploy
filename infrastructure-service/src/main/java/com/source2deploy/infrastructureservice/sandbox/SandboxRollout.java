@@ -6,6 +6,7 @@ import com.source2deploy.event.DomainEvent;
 import com.source2deploy.event.KafkaTopics;
 import com.source2deploy.event.manifest.GroupInfrastructureRequestedEvent;
 import com.source2deploy.event.manifest.GroupRolloutEvent;
+import com.source2deploy.event.manifest.GroupInfrastructureResultEvent.Stable;
 import com.source2deploy.event.manifest.GroupRuntimeResult;
 import com.source2deploy.event.manifest.GroupRuntimeResult.State;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -46,7 +47,7 @@ public class SandboxRollout {
     }
 
     @Transactional
-    @KafkaListener(topics = KafkaTopics.GROUP_ROLLOUT_EVENTS, groupId = "infrastructure-rollout")
+    @KafkaListener(topics = KafkaTopics.GROUP_ROLLOUT_EVENTS, groupId = "infrastructure-rollout-slots")
     public void receive(DomainEvent<?> event) throws JsonProcessingException {
         if (event == null || event.version()!=1 || !"GroupRolloutEvent".equals(event.eventType())) return;
         GroupRolloutEvent action;
@@ -57,10 +58,11 @@ public class SandboxRollout {
         }
         if (action == null || action.releaseGroupId() == null || !action.releaseGroupId().equals(event.aggregateId())
                 || !action.releaseGroupId().equals(event.correlationId())
-                || action.phase() != STARTING && action.phase() != ROLLING_BACK) return;
+                || action.phase()!=STARTING && action.phase()!=ROLLING_BACK
+                && action.phase()!=SWITCHING && action.phase()!=HEALTHY) return;
         var pending = db.queryForList("""
                 select payload from sandbox_commands where command_id=? and release_group_id=? and project_id=?
-                  and environment=? and status='PREPARED' and rollout_revision < ?
+                  and environment=? and status='PREPARED' and not stable and rollout_revision < ?
                   and (rollout_revision+1=? or ?) for update
                 """,String.class,action.commandId(),action.releaseGroupId(),action.projectId(),action.environment(),
                 action.revision(),action.revision(),action.phase()==ROLLING_BACK);
@@ -73,11 +75,51 @@ public class SandboxRollout {
                     || !action.startKey().equals(action.startOrder().getLast()))
                 || cmd.images().entrySet().stream().anyMatch(e ->
                         !e.getValue().equals(action.services().get(e.getKey()).image()))) return;
+        var before = previous(cmd);
+        if (!java.util.Objects.equals(action.previous(),before==null ? null :
+                new Stable(before.commandId(),before.releaseGroupId(),before.images()))) return;
+        if (action.phase()==HEALTHY) {
+            promote(cmd,before,action);
+            return;
+        }
+        if (action.phase()==SWITCHING && (before==null || event.occurredAt()==null)) return;
+        var deadline = action.phase()==SWITCHING
+                ? java.sql.Timestamp.from(event.occurredAt().plusSeconds(GroupRolloutEvent.SWITCH_SECONDS)) : null;
         db.update("""
-                update sandbox_commands set rollout_revision=?, rollout_action=?::jsonb,next_attempt=null,
+                update sandbox_commands set rollout_revision=?, rollout_action=?::jsonb,next_attempt=null,switch_deadline=?,
                 rollout_due=now()+? * interval '1 second',runtime_result=null,runtime_published_at=null where command_id=?
-                """,action.revision(),json.writeValueAsString(action),
+                """,action.revision(),json.writeValueAsString(action),deadline,
                 action.phase()==STARTING && action.startKey()==null ? 1 : 0,cmd.commandId());
+    }
+
+    private GroupInfrastructureRequestedEvent previous(GroupInfrastructureRequestedEvent cmd)
+            throws JsonProcessingException {
+        var rows = db.queryForList("""
+                select p.payload from sandbox_commands c left join sandbox_commands p
+                  on p.command_id=c.previous_command_id and p.project_id=c.project_id and p.environment=c.environment
+                  and p.engine_id=c.engine_id and p.alternate<>c.alternate and p.stable and p.status='PREPARED'
+                where c.command_id=? and c.previous_command_id is not null
+                """,String.class,cmd.commandId());
+        if (rows.isEmpty()) return null;
+        if (rows.getFirst()==null) throw new SandboxUnavailable();
+        return json.readValue(rows.getFirst(),GroupInfrastructureRequestedEvent.class);
+    }
+
+    private void promote(GroupInfrastructureRequestedEvent cmd, GroupInfrastructureRequestedEvent before,
+                         GroupRolloutEvent action) {
+        // Preserve the old workload until deploy-service commits HEALTHY. A lost switch ACK can still roll back.
+        if (db.queryForList("""
+                select 1 from sandbox_commands where command_id=? and rollout_due is null
+                and runtime_result#>>'{payload,outcome}'=? and (runtime_result#>>'{payload,revision}')::bigint=?
+                """,Integer.class,cmd.commandId(),before==null ? "OBSERVED" : "SWITCHED",
+                action.revision()-1).isEmpty()) return;
+        if (before!=null && db.update("""
+                update sandbox_commands set status='RETIRING',next_attempt=now()
+                where command_id=? and stable and status='PREPARED'
+                """,before.commandId())!=1) throw new SandboxUnavailable();
+        db.update("""
+                update sandbox_commands set stable=true,rollout_revision=?,next_attempt=null where command_id=?
+                """,action.revision(),cmd.commandId());
     }
 
     @Scheduled(fixedDelay = 250)
@@ -88,20 +130,35 @@ public class SandboxRollout {
                 """,Boolean.class))) return;
         var engine = docker.run("info","--format","{{.ID}}");
         var rows = db.queryForList("""
-                select payload::text,rollout_action::text from sandbox_commands where engine_id=?
+                select payload::text,rollout_action::text,alternate,switch_deadline>now() as within_deadline,
+                       (result#>>'{payload,loopbackPort}')::integer as port
+                from sandbox_commands where engine_id=?
                 and rollout_due<=now() and status='PREPARED' order by rollout_due limit 1 for update skip locked
                 """,engine);
         if (rows.isEmpty()) return;
         var row = rows.getFirst();
         var cmd = json.readValue((String)row.get("payload"),GroupInfrastructureRequestedEvent.class);
         var action = json.readValue((String)row.get("rollout_action"),GroupRolloutEvent.class);
+        boolean alternate = (boolean)row.get("alternate");
+        String network = DockerSandbox.network(cmd,alternate);
+        Integer port = (Integer)row.get("port");
         Map<String,State> states = new TreeMap<>();
         var outcome = OBSERVED;
         try {
+            var before = previous(cmd);
             if (action.phase()==ROLLING_BACK) {
-                runtime.retire(cmd,action.startOrder());
+                if (before!=null) {
+                    routeAndVerify(before,!alternate,port);
+                    runtime.retire(cmd,action.startOrder(),network);
+                } else {
+                    runtime.retire(cmd,action.startOrder());
+                }
                 worker.protectRollback(cmd);
-                outcome = REMOVED;
+                outcome = before==null ? REMOVED : RESTORED;
+            } else if (action.phase()==SWITCHING) {
+                if (before==null || !Boolean.TRUE.equals(row.get("within_deadline"))) throw new SandboxUnavailable();
+                routeAndVerify(cmd,alternate,port);
+                outcome = SWITCHED;
             } else {
                 var grants = policy.authorize(cmd);
                 if (action.startKey()!=null) {
@@ -109,7 +166,7 @@ public class SandboxRollout {
                     if (deadline==null || !java.time.Instant.now().isBefore(deadline)) throw new SandboxUnavailable();
                 }
                 for (var key : cmd.workloads().keySet()) {
-                    states.put(key,inspect(cmd,key,grants.get(key),key.equals(action.startKey())));
+                    states.put(key,inspect(cmd,key,grants.get(key),key.equals(action.startKey()),network));
                 }
             }
         } catch (SandboxUnavailable | SandboxPolicy.Denied failed) {
@@ -121,11 +178,34 @@ public class SandboxRollout {
         db.update("""
                 update sandbox_commands set status=?,rollout_due=null,runtime_result=?::jsonb
                 where command_id=?
-                """, outcome==REMOVED ? "RETIRED" : "PREPARED",json.writeValueAsString(event),cmd.commandId());
+                """, outcome==REMOVED || outcome==RESTORED ? "RETIRED" : "PREPARED",json.writeValueAsString(event),cmd.commandId());
     }
 
-    private State inspect(GroupInfrastructureRequestedEvent cmd, String key, SandboxPolicy.Grant grant, boolean start) {
-        String scope = DockerSandbox.scope(cmd);
+    private void routeAndVerify(GroupInfrastructureRequestedEvent release, boolean alternate, Integer port) {
+        var grants = policy.authorize(release);
+        var network = DockerSandbox.network(release,alternate);
+        verifyReady(release,grants,network);
+        new SandboxSwitch(docker).route(release,alternate,port);
+        verifyReady(release,grants,network);
+    }
+
+    private void verifyReady(GroupInfrastructureRequestedEvent release, Map<String,SandboxPolicy.Grant> grants,
+                             String network) {
+        var jobs = new java.util.HashSet<String>();
+        release.workloads().values().forEach(w -> w.requires().forEach((key,condition) -> {
+            if (condition==GroupInfrastructureRequestedEvent.Condition.COMPLETED) jobs.add(key);
+        }));
+        for (var entry : release.workloads().entrySet()) {
+            var key = entry.getKey();
+            var state = inspect(release,key,grants.get(key),false,network);
+            if (jobs.contains(key) ? state!=State.EXITED_ZERO :
+                    state!=State.HEALTHY && !(state==State.RUNNING && entry.getValue().readiness()==null))
+                throw new SandboxUnavailable();
+        }
+    }
+
+    private State inspect(GroupInfrastructureRequestedEvent cmd, String key, SandboxPolicy.Grant grant,
+                          boolean start, String scope) {
         var container = docker.inspect("container",scope + "-" + key);
         runtime.checkContainer(container,scope,grant,false);
         if (!cmd.commandId().toString().equals(container.at("/Config/Labels/s2d.command").asText())
@@ -137,7 +217,7 @@ public class SandboxRollout {
                 if (!start) yield State.CREATED;
                 // A replay after a crash sees running/exited and never restarts a one-shot.
                 docker.run("start",container.required("Id").asText());
-                yield inspect(cmd,key,grant,false);
+                yield inspect(cmd,key,grant,false,scope);
             }
             case "running" -> switch (state.at("/Health/Status").asText()) {
                 case "healthy" -> State.HEALTHY;

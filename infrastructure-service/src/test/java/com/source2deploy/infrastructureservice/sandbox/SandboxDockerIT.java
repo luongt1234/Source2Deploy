@@ -104,6 +104,7 @@ class SandboxDockerIT {
     final DockerCli docker = new DockerCli(new ObjectMapper());
     @Autowired DockerSandbox sandbox;
     @Autowired SandboxPolicy policy;
+    private Process deploy;
 
     @Test
     void reconcileOnRealDocker() throws Exception {
@@ -119,9 +120,8 @@ class SandboxDockerIT {
         var image = build(prefix + "api");
         String scope = null;
         String mode = System.getProperty("rollout.mode", "manual");
-        assertTrue(List.of("manual","healthy","timeout","unhealthy","rollback-failed").contains(mode));
+        assertTrue(List.of("manual","healthy","timeout","unhealthy","rollback-failed","upgrade").contains(mode));
         boolean automatic = !"manual".equals(mode);
-        Process deploy = null;
         try {
             if (automatic) {
                 db.execute("create schema deploy_it");
@@ -241,7 +241,7 @@ class SandboxDockerIT {
                     assertEquals("fixture",app.queryForObject("select note from s2d_app.orders",String.class));
                     return;
                 }
-                if (!mode.equals("healthy")) {
+                if (!mode.equals("healthy") && !mode.equals("upgrade")) {
                     assertEquals("ROLLED_BACK",progress.path("phase").asText(),progress.toString());
                     assertEquals(mode.toUpperCase(java.util.Locale.ROOT),progress.path("errorCode").asText());
                     assertEquals("[\"worker\"]",progress.path("startOrder").toString());
@@ -279,6 +279,10 @@ class SandboxDockerIT {
             assertEquals("blocked", docker.run("run", "--rm", "--network", scope + "-edge", "python:3.12-alpine",
                     "python", "-c", "import socket;s=socket.socket();s.settimeout(2);print('blocked' if s.connect_ex(('"
                     + privateIp + "',8080)) else 'exposed')"));
+            if (mode.equals("upgrade")) {
+                upgrades(request,prepared.loopbackPort(),app,proxyId);
+                return;
+            }
             assertEquals(1, db.update("update sandbox_commands set status='RETIRING',next_attempt=now() where command_id=?",
                     request.commandId()));
             org.awaitility.Awaitility.await().atMost(Duration.ofSeconds(30)).until(() ->
@@ -298,6 +302,17 @@ class SandboxDockerIT {
             if (deploy != null) stopDeploy(deploy);
             if (scope != null) {
                 for (var suffix : List.of("-api", "-worker", "-ingress-proxy")) cleanup("rm", "-f", scope + suffix);
+                if (mode.equals("upgrade")) {
+                    for (var suffix : List.of("-api","-worker")) cleanup("rm","-f",scope+"-green"+suffix);
+                    cleanup("network","disconnect",scope+"-green",appPg.getContainerId());
+                    cleanup("network","rm",scope+"-green");
+                    for (var id : db.queryForList("select command_id from sandbox_commands",UUID.class)) {
+                        if (id.equals(command)) continue;
+                        cleanup("rm","-f","s2d-secrets-"+id+"-api");
+                        cleanup("volume","rm","s2d-secrets-"+id+"-api");
+                    }
+                    cleanup("image","rm",prefix+"api:bad",prefix+"api:good");
+                }
                 cleanup("network","disconnect",scope,appPg.getContainerId());
                 cleanup("network", "rm", scope + "-edge");
                 cleanup("network", "rm", scope);
@@ -308,11 +323,116 @@ class SandboxDockerIT {
         }
     }
 
+    private void upgrades(GroupInfrastructureRequestedEvent first, int port, JdbcTemplate app, String proxyId)
+            throws Exception {
+        String scope = DockerSandbox.scope(first);
+        String firstApi = id(scope+"-api");
+        awaitStable(first);
+        // Lose the first successful switch transaction after Docker has already reattached HAProxy.
+        // PostgreSQL sequences survive rollback, so the worker must replay exactly once.
+        db.execute("create sequence switch_attempt");
+        db.execute("""
+                create function interrupt_once() returns trigger language plpgsql as $body$
+                begin
+                  if nextval('switch_attempt')=1 then
+                    raise exception 'simulated interrupted switch';
+                  end if;
+                  return new;
+                end; $body$
+                """);
+        db.execute("""
+                create trigger interrupt_once before update of runtime_result on sandbox_commands
+                for each row when (new.runtime_result#>>'{payload,outcome}'='SWITCHED')
+                execute function interrupt_once()
+                """);
+        for (String version : List.of("bad","good")) {
+            var next = candidate(first,version);
+            send(next);
+            send(next);
+            org.awaitility.Awaitility.await().atMost(Duration.ofSeconds(75)).until(() ->
+                    db.queryForObject("select exists(select from deploy_it.rollout_groups where command_id=?)",
+                            Boolean.class,next.commandId()));
+            assertEquals(firstApi,id(scope+"-api"));
+            awaitHttp(port,"api",200);
+            assertEquals(first.commandId(),db.queryForObject("""
+                    select previous_command_id from deploy_it.rollout_groups where command_id=?
+                    """,UUID.class,next.commandId()));
+            assertEquals(first.images().get("api"),db.queryForObject("""
+                    select decision#>>'{payload,previous,images,api}' from deploy_it.rollout_groups where command_id=?
+                    """,String.class,next.commandId()));
+            if ("bad".equals(version)) {
+                // The candidate passes Docker health but rejects requests bearing the public Host header.
+                org.awaitility.Awaitility.await().atMost(Duration.ofSeconds(75)).until(() ->
+                        "SWITCHING".equals(phase(next)));
+                awaitHttp(port,"api",503);
+                stopDeploy(deploy);
+                deploy = launchDeploy();
+                org.awaitility.Awaitility.await().atMost(Duration.ofSeconds(90)).until(() ->
+                        List.of("ROLLED_BACK","ROLLBACK_FAILED","HEALTHY").contains(phase(next)));
+                assertEquals("ROLLED_BACK",phase(next));
+                assertEquals("INGRESS_ERROR",db.queryForObject("""
+                        select decision#>>'{payload,errorCode}' from deploy_it.rollout_groups where command_id=?
+                        """,String.class,next.commandId()));
+                assertNull(docker.inspect("container",scope+"-green-api"));
+                assertEquals(firstApi,id(scope+"-api"));
+                awaitStable(first);
+                awaitHttp(port,"api",200);
+            } else {
+                awaitStable(next);
+                org.awaitility.Awaitility.await().atMost(Duration.ofSeconds(40)).until(() ->
+                        "RETIRED".equals(db.queryForObject("select status from sandbox_commands where command_id=?",
+                                String.class,first.commandId())));
+                assertNull(docker.inspect("container",scope+"-api"));
+                assertEquals(next.images().get("api"),docker.inspect("container",scope+"-green-api")
+                        .at("/Config/Image").asText());
+                assertEquals(2,db.queryForObject("""
+                        select count(*) from sandbox_image_holds where command_id=?
+                        and protected_until between now()+interval '6 days' and now()+interval '7 days'
+                        """,Integer.class,first.commandId()));
+                assertEquals(2L,db.queryForObject("select last_value from switch_attempt",Long.class));
+                awaitHttp(port,"api",201);
+            }
+            assertEquals(proxyId,id(scope+"-ingress-proxy"));
+            awaitHttp(port,"worker",403);
+            assertEquals("fixture",app.queryForObject("select note from s2d_app.orders",String.class));
+        }
+    }
+
+    private void awaitStable(GroupInfrastructureRequestedEvent request) {
+        org.awaitility.Awaitility.await().atMost(Duration.ofSeconds(90)).until(() ->
+                db.queryForObject("""
+                        select exists(select from sandbox_commands c join deploy_it.rollout_groups g using(command_id)
+                        where c.command_id=? and c.status='PREPARED' and c.stable and g.stable and g.phase='HEALTHY')
+                        """,Boolean.class,request.commandId()));
+    }
+
+    private String phase(GroupInfrastructureRequestedEvent request) {
+        return db.queryForObject("select phase from deploy_it.rollout_groups where command_id=?",
+                String.class,request.commandId());
+    }
+
+    private GroupInfrastructureRequestedEvent candidate(GroupInfrastructureRequestedEvent first, String version)
+            throws Exception {
+        var group = UUID.randomUUID();
+        var image = build(proofs.registry+"/"+project+"/api",version);
+        assertNotEquals(first.images().get("api"),image);
+        var images = Map.of("api",image,"worker",first.images().get("worker"));
+        var workloads = new java.util.TreeMap<String,Workload>();
+        for (var key : images.keySet()) {
+            var spec = first.workloads().get(key);
+            workloads.put(key,new Workload(spec.port(),spec.visibility(),spec.readiness(),spec.configRefs(),
+                    proofs.sign(key,images.get(key),group),spec.requires()));
+        }
+        return new GroupInfrastructureRequestedEvent(UUID.randomUUID(),group,1,project,"test",images,workloads);
+    }
+
     private Process launchDeploy() throws Exception {
         var jar = Path.of("../deploy-service/target/deploy-service-1.0.0-SNAPSHOT.jar").toAbsolutePath();
         assertTrue(Files.isRegularFile(jar),"Package deploy-service before enabling rollout.mode");
+        var executable = root.resolve("deploy.jar");
+        if (!Files.exists(executable)) Files.copy(jar,executable);
         var key = Files.writeString(root.resolve("deploy.key"),"c".repeat(64));
-        var builder = new ProcessBuilder("java","-jar",jar.toString(),"--server.port=0",
+        var builder = new ProcessBuilder("java","-jar",executable.toString(),"--server.port=0",
                 "--spring.kafka.consumer.properties.session.timeout.ms=12000",
                 "--spring.datasource.url="+pg.getJdbcUrl()+(pg.getJdbcUrl().contains("?") ? "&" : "?")+"currentSchema=deploy_it",
                 "--spring.kafka.bootstrap-servers="+broker.getBootstrapServers(),
@@ -359,24 +479,43 @@ class SandboxDockerIT {
     }
 
     private String build(String repo) throws Exception {
+        return build(repo,"fixture");
+    }
+
+    private String build(String repo, String version) throws Exception {
+        String python = """
+                import http.server
+                class Handler(http.server.BaseHTTPRequestHandler):
+                    def do_GET(self):
+                        self.send_response(%d if self.headers.get('Host','').startswith('api.localhost') else 200)
+                        self.end_headers()
+                    do_HEAD = do_GET
+                http.server.ThreadingHTTPServer(('',8080), Handler).serve_forever()
+                """.formatted("bad".equals(version) ? 503 : 201);
+        String command = "fixture".equals(version) ? json.writeValueAsString(List.of("python","-m","http.server","8080"))
+                : json.writeValueAsString(List.of("python","-c",python));
         var build = new ProcessBuilder("docker","buildx","build","--quiet","--network=none","--provenance=false",
-                "--sbom=false","--load","-t",repo + ":fixture","-").inheritIO().redirectInput(ProcessBuilder.Redirect.PIPE).start();
+                "--sbom=false","--load","-t",repo + ":" + version,"-").inheritIO().redirectInput(ProcessBuilder.Redirect.PIPE).start();
         try (var input = build.getOutputStream()) {
             input.write("""
                     FROM postgres:16-alpine AS tools
                     RUN mkdir /client && cp -L /usr/local/bin/psql $(ldd /usr/local/bin/psql | awk '/=>/ {print $3}') /client/
                     FROM python:3.12-alpine
                     COPY --from=tools /client/ /opt/pg/
-                    CMD ["python","-m","http.server","8080"]
-                    """.getBytes(StandardCharsets.UTF_8));
+                    CMD %s
+                    """.formatted(command).getBytes(StandardCharsets.UTF_8));
         }
         assertTrue(build.waitFor(60, TimeUnit.SECONDS));
         assertEquals(0, build.exitValue());
-        return digest(repo);
+        return digest(repo,version);
     }
 
     private String digest(String repo) {
-        for (var digest : docker.inspect("image", repo + ":fixture").path("RepoDigests"))
+        return digest(repo,"fixture");
+    }
+
+    private String digest(String repo, String version) {
+        for (var digest : docker.inspect("image", repo + ":" + version).path("RepoDigests"))
             if (digest.asText().startsWith(repo + "@")) return digest.asText();
         throw new AssertionError("Missing local digest");
     }

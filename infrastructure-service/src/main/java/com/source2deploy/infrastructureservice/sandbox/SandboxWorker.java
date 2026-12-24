@@ -63,10 +63,18 @@ public class SandboxWorker {
 
         // Reserve the environment before Docker I/O. The unique index also fences partial attempts after a crash.
         String payload = encode(cmd);
+        // A candidate must share the stable Engine, but never its workload network.
+        var live = db.queryForList("""
+                select command_id,engine_id,alternate from sandbox_commands
+                where project_id=? and environment=? and stable and status='PREPARED' for update
+                """,cmd.projectId(),cmd.environment());
+        var previous = live.isEmpty() ? Map.<String,Object>of() : live.getFirst();
         int inserted = db.update("""
-                insert into sandbox_commands(command_id,release_group_id,project_id,environment,payload,status)
-                values (?,?,?,?,?::jsonb,'PENDING') on conflict do nothing
-                """, cmd.commandId(), cmd.releaseGroupId(), cmd.projectId(), cmd.environment(), payload);
+                insert into sandbox_commands(command_id,release_group_id,project_id,environment,payload,status,
+                                             previous_command_id,engine_id,alternate)
+                values (?,?,?,?,?::jsonb,'PENDING',?,?,?) on conflict do nothing
+                """, cmd.commandId(), cmd.releaseGroupId(), cmd.projectId(), cmd.environment(), payload,
+                previous.get("command_id"),previous.get("engine_id"),Boolean.FALSE.equals(previous.get("alternate")));
         if (inserted == 1) return;
         if (db.update("""
                 update sandbox_commands set next_attempt=now()
@@ -87,16 +95,25 @@ public class SandboxWorker {
         var claim = cluster.claim();
         if (claim == null) return;
         var cmd = json.readValue(claim.payload(), GroupInfrastructureRequestedEvent.class);
+        var network = DockerSandbox.network(cmd,claim.alternate());
         try {
             if ("RETIRING".equals(claim.status())) {
-                runtime.retire(cmd);
+                if (claim.action()==null && !claim.alternate()) runtime.retire(cmd);
+                else {
+                    var order = claim.action()==null ? java.util.List.<String>of() :
+                            json.readValue(claim.action(),com.source2deploy.event.manifest.GroupRolloutEvent.class).startOrder();
+                    runtime.retire(cmd,order,network);
+                }
                 protectRollback(cmd);
-                db.update("update sandbox_commands set status='RETIRED',next_attempt=null where command_id=?", cmd.commandId());
+                db.update("update sandbox_commands set status='RETIRED',stable=false,next_attempt=null where command_id=?", cmd.commandId());
                 return;
             }
             GroupInfrastructureResultEvent result;
             try {
                 var grants = policy.authorize(cmd);
+                var previous = claim.previous()==null ? null :
+                        json.readValue(claim.previous(),GroupInfrastructureRequestedEvent.class);
+                if (previous!=null) SandboxIngress.checkUpgrade(previous,cmd);
                 if (!cluster.reserve(claim,cmd,grants)) return;
                 images.verify(cmd);
                 runtime.preflight(cmd, grants);
@@ -106,13 +123,16 @@ public class SandboxWorker {
                             cmd.commandId());
                     return;
                 }
-                result = runtime.prepare(cmd, grants);
+                result = previous==null ? runtime.prepare(cmd,grants) : runtime.prepareUpgrade(cmd,grants,network,
+                        new GroupInfrastructureResultEvent.Stable(previous.commandId(),previous.releaseGroupId(),
+                                previous.images()),claim.port());
             } catch (SandboxPolicy.Denied denied) {
                 result = rejection(cmd, denied.getMessage());
             }
             if (result.errorCode() != null && !"PENDING".equals(claim.status())) {
                 // Remove only objects labelled for this command, including any left by a previous partial attempt.
-                runtime.retire(cmd);
+                if (claim.alternate()) runtime.retire(cmd,java.util.List.of(),network);
+                else runtime.retire(cmd);
             }
             if (result.errorCode() != null) protectRollback(cmd);
             var envelope = DomainEvent.of("GroupInfrastructureResultEvent", cmd.releaseGroupId(), cmd.releaseGroupId(), result);
