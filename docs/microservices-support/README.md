@@ -49,7 +49,7 @@ Kết quả dưới đây ghi nhận khi gọi trực tiếp `ProjectAnalysisEng
 
 1. [JavaProjectDetector](../../analyzer-service/src/main/java/com/source2deploy/analyzerservice/domain/detector/JavaProjectDetector.java#L134) vẫn có thể nhận diện Java từ POM và cây source. Từ bước 2, detector kiểm tra thêm entry point trước khi đề xuất ứng dụng Java. Dockerfile có đường nhận diện riêng.
 2. [ProjectAnalysisEngine](../../analyzer-service/src/main/java/com/source2deploy/analyzerservice/domain/detector/ProjectAnalysisEngine.java) báo lỗi khi có nhiều root. [CreateDeploymentRequest](../../deployment-service/src/main/java/com/source2deploy/deploymentservice/presentation/request/CreateDeploymentRequest.java) chưa có trường chọn root. [Workflow](../../deployment-service/src/main/java/com/source2deploy/deploymentservice/application/service/DeploymentWorkflowService.java#L82) truyền `null` khi yêu cầu phân tích.
-3. Analyzer đã [tách thư mục ứng dụng khỏi build context](../../analyzer-service/src/main/java/com/source2deploy/analyzerservice/domain/detector/BuildLayoutResolver.java). Cả 10 mục build trong [Compose](../../docker-compose.yml#L295) dùng context gốc. [Dockerfile của build-service](../../build-service/Dockerfile#L3) cần chạy `mvn -pl build-service -am` từ gốc Maven reactor.
+3. Analyzer đã [tách thư mục ứng dụng khỏi build context](../../analyzer-service/src/main/java/com/source2deploy/analyzerservice/domain/detector/BuildLayoutResolver.java). Cả 10 mục build trong [Compose](../../docker-compose.yml#L300-L303) dùng context gốc. [Dockerfile của build-service](../../build-service/Dockerfile#L3) cần chạy `mvn -pl build-service -am` từ gốc Maven reactor.
 4. [Deployment](../../deployment-service/src/main/java/com/source2deploy/deploymentservice/domain/model/Deployment.java#L31) giữ một snapshot, một plan, một job hiện hành và một image. [Khi nhận BuildCompletedEvent](../../deployment-service/src/main/java/com/source2deploy/deploymentservice/application/service/DeploymentWorkflowService.java#L162), workflow kiểm tra ID job rồi chuyển ngay sang hạ tầng. Phát nhiều lệnh cho cùng một deployment sẽ làm sai điều kiện chuyển bước.
 
 Ví dụ một phần tử trong manifest đề xuất. Trích đoạn lược bỏ ID snapshot, commit, `runtimeLinks` và các trường chung của nhóm. Ba module nguồn được lấy từ [POM của build-service](../../build-service/pom.xml#L37).
@@ -88,10 +88,10 @@ Số thứ tự bám theo mục 14 của tài liệu *Source2Deploy Microservice
 | 1 | Nhận diện service | Đã phân loại tám nhóm thành phần với Java, Node, Python và Dockerfile. Chưa có detector chuyên biệt cho .NET và Go | 2, 10 |
 | 2 | Dependency | Bản nháp tách source dùng chung, artifact, điều kiện chờ và liên lạc. Chặn artifact chưa có cơ chế bàn giao | 3 |
 | 3 | Job độc lập | Đã liên kết nhóm với các deployment con và có bảng lịch sử job. Scheduler cấp job cho từng service | 4–5 |
-| 4 | Build song song | [BuildQueue](../../build-service/src/main/java/com/source2deploy/buildservice/infrastructure/persistence/BuildQueue.java#L117) cho phép nhiều worker claim job. Đã có giới hạn chung và theo nhóm. Dockerfile có thể nhận image đầu vào theo digest | 5–6 |
+| 4 | Build song song | [BuildQueue](../../build-service/src/main/java/com/source2deploy/buildservice/infrastructure/persistence/BuildQueue.java#L119-L127) cho phép nhiều worker claim job. Đã có giới hạn chung và theo nhóm. Dockerfile có thể nhận image đầu vào theo digest | 5–6 |
 | 5 | Shared library | Analyzer kiểm tra context và module Maven. [Build theo thay đổi](10-incremental-builds.md) so sánh đầu vào từng service và các image phụ thuộc | 2–3, 10 |
 | 6 | Dockerfile | [DockerRecipe](../../build-service/src/main/java/com/source2deploy/buildservice/infrastructure/runner/DockerRecipe.java#L16) cho phép context riêng với Dockerfile sẵn. Mẫu tự sinh còn yêu cầu context trùng root ứng dụng | 3, 5 |
-| 7 | Image version | [ContainerRunner](../../build-service/src/main/java/com/source2deploy/buildservice/infrastructure/runner/ContainerRunner.java#L54) dùng repository riêng cho từng service trong nhóm và tag kèm commit, job. Mỗi lần build lưu digest và phiên bản manifest | 5 |
+| 7 | Image version | [ContainerRunner](../../build-service/src/main/java/com/source2deploy/buildservice/infrastructure/runner/ContainerRunner.java#L44-L49) dùng repository riêng cho từng service trong nhóm và tag kèm commit, job. Mỗi lần build lưu digest và phiên bản manifest | 5 |
 | 8 | Registry | Có local và ECR. Cần kiểm tra quyền, lưu giữ image để rollback và đối chiếu digest. Harbor là lựa chọn adapter khi cần | 5, 8, 10 |
 | 9 | Triển khai theo nhóm | [Infrastructure](../../infrastructure-service/src/main/java/com/source2deploy/infrastructureservice/application/service/InfrastructureApplicationService.java#L35) tạo ARN mô phỏng. [Deploy](../../deploy-service/src/main/java/com/source2deploy/deployservice/application/service/DeployApplicationService.java#L65) ghi URL rồi kích hoạt release. Cần kiểm tra workload thực | 6, 8–9 |
 | 10 | Giao tiếp | Chưa cấp DNS nội bộ, network, cổng, TLS và ingress cho service của người dùng | 8 |
@@ -100,7 +100,7 @@ Số thứ tự bám theo mục 14 của tài liệu *Source2Deploy Microservice
 | 13 | Lỗi một phần | Đã xử lý chặn theo phụ thuộc, tổng hợp lỗi, retry, hủy và rollback trên sandbox | 6, 9 |
 | 14 | Giám sát | Đã có log theo nhóm, service và lần chạy, cùng số đếm trạng thái. Còn sức khỏe runtime | 6, 9 |
 | 15 | Monorepo và polyrepo | Nhóm có bản duyệt riêng cho một snapshot. Nhiều repository thuộc bước mở rộng | 1, 4, 10 |
-| 16 | An toàn khi build | Có kiểm tra archive, đường dẫn và workspace riêng. [Buildx đang tắt SBOM và provenance](../../build-service/src/main/java/com/source2deploy/buildservice/infrastructure/runner/ContainerRunner.java#L82). Cần cô lập worker, giới hạn tài nguyên và kiểm tra image | 5, 7–8 |
+| 16 | An toàn khi build | Có kiểm tra archive, đường dẫn và workspace riêng. [Buildx đang tắt SBOM và provenance](../../build-service/src/main/java/com/source2deploy/buildservice/infrastructure/runner/ContainerRunner.java#L98-L99). Cần cô lập worker, giới hạn tài nguyên và kiểm tra image | 5, 7–8 |
 
 ## 3. Luồng đề xuất
 
