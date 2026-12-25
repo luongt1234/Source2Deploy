@@ -2,23 +2,39 @@
 
 [Phân tích vấn đề và sơ đồ](README.md) · [Luồng một ứng dụng hiện tại](../deployment-flow.md) · Nhánh `feat/microservices-support` · Mốc `6e4b4f8`
 
-**Trạng thái** · Đã hoàn thành [bước 0](00-baseline.md), [bước 1](01-contracts.md), [bước 2](02-discovery.md), [bước 3](03-build-context.md), [bước 4](04-release-groups.md), [bước 5 cho fixture local](05-group-builds.md), [bước 6](06-group-results.md) và [bước 7 với 10/10 service](07-self-build-results.md). Đã hoàn thành [bước 8 trên sandbox Docker](08.4-sandbox-runtime.md). Đã triển khai [bước 9.1 cho lần phát hành đầu tiên](09.1-rollout.md). Đã triển khai [9.2 phục hồi bản ổn định trên sandbox](09.2-rollout-upgrades.md). Đã bổ sung [9.3 giám sát runtime](09.3-runtime-monitoring.md). Đã hoàn thành [9.4 hủy rollout và thử lại rollback](09.4-rollout-controls.md). Đã triển khai [build theo thay đổi](10-incremental-builds.md) trong [bước 10](#step-10). Đã có [sandbox Docker local](08.1-sandbox.md) để chuẩn bị workload, [migration PostgreSQL theo service](08.2-sandbox-databases.md) và [xác minh image trước phát hành](08.3-image-policy.md). Tên API, bảng và trạng thái của các bước sau là dự kiến. Bước 0–7 ưu tiên build thật cho monorepo. Bước 8–9 nghiệm thu runtime trên môi trường thử. Bước 10 mở rộng theo nhu cầu.
+**Trạng thái** · Đã hoàn thành các bước 0–7.1 trên môi trường local và 8–9.4 trên sandbox Docker. Bước 10 đã hoàn thành phần [build theo thay đổi](10-incremental-builds.md) cho nhóm chỉ build. Các mục 10.2–10.5 là những hướng mở rộng theo nhu cầu.
 
 **Cách làm mỗi bước** · Viết test tái hiện trước, chạy để thấy đúng nguyên nhân thất bại, triển khai phần nhỏ nhất, chạy lại test mới và hồi quy module. Khi thay contract, chạy cả bên gửi lẫn bên nhận. Ghi commit, lệnh, kết quả, số test bỏ qua và phần còn mô phỏng vào PR. Chỉ đánh dấu xong khi có bằng chứng cho tiêu chí đạt.
 
-| Thứ tự | Phần việc | Phụ thuộc | Kết quả kiểm tra được |
-| --- | --- | --- | --- |
-| [0](#step-0) | Chuẩn hóa bộ mẫu | — | Phân biệt lỗi Dockerfile, lỗi phân tích và lỗi điều phối |
-| [1](#step-1) | Contracts | 0 | Đọc được payload cũ và manifest mới |
-| [2](#step-2) | Phân loại | 1 | 10 service, 3 thư viện |
-| [3](#step-3) | Context và dependency | 2 | Kế hoạch cho từng service có thể kiểm chứng |
-| [4](#step-4) | API và lưu nhóm | 1, 3 | Xác nhận một lần, tạo đúng số deployment con |
-| [5](#step-5) | Scheduler và worker | 4 | Job độc lập, có giới hạn, trả digest đúng service |
-| [6](#step-6) | Tổng hợp, retry, hủy | 5 | Kết quả đến trễ hoặc trùng không làm sai trạng thái |
-| [7](#step-7) | Tích hợp monorepo | 0–6 | Có bằng chứng build thật và hồi quy toàn luồng |
-| [8](#step-8) | Hạ tầng, cấu hình và dữ liệu | 7 | Môi trường thử tách quyền theo service |
-| [9](#step-9) | Rollout, rollback và theo dõi | 8 | Kiểm tra sức khỏe và phục hồi được |
-| [10](#step-10) | Mở rộng | Sau mốc liên quan | Mỗi khả năng có bộ test riêng |
+## Tổng quan theo bước triển khai
+
+| Bước | Phần việc và tài liệu | Mốc liên quan | Trạng thái | Kết quả cần kiểm chứng |
+|---|---|---|---|---|
+| [0](#step-0) | [Bộ mẫu kiểm chứng monorepo](00-baseline.md) | — | Hoàn thành | Phân biệt lỗi nhận diện, sai context và lỗi Dockerfile |
+| [1](#step-1) | [Hợp đồng manifest và sự kiện nhóm](01-contracts.md) | 0 | Hoàn thành | Đọc được payload cũ và manifest mới |
+| [2](#step-2) | [Phân loại thành phần trong snapshot](02-discovery.md) | 1 | Hoàn thành | Nhận diện 10 service và 3 thư viện |
+| [3](#step-3) | [Build context và phụ thuộc](03-build-context.md) | 2 | Hoàn thành | Kiểm tra context, module nguồn và phụ thuộc của từng service |
+| [4](#step-4) | [Tạo nhóm và duyệt manifest](04-release-groups.md) | 1, 3 | Hoàn thành | Duyệt một lần, tạo một deployment con cho mỗi service đã chọn |
+| [5](#step-5) | [Lập lịch và build từng service](05-group-builds.md) | 4 | Hoàn thành trên mẫu local | Giới hạn số job chạy đồng thời và trả digest đúng service |
+| [6](#step-6) | [Tổng hợp kết quả, retry và hủy](06-group-results.md) | 5 | Hoàn thành | Bỏ qua kết quả trùng hoặc đến muộn |
+| [7](#step-7) | [Tích hợp từ API đến registry](07-pipeline-validation.md) · [Kết quả trên Source2Deploy](07-self-build-results.md) | 0–6 | Hoàn thành | Xác minh 10/10 digest và kiểm thử hồi quy toàn luồng |
+| [7.1](#step-7-1) | [Bảo vệ đầu vào và khôi phục worker](07.1-build-hardening.md) | 7 | Hoàn thành | Khôi phục job sau khi worker dừng, tránh ghi nhận kết quả trùng |
+| [8](#step-8) | **Hạ tầng, cấu hình và dữ liệu** | 7 | Hoàn thành trên sandbox | Tách tài nguyên và quyền theo service, project và môi trường |
+| [8.1](#step-8-1) | [Chuẩn bị workload trên Docker](08.1-sandbox.md) | 7 | Hoàn thành trên sandbox | Giữ service nội bộ trong mạng riêng và tránh cấp trùng tài nguyên |
+| [8.2](#step-8-2) | [Migration PostgreSQL theo service](08.2-sandbox-databases.md) | 8.1 | Hoàn thành trên sandbox | Chỉ áp dụng migration đã duyệt và chống chạy trùng |
+| [8.3](#step-8-3) | [Xác minh image trước khi cấp hạ tầng](08.3-image-policy.md) | 7.1, 8.1 | Hoàn thành trên sandbox | Chặn image không đạt kiểm tra digest, chữ ký hoặc kết quả quét |
+| [8.4](#step-8-4) | [Cluster Docker, Vault và kết nối runtime](08.4-sandbox-runtime.md) | 8.1–8.3 | Hoàn thành trên sandbox | Kiểm tra trên một Engine thật và mô phỏng hai node |
+| [9](#step-9) | **Rollout, rollback và giám sát runtime** | 8 | Hoàn thành trên sandbox | Kiểm tra sức khỏe và phục hồi khi phát hành lỗi |
+| [9.1](#step-9-1) | [Rollout lần đầu trên Docker](09.1-rollout.md) | 8 | Hoàn thành trên sandbox | Chờ readiness và thu hồi workload khi lỗi |
+| [9.2](#step-9-2) | [Nâng cấp và phục hồi bản ổn định](09.2-rollout-upgrades.md) | 9.1 | Hoàn thành trên sandbox | Chuyển ingress và đưa traffic về bản trước khi cần |
+| [9.3](#step-9-3) | [Giám sát runtime theo nhóm và service](09.3-runtime-monitoring.md) | 9.2 | Hoàn thành trên sandbox | Đọc log, số liệu, lịch sử digest và cảnh báo |
+| [9.4](#step-9-4) | [Hủy rollout và thử lại rollback](09.4-rollout-controls.md) | 9.1–9.3 | Hoàn thành trên sandbox | Hủy khi đang chuyển ingress và thử lại đúng revision lỗi |
+| [10](#step-10) | **Mở rộng sau nghiệm thu** | Theo từng mục | Hoàn thành một phần | Kiểm thử riêng từng tính năng |
+| [10.1](#step-10-1) | [Build theo thay đổi](10-incremental-builds.md) | 7 | Hoàn thành cho nhóm chỉ build | Chỉ build lại service bị ảnh hưởng, build toàn bộ khi thiếu bằng chứng |
+| [10.2](#step-10-2) | Nhận diện dự án .NET và Go | 3 | Dự kiến | Phân biệt ứng dụng, thư viện và test |
+| [10.3](#step-10-3) | Nhiều repository trong một nhóm | 7 | Dự kiến | Chốt từng commit và tránh trộn snapshot cũ khi một repository lỗi |
+| [10.4](#step-10-4) | Tích hợp Harbor | 7 | Khi cần | Xác minh quyền, digest và chính sách giữ image phục vụ rollback |
+| [10.5](#step-10-5) | Phát hành một phần | 9 | Dự kiến | Chỉ phát hành service độc lập đủ điều kiện và chặn các service phụ thuộc bị lỗi |
 
 <a id="step-0"></a>
 ## Bước 0 — Chốt bộ mẫu và kết quả ban đầu
@@ -178,13 +194,13 @@ Xem [phạm vi cách ly, giới hạn và lệnh chạy kiểm thử](07.1-build
 <a id="step-10"></a>
 ## Bước 10 — Mở rộng sau khi có mốc nghiệm thu
 
-| Việc tiếp theo | Điều kiện bắt đầu | Kiểm thử bắt buộc |
-| --- | --- | --- |
-| Detector .NET và Go | Sau bước 3 | Năm Web project, thư viện và test trong solution có hoặc không có Dockerfile. Phân biệt Go executable với package |
-| [Build theo thay đổi](10-incremental-builds.md) | Đã hoàn thành cho nhóm chỉ build | Sửa thư viện chung, lan truyền qua image phụ thuộc, dùng lại digest còn tồn tại. Thiếu bằng chứng hoặc có rollout thì build toàn bộ tập đã chọn |
-| Polyrepo | Sau bước 7 | `project-service` quản lý nguồn và quyền riêng. Chốt nhiều snapshot theo từng commit vào một manifest. Một repo lỗi không được trộn snapshot cũ |
-| Adapter Harbor nếu cần | Sau bước 7 | Xác thực, phân quyền, push và đọc lại digest, hết hạn token, giữ image phục vụ rollback |
-| Chính sách phát hành một phần | Sau bước 9 | Chỉ phát hành nhóm độc lập đủ điều kiện, chặn các service phụ thuộc bị lỗi, hiển thị `PARTIALLY_FAILED` và thử retry riêng |
+| Bước | Phần việc | Phạm vi hoặc điều kiện bắt đầu | Kiểm thử bắt buộc |
+|---|---|---|---|
+| <a id="step-10-1"></a>10.1 | [Build theo thay đổi](10-incremental-builds.md) | Sau bước 7, đã hoàn thành cho nhóm chỉ build | Sửa thư viện chung, lan truyền qua image phụ thuộc, dùng lại digest còn tồn tại. Thiếu bằng chứng hoặc có rollout thì build toàn bộ tập đã chọn |
+| <a id="step-10-2"></a>10.2 | Nhận diện dự án .NET và Go | Sau bước 3 | Năm Web project, thư viện và test trong solution có hoặc không có Dockerfile. Phân biệt Go executable với package |
+| <a id="step-10-3"></a>10.3 | Nhiều repository trong một nhóm | Sau bước 7 | `project-service` quản lý nguồn và quyền riêng. Chốt nhiều snapshot theo từng commit vào một manifest. Một repo lỗi không được trộn snapshot cũ |
+| <a id="step-10-4"></a>10.4 | Tích hợp Harbor | Sau bước 7, khi cần | Xác thực, phân quyền, push và đọc lại digest, hết hạn token, giữ image phục vụ rollback |
+| <a id="step-10-5"></a>10.5 | Phát hành một phần | Sau bước 9 | Chỉ phát hành nhóm độc lập đủ điều kiện, chặn các service phụ thuộc bị lỗi, hiển thị `PARTIALLY_FAILED` và thử retry riêng |
 
 ## Lệnh kiểm thử từ gốc repository
 

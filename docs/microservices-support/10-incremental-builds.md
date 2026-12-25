@@ -1,6 +1,6 @@
-# Bước 10 — Build theo thay đổi cho release group
+# Bước 10.1 — Build theo thay đổi cho release group
 
-[Bước 10](implementation-plan.md#step-10) · [Duyệt nhóm](04-release-groups.md) · [Scheduler và worker](05-group-builds.md) · [Xác minh image](08.3-image-policy.md)
+[Bước 10.1](implementation-plan.md#step-10-1) · [Duyệt nhóm](04-release-groups.md) · [Scheduler và worker](05-group-builds.md) · [Xác minh image](08.3-image-policy.md)
 
 Khi duyệt một nhóm **chỉ build**, truyền `reuseFromGroupId` để so sánh với một nhóm đã build thành công. Service có đầu vào giữ nguyên và digest còn tồn tại có thể dùng lại image. Mỗi service vẫn có deployment con để theo dõi kết quả. Bỏ trường này để yêu cầu build mới cho toàn bộ nhóm.
 

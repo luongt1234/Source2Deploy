@@ -1,33 +1,40 @@
 # Triển khai nhiều service từ một repository
 
-**Trạng thái** · Đã hoàn thành bước 0–9 trên môi trường thử và phần build theo thay đổi ở bước 10. Phân tích ban đầu dựa trên commit `6e4b4f8` ngày 22/12/2026. Xem [kế hoạch triển khai và kiểm thử](implementation-plan.md) và [luồng đang chạy](../deployment-flow.md).
+**Trạng thái** · Đã hoàn thành các bước 0–7.1 trên môi trường local và 8–9.4 trên sandbox Docker. Bước 10 đã hoàn thành phần [build theo thay đổi](10-incremental-builds.md) cho nhóm chỉ build. Phân tích ban đầu dựa trên commit `6e4b4f8` ngày 22/12/2026. Xem [kế hoạch triển khai và kiểm thử](implementation-plan.md) và [luồng đang chạy](../deployment-flow.md).
 
 Source2Deploy có hai luồng. `/api/v1/deployments` chạy pipeline của một ứng dụng. `/api/v1/release-groups` lấy một snapshot, phân tích nhiều ứng dụng và dừng để người dùng chọn service. Sau khi duyệt, mỗi service đã chọn có một deployment con. Khi bật cho fixture đã kiểm soát, scheduler phát job theo giới hạn và lưu digest của từng service.
 
 **Mục tiêu đầu tiên** là dùng chính Source2Deploy làm đầu vào. Từ một snapshot, hệ thống phải phân biệt 10 service với 3 thư viện, cho phép chọn tập con, build từng service và đối chiếu từng digest với registry. Một nhóm chỉ được chuyển sang triển khai khi đạt chính sách phát hành. Việc xác nhận ứng dụng hoạt động trên môi trường đích có tiêu chí riêng.
 
-## Tài liệu theo bước triển khai
+## Tổng quan theo bước triển khai
 
-| Bước trong kế hoạch | Tài liệu |
-|---|---|
-| [0](implementation-plan.md#step-0) | [Bộ mẫu kiểm chứng monorepo](00-baseline.md) |
-| [1](implementation-plan.md#step-1) | [Hợp đồng manifest và sự kiện nhóm](01-contracts.md) |
-| [2](implementation-plan.md#step-2) | [Nhận diện thành phần trong snapshot](02-discovery.md) |
-| [3](implementation-plan.md#step-3) | [Chọn build context và kiểm tra phụ thuộc](03-build-context.md) |
-| [4](implementation-plan.md#step-4) | [Tạo nhóm và duyệt manifest](04-release-groups.md) |
-| [5](implementation-plan.md#step-5) | [Lập lịch và build các service trong nhóm](05-group-builds.md) |
-| [6](implementation-plan.md#step-6) | [Kết quả build theo nhóm](06-group-results.md) |
-| [7](implementation-plan.md#step-7) | [Kiểm tra từ API đến container](07-pipeline-validation.md) · [Kết quả build Source2Deploy ngày 23/12/2026](07-self-build-results.md) |
-| [7.1](implementation-plan.md#step-7-1) | [Bảo vệ đầu vào và khôi phục worker](07.1-build-hardening.md) |
-| [8.1](implementation-plan.md#step-8-1) | [Chuẩn bị workload trên Docker local](08.1-sandbox.md) |
-| [8.2](implementation-plan.md#step-8-2) | [Migration PostgreSQL cho từng service](08.2-sandbox-databases.md) |
-| [8.3](implementation-plan.md#step-8-3) | [Xác minh image trước khi cấp hạ tầng](08.3-image-policy.md) |
-| [8.4](implementation-plan.md#step-8-4) | [Cluster Docker, Vault và kết nối runtime](08.4-sandbox-runtime.md) |
-| [9.1](implementation-plan.md#step-9-1) | [Rollout lần đầu trên Docker](09.1-rollout.md) |
-| [9.2](implementation-plan.md#step-9-2) | [Nâng cấp và phục hồi bản ổn định](09.2-rollout-upgrades.md) |
-| [9.3](implementation-plan.md#step-9-3) | [Giám sát runtime theo nhóm và service](09.3-runtime-monitoring.md) |
-| [9.4](implementation-plan.md#step-9-4) | [Hủy rollout và thử lại rollback](09.4-rollout-controls.md) |
-| [10](implementation-plan.md#step-10) | [Build theo thay đổi cho release group](10-incremental-builds.md) |
+| Bước | Phần việc và tài liệu | Mốc liên quan | Trạng thái | Kết quả cần kiểm chứng |
+|---|---|---|---|---|
+| [0](implementation-plan.md#step-0) | [Bộ mẫu kiểm chứng monorepo](00-baseline.md) | — | Hoàn thành | Phân biệt lỗi nhận diện, sai context và lỗi Dockerfile |
+| [1](implementation-plan.md#step-1) | [Hợp đồng manifest và sự kiện nhóm](01-contracts.md) | 0 | Hoàn thành | Đọc được payload cũ và manifest mới |
+| [2](implementation-plan.md#step-2) | [Phân loại thành phần trong snapshot](02-discovery.md) | 1 | Hoàn thành | Nhận diện 10 service và 3 thư viện |
+| [3](implementation-plan.md#step-3) | [Build context và phụ thuộc](03-build-context.md) | 2 | Hoàn thành | Kiểm tra context, module nguồn và phụ thuộc của từng service |
+| [4](implementation-plan.md#step-4) | [Tạo nhóm và duyệt manifest](04-release-groups.md) | 1, 3 | Hoàn thành | Duyệt một lần, tạo một deployment con cho mỗi service đã chọn |
+| [5](implementation-plan.md#step-5) | [Lập lịch và build từng service](05-group-builds.md) | 4 | Hoàn thành trên mẫu local | Giới hạn số job chạy đồng thời và trả digest đúng service |
+| [6](implementation-plan.md#step-6) | [Tổng hợp kết quả, retry và hủy](06-group-results.md) | 5 | Hoàn thành | Bỏ qua kết quả trùng hoặc đến muộn |
+| [7](implementation-plan.md#step-7) | [Tích hợp từ API đến registry](07-pipeline-validation.md) · [Kết quả trên Source2Deploy](07-self-build-results.md) | 0–6 | Hoàn thành | Xác minh 10/10 digest và kiểm thử hồi quy toàn luồng |
+| [7.1](implementation-plan.md#step-7-1) | [Bảo vệ đầu vào và khôi phục worker](07.1-build-hardening.md) | 7 | Hoàn thành | Khôi phục job sau khi worker dừng, tránh ghi nhận kết quả trùng |
+| [8](implementation-plan.md#step-8) | **Hạ tầng, cấu hình và dữ liệu** | 7 | Hoàn thành trên sandbox | Tách tài nguyên và quyền theo service, project và môi trường |
+| [8.1](implementation-plan.md#step-8-1) | [Chuẩn bị workload trên Docker](08.1-sandbox.md) | 7 | Hoàn thành trên sandbox | Giữ service nội bộ trong mạng riêng và tránh cấp trùng tài nguyên |
+| [8.2](implementation-plan.md#step-8-2) | [Migration PostgreSQL theo service](08.2-sandbox-databases.md) | 8.1 | Hoàn thành trên sandbox | Chỉ áp dụng migration đã duyệt và chống chạy trùng |
+| [8.3](implementation-plan.md#step-8-3) | [Xác minh image trước khi cấp hạ tầng](08.3-image-policy.md) | 7.1, 8.1 | Hoàn thành trên sandbox | Chặn image không đạt kiểm tra digest, chữ ký hoặc kết quả quét |
+| [8.4](implementation-plan.md#step-8-4) | [Cluster Docker, Vault và kết nối runtime](08.4-sandbox-runtime.md) | 8.1–8.3 | Hoàn thành trên sandbox | Kiểm tra trên một Engine thật và mô phỏng hai node |
+| [9](implementation-plan.md#step-9) | **Rollout, rollback và giám sát runtime** | 8 | Hoàn thành trên sandbox | Kiểm tra sức khỏe và phục hồi khi phát hành lỗi |
+| [9.1](implementation-plan.md#step-9-1) | [Rollout lần đầu trên Docker](09.1-rollout.md) | 8 | Hoàn thành trên sandbox | Chờ readiness và thu hồi workload khi lỗi |
+| [9.2](implementation-plan.md#step-9-2) | [Nâng cấp và phục hồi bản ổn định](09.2-rollout-upgrades.md) | 9.1 | Hoàn thành trên sandbox | Chuyển ingress và đưa traffic về bản trước khi cần |
+| [9.3](implementation-plan.md#step-9-3) | [Giám sát runtime theo nhóm và service](09.3-runtime-monitoring.md) | 9.2 | Hoàn thành trên sandbox | Đọc log, số liệu, lịch sử digest và cảnh báo |
+| [9.4](implementation-plan.md#step-9-4) | [Hủy rollout và thử lại rollback](09.4-rollout-controls.md) | 9.1–9.3 | Hoàn thành trên sandbox | Hủy khi đang chuyển ingress và thử lại đúng revision lỗi |
+| [10](implementation-plan.md#step-10) | **Mở rộng sau nghiệm thu** | Theo từng mục | Hoàn thành một phần | Kiểm thử riêng từng tính năng |
+| [10.1](implementation-plan.md#step-10-1) | [Build theo thay đổi](10-incremental-builds.md) | 7 | Hoàn thành cho nhóm chỉ build | Chỉ build lại service bị ảnh hưởng, build toàn bộ khi thiếu bằng chứng |
+| [10.2](implementation-plan.md#step-10-2) | Nhận diện dự án .NET và Go | 3 | Dự kiến | Phân biệt ứng dụng, thư viện và test |
+| [10.3](implementation-plan.md#step-10-3) | Nhiều repository trong một nhóm | 7 | Dự kiến | Chốt từng commit và tránh trộn snapshot cũ khi một repository lỗi |
+| [10.4](implementation-plan.md#step-10-4) | Tích hợp Harbor | 7 | Khi cần | Xác minh quyền, digest và chính sách giữ image phục vụ rollback |
+| [10.5](implementation-plan.md#step-10-5) | Phát hành một phần | 9 | Dự kiến | Chỉ phát hành service độc lập đủ điều kiện và chặn các service phụ thuộc bị lỗi |
 
 ## 1. Kết quả phân tích monorepo
 
