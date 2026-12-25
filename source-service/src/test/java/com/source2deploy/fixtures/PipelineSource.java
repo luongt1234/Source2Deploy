@@ -50,6 +50,26 @@ public class PipelineSource {
                         Files.deleteIfExists(archive);
                     }
                 }
+                if ("incremental".equals(branch)) {
+                    if (!"a".repeat(40).equals(hash) && !"b".repeat(40).equals(hash))
+                        throw new IllegalArgumentException("Expected fixture commit");
+                    Files.writeString(Files.createDirectories(dir.resolve("suite/shared")).resolve("value.txt"),hash);
+                    var compose = new StringBuilder("services:\n");
+                    for (int i=1; i<=4; i++) {
+                        String name = "app-"+i;
+                        boolean shared = i<=2;
+                        String root = shared ? "suite" : name;
+                        var app = Files.createDirectories(dir.resolve(shared ? "suite/"+name : name));
+                        Files.writeString(app.resolve("Dockerfile"),"FROM python:3.12-alpine\n"
+                                + (shared ? "COPY shared/value.txt /value.txt\n" : "")
+                                + (i==3 ? "ARG S2D_IMAGE_BASE\nLABEL base=$S2D_IMAGE_BASE\n" : "")
+                                + "LABEL app="+name+"\nEXPOSE 8080\nCMD [\"python\",\"-m\",\"http.server\",\"8080\"]\n");
+                        compose.append("  ").append(name).append(":\n    build: {context: ").append(root)
+                                .append(", dockerfile: ").append(shared ? name+"/" : "").append("Dockerfile}\n");
+                    }
+                    Files.writeString(dir.resolve("compose.yml"),compose);
+                    return hash;
+                }
                 if ("release-group".equals(branch)) {
                     Files.writeString(dir.resolve("common.txt"), "shared by each build " + System.getenv().getOrDefault("S2D_FIXTURE_RUN", ""));
                     Files.writeString(dir.resolve(".env"), "PASSWORD=s2d-private-canary");

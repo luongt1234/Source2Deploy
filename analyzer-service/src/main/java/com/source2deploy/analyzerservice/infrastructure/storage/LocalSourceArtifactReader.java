@@ -64,8 +64,8 @@ public class LocalSourceArtifactReader implements SourceArtifactReaderPort {
                 || realCandidate.getFileName().toString().endsWith(".tgz")) {
             Path tempDir = createTempWorkspace();
             try (InputStream in = Files.newInputStream(realCandidate)) {
-                extractor.extractVerified(in, tempDir, snapshotRef.archiveChecksum(), snapshotRef.sizeBytes());
-                return new TempWorkspace(tempDir);
+                var entries = extractor.extractVerified(in, tempDir, snapshotRef.archiveChecksum(), snapshotRef.sizeBytes());
+                return new TempWorkspace(tempDir,entries);
             } catch (RuntimeException ex) {
                 deleteQuietly(tempDir);
                 throw ex;
@@ -128,17 +128,7 @@ public class LocalSourceArtifactReader implements SourceArtifactReaderPort {
         }
     }
 
-    static final class TempWorkspace implements ArtifactWorkspace {
-        private final Path root;
-
-        TempWorkspace(Path root) {
-            this.root = root;
-        }
-
-        @Override
-        public Path root() {
-            return root;
-        }
+    record TempWorkspace(Path root, java.util.Map<String,String> verifiedEntries) implements ArtifactWorkspace {
 
         @Override
         public void close() {

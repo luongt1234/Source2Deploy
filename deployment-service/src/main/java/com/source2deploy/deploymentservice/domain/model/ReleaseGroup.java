@@ -47,10 +47,19 @@ public record ReleaseGroup(UUID id, UUID coordinatorId, Status status, UUID stag
         return children.stream().filter(c -> "FAILED".equals(c.status()) || "BLOCKED".equals(c.status()))
                 .map(Child::serviceKey).sorted().toList();
     }
+    public record Reuse(UUID fromGroupId, Reason reason, List<String> rebuild, Map<String,UUID> reusedJobs) {
+        public enum Reason { COMPARED, ROLLOUT, UNTRUSTED, BASELINE_UNAVAILABLE, INPUTS_UNKNOWN, REGISTRY_UNVERIFIED }
+        public Reuse {
+            rebuild = List.copyOf(rebuild);
+            reusedJobs = Map.copyOf(reusedJobs);
+        }
+    }
+
     public record Details(UUID id, UUID projectId, String environment, Status status, String errorCode,
                           Instant snapshotExpiresAt, ManifestProposedEvent proposal, ApprovedRelease approval,
                           List<Child> children, @JsonInclude(JsonInclude.Include.NON_NULL) GroupRolloutEvent rollout,
-                          @JsonInclude(JsonInclude.Include.NON_EMPTY) List<Control> rolloutControls) {
+                          @JsonInclude(JsonInclude.Include.NON_EMPTY) List<Control> rolloutControls,
+                          @JsonInclude(JsonInclude.Include.NON_NULL) Reuse reuse) {
         public Details {
             if (approval != null) {
                 var ready = children.stream().filter(c -> "BUILD_SUCCEEDED".equals(c.status()))

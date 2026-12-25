@@ -168,11 +168,38 @@ public class ReleaseStore {
                 .stream().map(value -> decode(value, ApprovedRelease.class)).findFirst().orElse(null);
     }
 
-    public void approve(ReleaseGroup g, ApprovedRelease approval) {
+    public Optional<ReleaseGroup> baseline(UUID id, ReleaseGroup target) {
+        // Check scope before reading any manifests or images. Completed build groups are immutable.
+        if (db.queryForList("""
+                select 1 from release_groups g join deployments d on d.id=g.coordinator_id
+                where g.id=? and g.status='BUILD_SUCCEEDED' and d.project_id=? and d.environment=?
+                    and d.created_by=? and d.repository_url=? and d.branch=?
+                """,Integer.class,id,target.projectId(),target.environment(),target.owner(),
+                target.repositoryUrl(),target.branch()).isEmpty()) return Optional.empty();
+        return find("g.id=?",id,false);
+    }
+
+    public boolean matchesOrigin(ReleaseGroup group, Child child, UUID job) {
+        return !db.queryForList("""
+                select 1 from release_build_attempts a join deployments d on d.id=a.deployment_id
+                where a.job_id=? and a.status='BUILD_SUCCEEDED' and d.build_job_id=a.job_id
+                  and d.status='BUILD_SUCCEEDED' and d.project_id=? and d.service_key=? and d.created_by=?
+                  and d.repository_url=? and d.branch=? and d.environment=?
+                  and a.image_repository=? and a.image_digest=?
+                """,Integer.class,job,group.projectId(),child.serviceKey(),group.owner(),group.repositoryUrl(),
+                group.branch(),group.environment(),child.imageRepository(),child.imageDigest()).isEmpty();
+    }
+
+    public Reuse reuse(UUID id) {
+        return db.queryForList("select reuse_json from release_approvals where release_group_id=? and reuse_json is not null",
+                String.class,id).stream().map(value -> decode(value,Reuse.class)).findFirst().orElse(null);
+    }
+
+    public Status approve(ReleaseGroup g, ApprovedRelease approval, Reuse reuse) {
         db.update("""
-                insert into release_approvals(release_group_id,manifest_version,approved_json,approved_by)
-                values (?,?,?,?)
-                """, g.id(), g.manifestVersion(), encode(approval), g.owner());
+                insert into release_approvals(release_group_id,manifest_version,approved_json,approved_by,reuse_json)
+                values (?,?,?,?,?)
+                """, g.id(), g.manifestVersion(), encode(approval), g.owner(), reuse==null ? null : encode(reuse));
         for (var service : approval.manifest().services()) {
             if (!approval.selectedServices().contains(service.serviceKey())) continue;
             var plan = service.buildPlan();
@@ -186,7 +213,24 @@ public class ReleaseStore {
                     """, UUID.randomUUID(), service.serviceKey(), g.manifestVersion(), encode(plan),
                     plan.dockerfilePath(), plan.targetPort(), g.coordinatorId());
         }
-        transition(g, Status.APPROVED, null);
+        if (reuse!=null) {
+            for (var job : reuse.reusedJobs().entrySet()) {
+                int updated = db.update("""
+                        update deployments d set status='BUILD_SUCCEEDED',image_repository=a.image_repository,
+                            image_tag=a.image_tag,image_digest=a.image_digest,completed_at=now(),updated_at=now()
+                        from release_build_attempts a join deployments src on src.id=a.deployment_id
+                        where a.job_id=? and a.status='BUILD_SUCCEEDED' and src.build_job_id=a.job_id
+                          and d.release_group_id=? and d.service_key=? and d.status='PENDING'
+                          and src.project_id=d.project_id and src.service_key=d.service_key
+                          and src.created_by=d.created_by and src.repository_url=d.repository_url
+                          and src.environment=d.environment and src.branch=d.branch
+                        """,job.getValue(),g.id(),job.getKey());
+                if (updated!=1) throw new IllegalStateException("Build origin changed during approval");
+            }
+        }
+        Status status = reuse!=null && reuse.rebuild().isEmpty() ? Status.BUILD_SUCCEEDED : Status.APPROVED;
+        transition(g, status, null);
+        return status;
     }
 
     public GroupRolloutEvent rollout(UUID id) {

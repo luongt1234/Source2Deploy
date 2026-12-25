@@ -1,0 +1,23 @@
+# Maven reads every reactor POM, but only compiles this service and its dependencies.
+**
+!pom.xml
+!**/pom.xml
+!gateway-service/src
+!shared/resource-security/src
+
+.git
+**/target
+**/.idea
+**/.vscode
+**/.env
+**/.env.*
+**/*.pem
+**/*.key
+**/*.jks
+**/*.p12
+**/*.keystore
+**/*.log
+**/node_modules
+**/__pycache__
+auth-secrets
+gateway-secrets

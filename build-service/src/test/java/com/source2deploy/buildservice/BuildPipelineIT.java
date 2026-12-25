@@ -118,6 +118,7 @@ class BuildPipelineIT extends PipelineEnvironment {
         }
         try {
             ProcessBuilder worker = null;
+            ProcessBuilder coordinator = null;
             for (String service :
                     List.of(
                             "deployment",
@@ -172,6 +173,7 @@ class BuildPipelineIT extends PipelineEnvironment {
                 env.put("DEPLOYMENT_OUTBOX_POLL_MS", "200");
                 env.put("SOURCE_OUTBOX_POLL_MS", "200");
                 if (RECOVERY && service.equals("deployment")) {
+                    coordinator = proc;
                     worker = new ProcessBuilder("java", "-XX:ActiveProcessorCount=2", "-Xmx256m",
                             "-Djava.io.tmpdir=" + tmp.toAbsolutePath(), "-jar", "target/build-service-1.0.0-SNAPSHOT.jar")
                             .redirectErrorStream(true).redirectOutput(logs.resolve("worker.log").toFile());
@@ -207,7 +209,9 @@ class BuildPipelineIT extends PipelineEnvironment {
             if (RECOVERY) {
                 db.update("insert into it_deployment.release_project_grants values (?, 'dev', 'fixture', ?)",
                         GROUP_PROJECT, "https://github.com/example/fixture.git");
-                if (PUBLICATION) {
+                if (INCREMENTAL) {
+                    groups.incremental(client,host,Objects.requireNonNull(coordinator),Objects.requireNonNull(worker),processes);
+                } else if (PUBLICATION) {
                     var group = groups.approveGroup(client, host, List.of("app-6"), Map.of());
                     new PublicationRecovery(db, tmp, Objects.requireNonNull(worker), processes).exercise(group.id());
                 } else groups.recovery(client, host, Objects.requireNonNull(worker), processes);

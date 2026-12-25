@@ -1,6 +1,6 @@
 # Bước 5 — Lập lịch và build các service trong nhóm
 
-Sau khi [duyệt manifest](release-groups.md), mỗi service đã chọn có một deployment con. Trong chế độ thử local, scheduler cấp job cho từng deployment con, worker tạo image và registry xác nhận digest. Nhóm dừng tại `BUILD_SUCCEEDED`, `BUILD_FAILED` hoặc `CANCELLED`. Mặc định chỉ build. Xem [điều kiện gửi yêu cầu hạ tầng chung](group-results.md).
+Sau khi [duyệt manifest](release-groups.md), mỗi service đã chọn có một deployment con. Trong chế độ thử local, scheduler cấp job cho từng deployment con đang chờ, worker tạo image và registry xác nhận digest. Nhóm dừng tại `BUILD_SUCCEEDED`, `BUILD_FAILED` hoặc `CANCELLED`. Mặc định chỉ build. Có thể chọn [mốc so sánh](incremental-builds.md) khi duyệt để dùng lại image không đổi. Xem [điều kiện gửi yêu cầu hạ tầng chung](group-results.md).
 
 ## Bật trên fixture đã kiểm soát
 

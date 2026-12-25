@@ -1,5 +1,6 @@
 package com.source2deploy.analyzerservice.application.service;
 
+import com.source2deploy.analyzerservice.application.port.output.SourceArtifactReaderPort.ArtifactWorkspace;
 import com.source2deploy.analyzerservice.domain.detector.ProjectAnalysisEngine;
 import com.source2deploy.analyzerservice.domain.model.PlanningException;
 import com.source2deploy.analyzerservice.domain.model.RepositoryComponent;
@@ -18,6 +19,11 @@ import java.util.Map;
 public final class ManifestPlanner {
     public ManifestProposedEvent propose(ManifestAnalysisRequestedEvent request, long version,
                                          ProjectAnalysisEngine.Discovery discovery) {
+        return propose(request, version, discovery, null);
+    }
+
+    public ManifestProposedEvent propose(ManifestAnalysisRequestedEvent request, long version,
+                                         ProjectAnalysisEngine.Discovery discovery, ArtifactWorkspace workspace) {
         var services = new ArrayList<ServiceDefinition>();
         var findings = new ArrayList<Finding>();
         for (var component : discovery.components()) {
@@ -47,6 +53,7 @@ public final class ManifestPlanner {
         }
         if (services.isEmpty()) throw new PlanningException("UNSUPPORTED_STACK", "No deployable services");
         var draft = new DeploymentManifest(DeploymentManifest.CURRENT_SCHEMA_VERSION, version, request.source(), services);
-        return new ManifestProposedEvent(request.analysis(), draft, findings, Instant.now());
+        return new ManifestProposedEvent(request.analysis(), draft, findings, Instant.now(),
+                workspace == null ? Map.of() : BuildInputs.fingerprints(workspace.root(),workspace.verifiedEntries(),services));
     }
 }

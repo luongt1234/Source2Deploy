@@ -86,6 +86,7 @@ Khi nhóm ở `AWAITING_APPROVAL`, đọc `data.proposal.draft.manifestVersion`,
 ```
 
 - [ReleasePolicy](../../deployment-service/src/main/java/com/source2deploy/deploymentservice/domain/model/ReleasePolicy.java) cho phép chỉnh `visibility`, `readiness`, `readyAfter` và `imageInputs` của service được chọn. Đường dẫn, lệnh build và source được cố định theo kết quả phân tích. Muốn đổi chúng cần tạo nhóm mới. Chưa có API cấp secret.
+- Có thể thêm `reuseFromGroupId` vào lệnh duyệt để [build theo thay đổi](incremental-builds.md). Khi đủ bằng chứng cho tất cả service và không có thay đổi, biên nhận 202 có `data.status=BUILD_SUCCEEDED`. Xem `data.reuse` qua GET để biết những job đã dùng lại.
 - Lựa chọn phải có ít nhất một service, không trùng, đủ dependency bắt buộc sau chỉnh sửa và không có chu trình. Đường dẫn phải chuẩn hóa trong snapshot. Yêu cầu không hợp lệ trả 400, thiếu quyền trả 403, sai phiên bản, sai trạng thái hoặc snapshot hết hạn trả 409.
 - Hạn retry trùng `expiresAt` của source, mặc định 24 giờ từ khi lưu archive, cấu hình qua `SOURCE_ARTIFACT_TTL_HOURS`. Triển khai phiên bản source có trường này trước khi bật nhóm. Snapshot thiếu hạn dùng hoặc hết hạn khi nhận kết quả sẽ làm nhóm thất bại. Duyệt và retry kiểm tra lại hạn.
 - Hủy và retry dùng POST không có body. Retry build chỉ áp dụng cho nhóm `BUILD_FAILED` hoặc `FAILED` có bản duyệt và service đã chọn bị lỗi, chưa có digest. Job cũ được giữ trong `release_build_attempts`. Trường hợp đang build, nhóm dừng ở `CANCEL_REQUESTED` để chờ worker phản hồi hoặc hết hạn.

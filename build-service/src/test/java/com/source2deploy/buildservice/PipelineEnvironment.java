@@ -33,7 +33,8 @@ import java.util.UUID;
 abstract class PipelineEnvironment {
     static final UUID GROUP_PROJECT = UUID.randomUUID();
     static final boolean PUBLICATION = Boolean.getBoolean("s2d.publication");
-    static final boolean RECOVERY = PUBLICATION || Boolean.getBoolean("s2d.recovery");
+    static final boolean INCREMENTAL = Boolean.getBoolean("s2d.incremental");
+    static final boolean RECOVERY = INCREMENTAL || PUBLICATION || Boolean.getBoolean("s2d.recovery");
     static final boolean SELF = Boolean.getBoolean("s2d.self");
     static final String COMMIT = SELF ? "b13809d0c855216deb7d34d954a85f6a79651d1c" : "a".repeat(40);
     static final String PIN = GROUP_PROJECT + "@" + COMMIT;

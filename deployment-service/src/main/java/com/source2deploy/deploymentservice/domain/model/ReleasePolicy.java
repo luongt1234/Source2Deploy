@@ -31,7 +31,8 @@ public final class ReleasePolicy {
 
     public record Approve(long manifestVersion, List<String> selectedServices, Map<String, Changes> overrides,
                           ApprovedRelease.FailurePolicy failurePolicy, int maxParallelBuilds,
-                          @JsonInclude(JsonInclude.Include.NON_DEFAULT) boolean rollout) {
+                          @JsonInclude(JsonInclude.Include.NON_DEFAULT) boolean rollout,
+                          @JsonInclude(JsonInclude.Include.NON_NULL) UUID reuseFromGroupId) {
         public Approve {
             if (manifestVersion < 1 || selectedServices == null || selectedServices.stream().anyMatch(java.util.Objects::isNull)
                     || maxParallelBuilds < 1 || failurePolicy == null)

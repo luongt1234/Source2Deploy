@@ -149,14 +149,21 @@ record ReleaseGroupScenarios(JdbcTemplate db, KafkaTemplate<String, Object> kafk
 
     Group approveGroup(HttpClient client, String host, List<String> selected,
                                Map<String, ?> overrides) throws Exception {
+        return approveGroup(client,host,selected,overrides,"group-"+selected.getFirst(),null,null);
+    }
+
+    private Group approveGroup(HttpClient client, String host, List<String> selected, Map<String,?> overrides,
+                               String key, String commit, UUID baseline) throws Exception {
         int count = selected.size();
-        String key = "group-" + selected.getFirst();
         UUID project = GROUP_PROJECT;
         String repo = "https://github.com/example/fixture.git";
         String url = host + "/api/v1/release-groups";
         var json = new com.fasterxml.jackson.databind.ObjectMapper();
-        var create = json.writeValueAsString(Map.of("projectId", project, "branch", SELF ? "self-build" : "release-group",
+        var source = new HashMap<String,Object>(Map.of("projectId", project,
+                "branch", commit!=null ? "incremental" : SELF ? "self-build" : "release-group",
                 "repositoryUrl", repo, "environment", "dev"));
+        if (commit!=null) source.put("commitHash",commit);
+        var create = json.writeValueAsString(source);
         var request = groupRequest(url, "create-" + key, create);
         var response = client.send(request, HttpResponse.BodyHandlers.ofString());
         assertEquals(202, response.statusCode(), response.body());
@@ -173,12 +180,14 @@ record ReleaseGroupScenarios(JdbcTemplate db, KafkaTemplate<String, Object> kafk
                 .header("X-S2D-Gateway-Key", "e".repeat(64)).header("X-S2D-User-Subject", "fixture").build();
         var draft = json.readTree(client.send(get, HttpResponse.BodyHandlers.ofString()).body()).required("data");
         assertEquals("AWAITING_APPROVAL", draft.path("status").asText(), draft.toString());
-        assertEquals(10, draft.at("/proposal/draft/services").size());
+        assertEquals(commit==null ? 10 : 4, draft.at("/proposal/draft/services").size());
         assertEquals(0, draft.path("children").size());
         assertEquals(0, db.queryForObject("select count(*) from build_jobs where deployment_id=?", Integer.class, coordinator));
         assertEquals(1, db.queryForObject("select count(*) from it_source.sources where deployment_id=?", Integer.class, coordinator));
-        String approval = json.writeValueAsString(Map.of("manifestVersion", 1, "selectedServices", selected,
+        var body = new HashMap<String,Object>(Map.of("manifestVersion", 1, "selectedServices", selected,
                 "overrides", overrides, "failurePolicy", "ALL_OR_NOTHING", "maxParallelBuilds", 2));
+        if (baseline!=null) body.put("reuseFromGroupId",baseline);
+        String approval = json.writeValueAsString(body);
         var approve = groupRequest(url + "/" + group + "/approve", "approve-" + key, approval);
         var accepted = client.send(approve, HttpResponse.BodyHandlers.ofString());
         assertEquals(202, accepted.statusCode(), accepted.body());
@@ -190,6 +199,57 @@ record ReleaseGroupScenarios(JdbcTemplate db, KafkaTemplate<String, Object> kafk
                 where d.release_group_id=? and d.service_key is not null and s.deployment_id=?
                 """, Integer.class, group, coordinator));
         return new Group(group, url + "/" + group, get, draft);
+    }
+
+    void incremental(HttpClient client, String host, ProcessBuilder coordinator, ProcessBuilder worker,
+                     List<Process> processes) throws Exception {
+        processes.add(worker.start());
+        var services = List.of("app-1","app-2","app-3","app-4");
+        var overrides = Map.of("app-3",Map.of("imageInputs",Map.of("S2D_IMAGE_BASE","app-1")));
+        var original = approveGroup(client,host,services,overrides,"base",COMMIT,null);
+        expectGroup(original.id(),"BUILD_SUCCEEDED");
+        assertEquals(4,buildCount(original.id()));
+        // Exercise two pinned commits without widening the production trust policy.
+        var next = "b".repeat(40);
+        for (var process : List.of(processes.getFirst(),processes.getLast())) {
+            process.destroy();
+            assertTrue(process.waitFor(25,TimeUnit.SECONDS));
+        }
+        for (var builder : List.of(coordinator,worker)) {
+            builder.environment().put("RELEASE_BUILD_TRUSTED_SOURCE",GROUP_PROJECT+"@"+next);
+            builder.redirectOutput(ProcessBuilder.Redirect.appendTo(builder.redirectOutput().file()));
+            processes.add(builder.start());
+        }
+        await().atMost(Duration.ofSeconds(90)).ignoreExceptions().until(() ->
+                client.send(HttpRequest.newBuilder(URI.create(host+"/actuator/health")).build(),
+                        HttpResponse.BodyHandlers.discarding()).statusCode()==200);
+        var changed = approveGroup(client,host,services,overrides,"changed",next,original.id());
+        expectGroup(changed.id(),"BUILD_SUCCEEDED");
+        assertEquals(3,buildCount(changed.id()));
+        for (var key : services) {
+            var before = child(original.id(),key);
+            var after = child(changed.id(),key);
+            if ("app-4".equals(key)) {
+                assertNull(after.get("build_job_id"));
+                assertEquals(before.get("image_digest"),after.get("image_digest"));
+            } else {
+                assertNotNull(after.get("build_job_id"));
+                assertNotEquals(before.get("image_digest"),after.get("image_digest"));
+            }
+        }
+        var unchanged = approveGroup(client,host,services,overrides,"same",next,changed.id());
+        expectGroup(unchanged.id(),"BUILD_SUCCEEDED");
+        assertEquals(0,buildCount(unchanged.id()));
+        for (var key : services) assertEquals(child(changed.id(),key).get("image_digest"),
+                child(unchanged.id(),key).get("image_digest"));
+        System.out.println("Incremental builds 4 -> 3 -> 0, shared library, image consumer and registry digests verified");
+    }
+
+    private int buildCount(UUID group) {
+        return db.queryForObject("""
+                select count(*) from build_jobs j join it_deployment.deployments d on j.deployment_id=d.id
+                where d.release_group_id=?
+                """,Integer.class,group);
     }
 
     void verifyReleaseGroup(HttpClient client, String host, List<String> selected,

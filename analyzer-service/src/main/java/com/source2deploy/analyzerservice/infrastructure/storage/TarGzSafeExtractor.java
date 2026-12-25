@@ -11,6 +11,10 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.util.HexFormat;
+import java.util.Map;
+import java.util.TreeMap;
 
 /**
  * Streaming .tar.gz extractor with strict Tar Slip, link/special-file, and decompression quota guards.
@@ -35,10 +39,10 @@ public final class TarGzSafeExtractor {
         this.maxTotalBytes = maxTotalBytes;
     }
 
-    public void extractVerified(InputStream source, Path root, String checksum, Long size) throws IOException {
+    public Map<String,String> extractVerified(InputStream source, Path root, String checksum, Long size) throws IOException {
         if (checksum == null && size == null) {
             extract(source, root);
-            return;
+            return Map.of();
         }
         Path archive = Files.createTempFile("analysis-snapshot-", ".tgz");
         try {
@@ -62,7 +66,8 @@ public final class TarGzSafeExtractor {
                 throw new ArtifactReadException("SNAPSHOT_CHECKSUM_MISMATCH", "Invalid snapshot checksum", false);
             }
             try (var input = Files.newInputStream(archive)) {
-                extract(input, root);
+                var index = extract(input, root);
+                return checksum != null && size != null ? index : Map.of();
             }
         } catch (java.security.NoSuchAlgorithmException ex) {
             throw new IllegalStateException(ex);
@@ -71,7 +76,15 @@ public final class TarGzSafeExtractor {
         }
     }
 
-    public void extract(InputStream rawStream, Path destinationRoot) {
+    public Map<String,String> extract(InputStream rawStream, Path destinationRoot) {
+        var index = new TreeMap<String,String>();
+        boolean canonical = true;
+        MessageDigest sha;
+        try {
+            sha = MessageDigest.getInstance("SHA-256");
+        } catch (java.security.NoSuchAlgorithmException ex) {
+            throw new IllegalStateException(ex);
+        }
         Path normalizedRoot = destinationRoot.toAbsolutePath().normalize();
         int entryCount = 0;
         long totalBytesWritten = 0L;
@@ -98,6 +111,7 @@ public final class TarGzSafeExtractor {
 
                 String rawName = entry.getName();
                 if (rawName == null || rawName.isBlank()) {
+                    canonical = false;
                     continue;
                 }
                 if (rawName.startsWith("/") || rawName.startsWith("\\") || rawName.contains("\u0000")) {
@@ -111,13 +125,20 @@ public final class TarGzSafeExtractor {
                             "Archive entry escapes extraction root: " + rawName, false);
                 }
 
+                String relative = normalizedRoot.relativize(target).toString().replace('\\','/');
+                String name = entry.isDirectory() && rawName.endsWith("/")
+                        ? rawName.substring(0,rawName.length()-1) : rawName;
+                if (!name.equals(relative) || name.contains("\\") || name.contains(":")
+                        || entry.isSparse() || index.containsKey(relative)) canonical = false;
                 if (entry.isDirectory()) {
+                    index.put(relative,"dir");
                     Files.createDirectories(target);
                 } else {
                     Path parent = target.getParent();
                     if (parent != null) {
                         Files.createDirectories(parent);
                     }
+                    sha.reset();
                     long fileBytesWritten = 0L;
                     try (OutputStream out = Files.newOutputStream(target)) {
                         int read;
@@ -134,11 +155,15 @@ public final class TarGzSafeExtractor {
                                         "Archive exceeds max total decompressed size (" + maxTotalBytes + " bytes)",
                                         false);
                             }
+                            sha.update(buffer, 0, read);
                             out.write(buffer, 0, read);
                         }
                     }
+                    // Use the archive mode. Windows extraction does not preserve POSIX execute bits.
+                    index.put(relative, ((entry.getMode() & 0111) != 0 ? "x" : "f") + HexFormat.of().formatHex(sha.digest()));
                 }
             }
+            return canonical ? java.util.Collections.unmodifiableMap(index) : Map.of();
         } catch (ArtifactReadException ex) {
             throw ex;
         } catch (IOException ex) {

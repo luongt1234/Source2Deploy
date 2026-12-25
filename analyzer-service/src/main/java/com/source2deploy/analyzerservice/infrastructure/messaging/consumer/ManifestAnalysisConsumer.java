@@ -56,7 +56,7 @@ public class ManifestAnalysisConsumer {
         var snapshot = new SourceArtifactReaderPort.SnapshotRef(source.projectId(), source.sourceSnapshotId(),
                 source.commitHash(), request.storagePath(), source.archiveChecksum(), source.sizeBytes());
         try (var workspace = reader.open(snapshot)) {
-            return planner.propose(request, 1L, engine.discover(workspace.root()));
+            return planner.propose(request, 1L, engine.discover(workspace.root()), workspace);
         } catch (ArtifactReadException ex) {
             if (ex.isRetryable()) throw ex;
             return new ManifestAnalysisFailedEvent(request.analysis(), source, ex.getErrorCode(), Instant.now());

@@ -139,7 +139,12 @@ class ReleaseGroupIntegrationTest {
     }
 
     UUID draft() throws Exception {
-        UUID id = createGroup();
+        return draft("create", Map.of());
+    }
+
+    UUID draft(String keyName, Map<String,String> hashes) throws Exception {
+        var created = data(command("", keyName, create).andExpect(status().isAccepted()));
+        UUID id = UUID.fromString(created.required("id").asText());
         var source = source(id, Instant.now().plusSeconds(3600));
         events.source(source);
         events.source(source);
@@ -152,7 +157,7 @@ class ReleaseGroupIntegrationTest {
                     ServiceDefinition.Visibility.INTERNAL, null, Map.of());
         }).toList();
         var proposal = new ManifestProposedEvent(request.analysis(),
-                new DeploymentManifest(1, 1, request.source(), services), List.of(), Instant.now());
+                new DeploymentManifest(1, 1, request.source(), services), List.of(), Instant.now(), hashes);
         var reply = DomainEvent.of("ManifestProposedEvent", request.analysis().deploymentId(), id, proposal);
         events.manifest(reply);
         events.manifest(reply);
@@ -166,6 +171,124 @@ class ReleaseGroupIntegrationTest {
         return id;
     }
 
+    @MockBean com.source2deploy.deploymentservice.infrastructure.registry.BuildImageLookup lookup;
+    @Autowired com.source2deploy.deploymentservice.application.service.BuildReusePlanner reusePlanner;
+
+    private static final String HASH = "v1:" + "a".repeat(64);
+    private static final Map<String,String> INPUTS = Map.of("app-1", HASH, "app-2", HASH);
+
+    private UUID baseline() throws Exception {
+        var original = draft("original",INPUTS);
+        command("/"+original+"/approve","initial",APPROVE).andExpect(status().isAccepted());
+        assertEquals(2,scheduler(2).dispatch());
+        jobs(original).forEach(job -> results.receive(success(job,DIGEST)));
+        when(lookup.trusted(any())).thenReturn(true);
+        when(lookup.available(any(),any())).thenReturn(true);
+        return original;
+    }
+
+    private String reuse(UUID previous) {
+        return APPROVE.replace("\"manifestVersion\"", "\"reuseFromGroupId\":\""+previous+"\",\"manifestVersion\"");
+    }
+
+    @Test void skipsOnlyUnchangedBuildsAndRetainsOriginalJobAcrossReleases() throws Exception {
+        var original = baseline();
+        var nextInputs = Map.of("app-1",HASH,"app-2","v1:"+"b".repeat(64));
+        var next = draft("next",nextInputs);
+        var path = "/"+next+"/approve";
+        command(path,"approve",reuse(original)).andExpect(status().isAccepted());
+        command(path,"approve",reuse(original)).andExpect(status().isAccepted());
+        command(path,"approve",APPROVE).andExpect(status().isConflict());
+        assertEquals(1,scheduler(2).dispatch());
+        assertEquals(List.of("app-2"),jobs(next).stream().map(j -> j.group().serviceKey()).toList());
+        results.receive(success(jobs(next).getFirst(),DIGEST));
+        var firstJob = jobs(original).getFirst().buildJobId().toString();
+        read(next,owner).andExpect(jsonPath("$.data.status").value("BUILD_SUCCEEDED"))
+                .andExpect(jsonPath("$.data.reuse.reusedJobs.app-1").value(firstJob))
+                .andExpect(jsonPath("$.data.children[0].attempt").value(0))
+                .andExpect(jsonPath("$.data.children[0].imageDigest").value(DIGEST));
+        var same = draft("same",nextInputs);
+        command("/"+same+"/approve","unchanged",reuse(next)).andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.data.status").value("BUILD_SUCCEEDED"));
+        read(same,owner).andExpect(jsonPath("$.data.reuse.reusedJobs.app-1").value(firstJob))
+                .andExpect(jsonPath("$.data.statusCounts.BUILD_SUCCEEDED").value(2));
+        assertEquals(0,scheduler(2).dispatch());
+        assertTrue(jobs(same).isEmpty());
+        assertEquals(0,infrastructure(same));
+    }
+
+    @Test void missingProofRegistryMismatchOrRolloutAlwaysRebuildsWholeSelection() throws Exception {
+        var original = baseline();
+        for (String cause : List.of("INPUTS_UNKNOWN","REGISTRY_UNVERIFIED","ROLLOUT","BASELINE_UNAVAILABLE","UNTRUSTED")) {
+            when(lookup.available(any(),any())).thenReturn(!cause.equals("REGISTRY_UNVERIFIED"));
+            when(lookup.trusted(any())).thenReturn(!cause.equals("UNTRUSTED"));
+            var next = draft("draft-"+cause,cause.equals("INPUTS_UNKNOWN") ? Map.of("app-1",HASH) : INPUTS);
+            String body = reuse(cause.equals("BASELINE_UNAVAILABLE") ? UUID.randomUUID() : original);
+            if (cause.equals("ROLLOUT")) body = body.replace("\"manifestVersion\"","\"rollout\":true,\"manifestVersion\"");
+            command("/"+next+"/approve",cause,body).andExpect(status().isAccepted());
+            read(next,owner).andExpect(jsonPath("$.data.reuse.reason").value(cause))
+                    .andExpect(jsonPath("$.data.statusCounts.PENDING").value(2));
+            assertEquals(2,scheduler(2).dispatch());
+            jobs(next).forEach(job -> results.receive(success(job,DIGEST)));
+            assertEquals(cause.equals("ROLLOUT") ? 1 : 0,infrastructure(next));
+        }
+    }
+
+    @Test void changesPropagateAlongImageEdgesAndNotRuntimeEdges() throws Exception {
+        var hashes = Map.of("app-1",HASH,"app-2",HASH,"app-3",HASH);
+        var original = draft("before",hashes);
+        var chain = IMAGE_DEPENDENCY.replace("\"overrides\":{",
+                "\"overrides\":{\"app-3\":{\"imageInputs\":{\"S2D_IMAGE_API\":\"app-2\"}},");
+        command("/"+original+"/approve","base",chain).andExpect(status().isAccepted());
+        for (int i=0;i<3;i++) {
+            assertEquals(1,scheduler(3).dispatch());
+            results.receive(success(jobs(original).get(i),DIGEST));
+        }
+        when(lookup.trusted(any())).thenReturn(true);
+        when(lookup.available(any(),any())).thenReturn(true);
+        var changed = new java.util.HashMap<>(hashes);
+        changed.put("app-1","v1:"+"d".repeat(64));
+        var next = draft("after",changed);
+        var approval = chain.replace("\"manifestVersion\"","\"reuseFromGroupId\":\""+original+"\",\"manifestVersion\"");
+        command("/"+next+"/approve","changed",approval).andExpect(status().isAccepted());
+        read(next,owner).andExpect(jsonPath("$.data.reuse.reason").value("COMPARED"))
+                .andExpect(jsonPath("$.data.statusCounts.PENDING").value(3));
+        command("/"+next+"/cancel","cancel-next","").andExpect(status().isAccepted());
+
+        var override = draft("override",hashes);
+        command("/"+override+"/approve","override-arg",approval.replace("S2D_IMAGE_BASE","S2D_IMAGE_OTHER"))
+                .andExpect(status().isAccepted());
+        read(override,owner).andExpect(jsonPath("$.data.statusCounts.PENDING").value(2))
+                .andExpect(jsonPath("$.data.reuse.reusedJobs.app-1").value(jobs(original).getFirst().buildJobId().toString()));
+        assertEquals(1,scheduler(3).dispatch());
+        assertTrue(jobs(override).getFirst().imageInputs().get("S2D_IMAGE_OTHER").endsWith("@"+DIGEST));
+        results.receive(success(jobs(override).getFirst(),DIGEST));
+        assertEquals(1,scheduler(3).dispatch());
+        results.receive(success(jobs(override).getLast(),DIGEST));
+        read(override,owner).andExpect(jsonPath("$.data.status").value("BUILD_SUCCEEDED"));
+    }
+
+    @Test void inconsistentDigestOfPreviousJobFallsBackBeforeCheckingRegistry() throws Exception {
+        var original = baseline();
+        db.update("update release_build_attempts set image_digest=? where job_id=?",
+                "sha256:"+"e".repeat(64),jobs(original).getFirst().buildJobId());
+        var next = draft("new-attempt",INPUTS);
+        command("/"+next+"/approve","bad-origin",reuse(original)).andExpect(status().isAccepted());
+        read(next,owner).andExpect(jsonPath("$.data.reuse.reason").value("INPUTS_UNKNOWN"))
+                .andExpect(jsonPath("$.data.statusCounts.PENDING").value(2));
+        org.mockito.Mockito.verify(lookup,org.mockito.Mockito.never()).available(any(),any());
+    }
+
+    @Test void wrongOwnerCannotSupplyABaseline() throws Exception {
+        var original = baseline();
+        db.update("update deployments set created_by='someone-else' where release_group_id=?",original);
+        var next = draft("new-owner",INPUTS);
+        command("/"+next+"/approve","different-owner",reuse(original)).andExpect(status().isAccepted());
+        read(next,owner).andExpect(jsonPath("$.data.reuse.reason").value("BASELINE_UNAVAILABLE"))
+                .andExpect(jsonPath("$.data.statusCounts.PENDING").value(2));
+        org.mockito.Mockito.verify(lookup,org.mockito.Mockito.never()).available(any(),any());
+    }
+
     int countChildren(UUID group) {
         return db.queryForObject("select count(*) from deployments where release_group_id=? and service_key is not null",
                 Integer.class, group);
@@ -173,6 +296,9 @@ class ReleaseGroupIntegrationTest {
 
     @Test
     void approveOnceUnderContentionAndRelayAfterCommit() throws Exception {
+        // This container is shared between test methods. Isolate the batch produced below.
+        var previous = new DeploymentOutboxPublisher(outbox, kafka, json, transactions, 100, 30, 5);
+        while (previous.claimAndPublishBatch() == 100) { /* drain older groups */ }
         var id = draft();
         var gate = new CyclicBarrier(2);
         try (var pool = Executors.newFixedThreadPool(2)) {
@@ -789,7 +915,7 @@ class ReleaseGroupIntegrationTest {
     @Test
     void rolloutDisabledRejectsApprovalAndInvalidResultsCannotReleaseCapacity() throws Exception {
         var id = draft();
-        var disabled = new ReleaseGroupService(releases, runtimeStore, commands, java.time.Clock.systemUTC(), 15, false);
+        var disabled = new ReleaseGroupService(releases, runtimeStore, commands, java.time.Clock.systemUTC(), 15, false, reusePlanner);
         var approval = json.readValue(APPROVE.replace("\"manifestVersion\"", "\"rollout\":true,\"manifestVersion\""),
                 ReleasePolicy.Approve.class);
         var error = assertThrows(ReleaseException.class, () -> transactions.execute(tx ->

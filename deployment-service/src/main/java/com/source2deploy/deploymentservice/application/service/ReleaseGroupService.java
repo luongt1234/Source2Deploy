@@ -37,10 +37,12 @@ public class ReleaseGroupService {
     private final Clock clock;
     private final Duration timeout;
     private final boolean rolloutEnabled;
+    private final BuildReusePlanner reusePlanner;
 
     public ReleaseGroupService(ReleaseStore store, ReleaseRuntimeStore runtime, DeploymentOutboxPort outbox, Clock clock,
                                @Value("${deployment.timeout.stage-minutes:15}") long minutes,
-                               @Value("${RELEASE_ROLLOUT_ENABLED:false}") boolean rolloutEnabled) {
+                               @Value("${RELEASE_ROLLOUT_ENABLED:false}") boolean rolloutEnabled, BuildReusePlanner reusePlanner) {
+        this.reusePlanner = reusePlanner;
         this.rolloutEnabled = rolloutEnabled;
         this.store = store;
         this.runtime = runtime;
@@ -76,7 +78,7 @@ public class ReleaseGroupService {
     public Details details(UUID id, String subject) {
         var g = authorized(id, subject, false);
         return new Details(id, g.projectId(), g.environment(), g.status(), g.errorCode(),
-                g.snapshotExpiresAt(), store.proposal(g), store.approval(g), store.children(id), store.rollout(id), store.controls(id));
+                g.snapshotExpiresAt(), store.proposal(g), store.approval(g), store.children(id), store.rollout(id), store.controls(id), store.reuse(id));
     }
 
     public RuntimeReport runtime(UUID id, String subject, String key, int limit) {
@@ -99,12 +101,15 @@ public class ReleaseGroupService {
                 throw new ReleaseException(CONFLICT, "STALE_RELEASE");
             requireLiveSource(g);
             if (input.rollout() && !rolloutEnabled) throw new ReleaseException(CONFLICT, "ROLLOUT_DISABLED");
-            var draft = store.proposal(g).draft();
+            var proposal = store.proposal(g);
+            var draft = proposal.draft();
             if (!g.source().equals(draft.source())) throw new ReleaseException(CONFLICT, "SOURCE_MISMATCH");
             var approval = input.validate(id, g.environment(), draft);
-            store.approve(g, approval);
+            var reuse = reusePlanner.plan(g,proposal,approval,input.reuseFromGroupId());
+            requireLiveSource(g);
+            var status = store.approve(g, approval, reuse);
             notifyGroup(g, "ReleaseApprovedEvent", approval.selectedServices());
-            return new Receipt(id, APPROVED, g.manifestVersion());
+            return new Receipt(id, status, g.manifestVersion());
         });
     }
 
