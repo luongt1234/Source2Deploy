@@ -1,6 +1,6 @@
 # Bước 2 — Nhận diện thành phần trong snapshot
 
-[Kế hoạch](implementation-plan.md#step-2) · [Mẫu đối chứng](baseline.md) · [Hợp đồng manifest](contracts.md) · 23/12/2026
+[Kế hoạch](implementation-plan.md#step-2) · [Mẫu đối chứng](00-baseline.md) · [Hợp đồng manifest](01-contracts.md) · 23/12/2026
 
 ## Kết quả phân loại
 
@@ -45,7 +45,7 @@ Chỉ dùng `snapshotId` của workspace đã quét. `select` dùng dữ liệu 
 
 Nếu có nhiều stack chạy được tại một root, hoặc vai trò thư viện/công cụ mâu thuẫn với tín hiệu runtime, analyzer giữ lại bằng chứng và đánh dấu `requiresConfirmation`. Chọn lại chính root đó vẫn trả `AMBIGUOUS_PROJECT`. Chọn một root hợp lệ khác vẫn được. Root không tồn tại trả `INVALID_APP_ROOT`, snapshot rỗng trả `EMPTY_REPOSITORY`.
 
-**Giới hạn** · Phân tích tĩnh dùng quy ước tên, đường dẫn và mẫu mã nguồn. Tên worker, plugin tùy chỉnh, ứng dụng tạo qua factory hoặc entry point sinh lúc build có thể cần xác nhận. Chế độ này chưa có màn hình duyệt và chưa cấp quyền build cho thành phần chưa rõ. Từ [bước 3](build-context.md), analyzer xác định build context riêng cho từng ứng dụng và có thể lập bản nháp manifest.
+**Giới hạn** · Phân tích tĩnh dùng quy ước tên, đường dẫn và mẫu mã nguồn. Tên worker, plugin tùy chỉnh, ứng dụng tạo qua factory hoặc entry point sinh lúc build có thể cần xác nhận. Chế độ này chưa có màn hình duyệt và chưa cấp quyền build cho thành phần chưa rõ. Từ [bước 3](03-build-context.md), analyzer xác định build context riêng cho từng ứng dụng và có thể lập bản nháp manifest.
 
 ## Kiểm tra lại
 
@@ -59,7 +59,7 @@ Chạy từ gốc repo. Lệnh dưới dùng chính checkout hiện tại làm m
 mvn -B -ntp -pl analyzer-service -am test "-Dtest=ProjectAnalysisEngineTest,MonorepoBaselineTest,ComponentDiscoveryTest,Source2DeployBaselineIT" "-Dsurefire.failIfNoSpecifiedTests=false"
 ```
 
-Để đối chiếu với mã cố định, xuất `ba92ab6` theo [hướng dẫn bước 0](baseline.md), sau đó thêm `"-Ds2d.baselineRoot=$work/ba92ab6"` vào lệnh. Bài kiểm tra mẫu lớn kết thúc bằng `IT` nên cần gọi tường minh.
+Để đối chiếu với mã cố định, xuất `ba92ab6` theo [hướng dẫn bước 0](00-baseline.md), sau đó thêm `"-Ds2d.baselineRoot=$work/ba92ab6"` vào lệnh. Bài kiểm tra mẫu lớn kết thúc bằng `IT` nên cần gọi tường minh.
 
 | Suite | Số test ở bước 2 | Kiểm tra |
 | --- | ---: | --- |

@@ -2,7 +2,7 @@
 
 [Phân tích vấn đề và sơ đồ](README.md) · [Luồng một ứng dụng hiện tại](../deployment-flow.md) · Nhánh `feat/microservices-support` · Mốc `6e4b4f8`
 
-**Trạng thái** · Đã hoàn thành [bước 0](baseline.md), [bước 1](contracts.md), [bước 2](discovery.md), [bước 3](build-context.md), [bước 4](release-groups.md), [bước 5 cho fixture local](group-builds.md), [bước 6](group-results.md) và [bước 7 với 10/10 service](self-build-results.md). Đã hoàn thành [bước 8 trên sandbox Docker](sandbox-runtime.md). Đã triển khai [bước 9.1 cho lần phát hành đầu tiên](rollout.md). Đã triển khai [9.2 phục hồi bản ổn định trên sandbox](rollout-upgrades.md). Đã bổ sung [9.3 giám sát runtime](runtime-monitoring.md). Đã hoàn thành [9.4 hủy rollout và thử lại rollback](rollout-controls.md). Đã triển khai [build theo thay đổi](incremental-builds.md) trong [bước 10](#step-10). Đã có [sandbox Docker local](sandbox.md) để chuẩn bị workload, [migration PostgreSQL theo service](sandbox-databases.md) và [xác minh image trước phát hành](image-policy.md). Tên API, bảng và trạng thái của các bước sau là dự kiến. Bước 0–7 ưu tiên build thật cho monorepo. Bước 8–9 nghiệm thu runtime trên môi trường thử. Bước 10 mở rộng theo nhu cầu.
+**Trạng thái** · Đã hoàn thành [bước 0](00-baseline.md), [bước 1](01-contracts.md), [bước 2](02-discovery.md), [bước 3](03-build-context.md), [bước 4](04-release-groups.md), [bước 5 cho fixture local](05-group-builds.md), [bước 6](06-group-results.md) và [bước 7 với 10/10 service](07-self-build-results.md). Đã hoàn thành [bước 8 trên sandbox Docker](08.4-sandbox-runtime.md). Đã triển khai [bước 9.1 cho lần phát hành đầu tiên](09.1-rollout.md). Đã triển khai [9.2 phục hồi bản ổn định trên sandbox](09.2-rollout-upgrades.md). Đã bổ sung [9.3 giám sát runtime](09.3-runtime-monitoring.md). Đã hoàn thành [9.4 hủy rollout và thử lại rollback](09.4-rollout-controls.md). Đã triển khai [build theo thay đổi](10-incremental-builds.md) trong [bước 10](#step-10). Đã có [sandbox Docker local](08.1-sandbox.md) để chuẩn bị workload, [migration PostgreSQL theo service](08.2-sandbox-databases.md) và [xác minh image trước phát hành](08.3-image-policy.md). Tên API, bảng và trạng thái của các bước sau là dự kiến. Bước 0–7 ưu tiên build thật cho monorepo. Bước 8–9 nghiệm thu runtime trên môi trường thử. Bước 10 mở rộng theo nhu cầu.
 
 **Cách làm mỗi bước** · Viết test tái hiện trước, chạy để thấy đúng nguyên nhân thất bại, triển khai phần nhỏ nhất, chạy lại test mới và hồi quy module. Khi thay contract, chạy cả bên gửi lẫn bên nhận. Ghi commit, lệnh, kết quả, số test bỏ qua và phần còn mô phỏng vào PR. Chỉ đánh dấu xong khi có bằng chứng cho tiêu chí đạt.
 
@@ -26,7 +26,7 @@
 - [x] Chạy hồi quy nhanh trên `6e4b4f8` ngày 22/12/2026 theo lệnh ở cuối tài liệu. Cả 21 test đều đạt, không có test bỏ qua. Gồm 7 test analyzer, 9 workflow và 5 recipe. Giữ [test báo lỗi khi có nhiều root](../../analyzer-service/src/test/java/com/source2deploy/analyzerservice/ProjectAnalysisEngineTest.java#L151) cho chế độ cũ.
 - [x] Tạo [mẫu nhỏ](../../analyzer-service/src/test/resources/monorepo) gồm POM tổng hợp, `api`, `worker`, thư viện `common`, module test và Compose. Kiểm tra Dockerfile lỗi, worker khởi động chậm và thư mục chưa đủ bằng chứng.
 - [x] Xuất mã sạch từ `ba92ab6`. [Test mẫu lớn](../../analyzer-service/src/test/java/com/source2deploy/analyzerservice/Source2DeployBaselineIT.java) khai báo độc lập 10 service và 3 thư viện, đối chiếu [POM](../../pom.xml#L30), [Compose](../../docker-compose.yml#L115) và [.dockerignore](../../.dockerignore).
-- [x] Build đối chứng `build-service` với hai context, tái hiện lỗi Maven của `source-service`, sửa riêng [Dockerfile](../../source-service/Dockerfile) trong `b011408`. Build trực tiếp thành công 10/10 Dockerfile. Xem [kết quả và lệnh chạy lại](baseline.md). Nghiệm thu qua scheduler và registry ở bước 7.
+- [x] Build đối chứng `build-service` với hai context, tái hiện lỗi Maven của `source-service`, sửa riêng [Dockerfile](../../source-service/Dockerfile) trong `b011408`. Build trực tiếp thành công 10/10 Dockerfile. Xem [kết quả và lệnh chạy lại](00-baseline.md). Nghiệm thu qua scheduler và registry ở bước 7.
 
 **Đạt khi** test phân biệt được ba lỗi độc lập gồm nhận nhầm thư viện, chọn sai context và lỗi vốn có của Dockerfile. Ghi riêng lỗi tải base image hay Maven dependency nếu môi trường thiếu kết nối.
 
@@ -38,7 +38,7 @@
 - [x] Định nghĩa `ManifestAnalysisRequestedEvent`, `ManifestProposedEvent` và `ManifestAnalysisFailedEvent` trên topic riêng. Kiểm tra đường ghi outbox và trường hợp gửi nhầm vào consumer cũ.
 - [x] Bổ sung `BuildGroupRef` cho [BuildRequestedEvent](../../shared/event-contracts/src/main/java/com/source2deploy/event/build/BuildRequestedEvent.java), lệnh hủy, kết quả và audit. Đọc được bản tin cũ và giữ cấu trúc JSON khi thiếu group. Chưa kích hoạt gửi lệnh build nhóm.
 
-Xem [ví dụ JSON, quy tắc kiểm tra và kết quả test](contracts.md).
+Xem [ví dụ JSON, quy tắc kiểm tra và kết quả test](01-contracts.md).
 
 | Phạm vi | Trường hoặc quy tắc |
 | --- | --- |
@@ -59,7 +59,7 @@ Xem [ví dụ JSON, quy tắc kiểm tra và kết quả test](contracts.md).
 
 **Test và tiêu chí đạt** · Mẫu nhỏ có đúng hai ứng dụng. Mẫu lớn có đúng mười root `*-service` ở cấp đầu, ba thư viện `shared/event-contracts`, `shared/resource-security`, `shared/service-base` và không có job cho POM gốc. Kiểm tra thêm repo rỗng, Dockerfile đơn, Node + Python, chọn root sai và chế độ cũ vẫn trả `AMBIGUOUS_PROJECT`.
 
-Xem [quy tắc phân loại, ví dụ và kết quả kiểm tra](discovery.md).
+Xem [quy tắc phân loại, ví dụ và kết quả kiểm tra](02-discovery.md).
 
 <a id="step-3"></a>
 ## Bước 3 — Xác định Docker context và hai loại phụ thuộc
@@ -71,7 +71,7 @@ Xem [quy tắc phân loại, ví dụ và kết quả kiểm tra](discovery.md).
 
 **Test và tiêu chí đạt** · Cả 10 plan có sẵn Dockerfile đều khớp Compose. Riêng `build-service` phải cho ra bộ `build-service`, `.`, `build-service/Dockerfile`, `8084`. Thử context cục bộ, Compose lồng thư mục, thiếu file, đường dẫn thoát root, dependency ngoài, chu trình và hai ứng dụng cùng dùng `common` có thể build song song.
 
-Xem [cách chọn context, tạo manifest và kiểm tra dependency](build-context.md).
+Xem [cách chọn context, tạo manifest và kiểm tra dependency](03-build-context.md).
 
 <a id="step-4"></a>
 ## Bước 4 — Tạo nhóm, duyệt manifest và lưu deployment con
@@ -93,7 +93,7 @@ Xem [cách chọn context, tạo manifest và kiểm tra dependency](build-conte
 
 **Test và tiêu chí đạt** · Migration chạy được trên DB trống và DB có deployment cũ. Hai yêu cầu duyệt đồng thời cho cùng bản chỉ tạo một tập con. Chọn hai trong mười service có một snapshot, hai deployment con, không phát job trước duyệt. Thử sai chủ sở hữu, bản cũ, snapshot hết hạn, hủy trước duyệt và khởi động lại sau khi commit nhưng chưa phát Kafka.
 
-Xem [API, quyền, giao dịch và kiểm tra tích hợp](release-groups.md). Scheduler xử lý nhóm đã duyệt khi có cấu hình cho phép chạy fixture local.
+Xem [API, quyền, giao dịch và kiểm tra tích hợp](04-release-groups.md). Scheduler xử lý nhóm đã duyệt khi có cấu hình cho phép chạy fixture local.
 
 <a id="step-5"></a>
 ## Bước 5 — Lập lịch và build từng service
@@ -107,7 +107,7 @@ Xem [API, quyền, giao dịch và kiểm tra tích hợp](release-groups.md). S
 
 **Test và tiêu chí đạt** · Với ba job độc lập và giới hạn hai, chỉ phát hai job đầu. Một job xong mới mở slot tiếp theo. Thử hai scheduler tranh slot, worker mất lease, checksum sai, timeout, push xong mất kết nối, tag xung đột, digest không khớp và đường dẫn ngoài snapshot. Không có job nào ghi đè kết quả service khác.
 
-Xem [cấu hình, thuật toán cấp slot và kiểm tra digest](group-builds.md). Mặc định nhóm dừng tại kết quả build. [Bước 6](group-results.md) bổ sung inbox, tổng hợp chi tiết, giám sát và điều kiện gửi lệnh hạ tầng.
+Xem [cấu hình, thuật toán cấp slot và kiểm tra digest](05-group-builds.md). Mặc định nhóm dừng tại kết quả build. [Bước 6](06-group-results.md) bổ sung inbox, tổng hợp chi tiết, giám sát và điều kiện gửi lệnh hạ tầng.
 
 <a id="step-6"></a>
 ## Bước 6 — Tổng hợp kết quả, xử lý lỗi và hủy
@@ -127,14 +127,14 @@ Xem [cấu hình, thuật toán cấp slot và kiểm tra digest](group-builds.m
 | Hủy trong khi có cả job đợi và đang chạy | Ngừng cấp slot, gửi hủy đúng bộ job/deployment/stage, chờ xác nhận hoặc deadline. Image đã push có thể còn trong registry |
 | Restart sau khi job cuối hoàn tất | Khôi phục từ DB và outbox, không chạy lại service đã xong |
 
-Xem [luồng kết quả, retry, giám sát và điều kiện phát lệnh chung](group-results.md). Bài tích hợp kiểm tra truyền tham chiếu image theo digest cho Dockerfile có sẵn. Các loại artifact khác vẫn bị chặn.
+Xem [luồng kết quả, retry, giám sát và điều kiện phát lệnh chung](06-group-results.md). Bài tích hợp kiểm tra truyền tham chiếu image theo digest cho Dockerfile có sẵn. Các loại artifact khác vẫn bị chặn.
 
 **Đạt khi** các trường hợp trên có test riêng, kể cả hai kết quả cuối đến đồng thời. Chế độ chỉ kiểm tra build luôn dừng tại kết quả build, không cấp tài nguyên.
 
 <a id="step-7"></a>
 ## Bước 7 — Chạy tích hợp từ API đến registry
 
-Đã kiểm tra [các nhóm mẫu, HTTP và khôi phục worker](pipeline-validation.md). [Kết quả trên Source2Deploy](self-build-results.md) gồm một snapshot, 10 job, 10 digest được đối chiếu và 0 lệnh cấp hạ tầng.
+Đã kiểm tra [các nhóm mẫu, HTTP và khôi phục worker](07-pipeline-validation.md). [Kết quả trên Source2Deploy](07-self-build-results.md) gồm một snapshot, 10 job, 10 digest được đối chiếu và 0 lệnh cấp hạ tầng.
 
 - [x] Mở rộng [PipelineSource](../../source-service/src/test/java/com/source2deploy/fixtures/PipelineSource.java) và [BuildPipelineIT](../../build-service/src/test/java/com/source2deploy/buildservice/BuildPipelineIT.java). Chỉ thay phần lấy Git cho bộ mẫu. Dùng PostgreSQL, Kafka, MinIO, BuildKit và registry tạm. Chạy lại các ca cũ trước khi thêm luồng nhóm.
 - [x] Chạy mẫu hai service với hai worker. Gọi API tạo nhóm, duyệt, gửi lặp cùng khóa, kiểm tra số snapshot, plan, job, kết quả, log và số lệnh hạ tầng. Lấy lại image theo digest từ registry, chạy từng image và kiểm tra HTTP hoặc tín hiệu hoạt động của worker.
@@ -146,7 +146,7 @@ Xem [luồng kết quả, retry, giám sát và điều kiện phát lệnh chun
 <a id="step-7-1"></a>
 ## Bước 7.1 — Bảo vệ build và khôi phục worker
 
-Xem [phạm vi cách ly, giới hạn và lệnh chạy kiểm thử](build-hardening.md).
+Xem [phạm vi cách ly, giới hạn và lệnh chạy kiểm thử](07.1-build-hardening.md).
 
 - [x] Lọc file trước khi tạo context, kiểm tra fixture không có `.dockerignore` và phát hiện header private key trong file đổi tên.
 - [x] Thêm builder offline rootless dùng riêng cho mỗi job. Giới hạn CPU, RAM, PID, ghi file tạm và tắt mạng. Giữ builder có mạng cho nguồn đã duyệt.
@@ -157,23 +157,21 @@ Xem [phạm vi cách ly, giới hạn và lệnh chạy kiểm thử](build-hard
 <a id="step-8"></a>
 ## Bước 8 — Chuẩn bị hạ tầng và dữ liệu trên môi trường thử
 
-Xem [phạm vi, cách vận hành và kiểm thử sandbox](sandbox.md).
-
-- [x] `infrastructure-service` quản lý network, DNS nội bộ và load balancer theo project và môi trường trên một Docker Engine dành riêng cho thử nghiệm. Tách workload, cổng, tài nguyên, quyền và health check theo service. Chỉ mở ingress công khai cho service được khai báo. Đối chiếu trạng thái thực khi lệnh được gửi lại.
+- [x] <a id="step-8-1"></a>[Bước 8.1](08.1-sandbox.md) — `infrastructure-service` quản lý network, DNS nội bộ và load balancer theo project và môi trường trên một Docker Engine dành riêng cho thử nghiệm. Tách workload, cổng, tài nguyên, quyền và health check theo service. Chỉ mở ingress công khai cho service được khai báo. Đối chiếu trạng thái thực khi lệnh được gửi lại.
 - [x] Tách cấu hình build và runtime theo service, môi trường. Dùng secret reference có phiên bản, cấp quyền đọc lúc chạy. Lập kế hoạch chuyển dữ liệu cũ trong `deployment_env_vars` sang kho secret, xác minh đọc lại trước khi loại bỏ giá trị cũ.
-- [x] [Bước 8.4](sandbox-runtime.md) quản lý cluster Docker thử nghiệm theo project và môi trường, cấp phát theo hạn mức từng node, tích hợp Vault KV v2, đọc lại phiên bản đã chuyển và kiểm tra PostgreSQL từ mạng runtime. Đã thử một Engine thật và mô phỏng hai node. Chưa cấp cluster cloud hay chuyển dữ liệu thật.
-- [x] [Bước 8.2](sandbox-databases.md) khai báo chủ sở hữu database, quyền runtime và phiên bản schema cho từng service trên PostgreSQL thử nghiệm. Khóa chống chạy trùng, kiểm tra phê duyệt, chỉ tạo bảng và thêm cột nullable để giữ khả năng rollback. Hoãn thao tác xóa dữ liệu tới sau thời hạn rollback.
-- [x] [Bước 8.3](image-policy.md) kiểm tra hạn mức và cô lập builder, quyền registry theo project trên Zot thử nghiệm, quét image bằng Trivy, SBOM, provenance, chữ ký và thời gian giữ digest đang chạy hoặc còn dùng để rollback. Chặn phát hành nếu kiểm tra bắt buộc thất bại.
+- [x] <a id="step-8-2"></a>[Bước 8.2](08.2-sandbox-databases.md) khai báo chủ sở hữu database, quyền runtime và phiên bản schema cho từng service trên PostgreSQL thử nghiệm. Khóa chống chạy trùng, kiểm tra phê duyệt, chỉ tạo bảng và thêm cột nullable để giữ khả năng rollback. Hoãn thao tác xóa dữ liệu tới sau thời hạn rollback.
+- [x] <a id="step-8-3"></a>[Bước 8.3](08.3-image-policy.md) kiểm tra hạn mức và cô lập builder, quyền registry theo project trên Zot thử nghiệm, quét image bằng Trivy, SBOM, provenance, chữ ký và thời gian giữ digest đang chạy hoặc còn dùng để rollback. Chặn phát hành nếu kiểm tra bắt buộc thất bại.
+- [x] <a id="step-8-4"></a>[Bước 8.4](08.4-sandbox-runtime.md) quản lý cluster Docker thử nghiệm theo project và môi trường, cấp phát theo hạn mức từng node, tích hợp Vault KV v2, đọc lại phiên bản đã chuyển và kiểm tra PostgreSQL từ mạng runtime. Đã thử một Engine thật và mô phỏng hai node. Chưa cấp cluster cloud hay chuyển dữ liệu thật.
 
 **Test và tiêu chí đạt** · Cấp lại cùng lệnh không nhân đôi tài nguyên. Service nội bộ truy cập được qua DNS trong mạng, bị chặn từ ngoài. Thử secret sai môi trường, migration lỗi, thiếu quyền registry, image bị từ chối và dọn tài nguyên riêng mà vẫn giữ hạ tầng dùng chung.
 
 <a id="step-9"></a>
 ## Bước 9 — Rollout, rollback và quan sát runtime
 
-- [x] [9.1 — Lần phát hành đầu tiên](rollout.md). Triển khai theo digest trên sandbox có bật cờ cho project và môi trường. Chờ điều kiện khởi chạy, readiness và deadline. Lưu riêng trạng thái build, rollout và health. Tắt nhận nhóm mới vẫn cho nhóm đang chạy hoàn tất. Khi lỗi, thu hồi workload theo thứ tự ngược, xác nhận kết quả trước khi báo `ROLLED_BACK` hoặc `ROLLBACK_FAILED`. Giữ dữ liệu và migration.
-- [x] [9.2 — Nâng cấp và phục hồi trên cùng Engine](rollout-upgrades.md). Lưu digest bản ổn định, cấp mạng riêng cho bản mới, chuyển HAProxy và kiểm tra đường truy cập. Khi lỗi, đưa traffic về bản cũ đã xác minh, dọn bản mới theo thứ tự ngược. Thử mất node và thiếu workload bằng mô phỏng, kiểm tra chuyển phiên bản và rollback trên Docker thật.
-- [x] [9.3 — Giám sát runtime](runtime-monitoring.md). Đọc log đã phân loại, CPU, RAM, số lần restart, độ trễ và tỷ lệ lỗi theo nhóm hoặc service. Theo dõi các digest đã thử, bản ổn định trước đó và kết quả chuyển phiên bản. Phát cảnh báo qua Kafka khi rollout quá hạn hoặc rollback thất bại.
-- [x] [9.4 — Hủy rollout và thử lại rollback](rollout-controls.md). Hủy khi đang khởi chạy hoặc chuyển ingress. Thử lại theo đúng revision lỗi sau khi xử lý nguyên nhân. Kiểm tra sự kiện cũ, tắt bật theo project, xác nhận đến trễ và lịch sử qua nhiều phiên bản.
+- [x] <a id="step-9-1"></a>[9.1 — Lần phát hành đầu tiên](09.1-rollout.md). Triển khai theo digest trên sandbox có bật cờ cho project và môi trường. Chờ điều kiện khởi chạy, readiness và deadline. Lưu riêng trạng thái build, rollout và health. Tắt nhận nhóm mới vẫn cho nhóm đang chạy hoàn tất. Khi lỗi, thu hồi workload theo thứ tự ngược, xác nhận kết quả trước khi báo `ROLLED_BACK` hoặc `ROLLBACK_FAILED`. Giữ dữ liệu và migration.
+- [x] <a id="step-9-2"></a>[9.2 — Nâng cấp và phục hồi trên cùng Engine](09.2-rollout-upgrades.md). Lưu digest bản ổn định, cấp mạng riêng cho bản mới, chuyển HAProxy và kiểm tra đường truy cập. Khi lỗi, đưa traffic về bản cũ đã xác minh, dọn bản mới theo thứ tự ngược. Thử mất node và thiếu workload bằng mô phỏng, kiểm tra chuyển phiên bản và rollback trên Docker thật.
+- [x] <a id="step-9-3"></a>[9.3 — Giám sát runtime](09.3-runtime-monitoring.md). Đọc log đã phân loại, CPU, RAM, số lần restart, độ trễ và tỷ lệ lỗi theo nhóm hoặc service. Theo dõi các digest đã thử, bản ổn định trước đó và kết quả chuyển phiên bản. Phát cảnh báo qua Kafka khi rollout quá hạn hoặc rollback thất bại.
+- [x] <a id="step-9-4"></a>[9.4 — Hủy rollout và thử lại rollback](09.4-rollout-controls.md). Hủy khi đang khởi chạy hoặc chuyển ingress. Thử lại theo đúng revision lỗi sau khi xử lý nguyên nhân. Kiểm tra sự kiện cũ, tắt bật theo project, xác nhận đến trễ và lịch sử qua nhiều phiên bản.
 
 **Test và tiêu chí đạt** · Một service lên chậm phải giữ service phụ thuộc ở trạng thái chờ. Thử workload chạy nhưng readiness lỗi, timeout, rollback thành công, rollback lỗi và truy cập endpoint qua ingress thật. Ghi bằng chứng từ môi trường thử riêng với kết quả mô phỏng.
 
@@ -183,7 +181,7 @@ Xem [phạm vi, cách vận hành và kiểm thử sandbox](sandbox.md).
 | Việc tiếp theo | Điều kiện bắt đầu | Kiểm thử bắt buộc |
 | --- | --- | --- |
 | Detector .NET và Go | Sau bước 3 | Năm Web project, thư viện và test trong solution có hoặc không có Dockerfile. Phân biệt Go executable với package |
-| [Build theo thay đổi](incremental-builds.md) | Đã hoàn thành cho nhóm chỉ build | Sửa thư viện chung, lan truyền qua image phụ thuộc, dùng lại digest còn tồn tại. Thiếu bằng chứng hoặc có rollout thì build toàn bộ tập đã chọn |
+| [Build theo thay đổi](10-incremental-builds.md) | Đã hoàn thành cho nhóm chỉ build | Sửa thư viện chung, lan truyền qua image phụ thuộc, dùng lại digest còn tồn tại. Thiếu bằng chứng hoặc có rollout thì build toàn bộ tập đã chọn |
 | Polyrepo | Sau bước 7 | `project-service` quản lý nguồn và quyền riêng. Chốt nhiều snapshot theo từng commit vào một manifest. Một repo lỗi không được trộn snapshot cũ |
 | Adapter Harbor nếu cần | Sau bước 7 | Xác thực, phân quyền, push và đọc lại digest, hết hạn token, giữ image phục vụ rollback |
 | Chính sách phát hành một phần | Sau bước 9 | Chỉ phát hành nhóm độc lập đủ điều kiện, chặn các service phụ thuộc bị lỗi, hiển thị `PARTIALLY_FAILED` và thử retry riêng |

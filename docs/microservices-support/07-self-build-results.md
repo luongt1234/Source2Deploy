@@ -1,4 +1,6 @@
-# Kết quả build Source2Deploy ngày 23/12/2026
+# Bước 7 — Kết quả build Source2Deploy ngày 23/12/2026
+
+[Kế hoạch](implementation-plan.md#step-7)
 
 **10/10 service đạt `SUCCESS` ngay lần đầu.** Nhóm kết thúc ở `BUILD_SUCCEEDED`. Từ lúc worker nhận job đầu đến lúc job cuối hoàn tất mất 377.5 giây với hai slot. Bài tích hợp gồm cả khởi động môi trường và kiểm tra registry mất 456,4 giây.
 
@@ -32,11 +34,11 @@ Mốc thời gian theo giờ Việt Nam (UTC+7). Cột lần chạy lấy từ `
 
 [Source2DeployBaselineIT](../../analyzer-service/src/test/java/com/source2deploy/analyzerservice/Source2DeployBaselineIT.java) chạy riêng trên bản xuất Git cùng commit. Cả 5 test đạt. Analyzer nhận diện 10 ứng dụng, 3 thư viện và 1 POM tổng hợp. Chỉ các ứng dụng được chọn nhận job.
 
-[Quy trình chạy lại](pipeline-validation.md) dùng registry tạm. Test kiểm tra manifest theo tag, băm lại nội dung và tải theo digest để đối chiếu. Các ID trong bảng dùng để tra cứu lần chạy này. Registry đã được thu hồi. Chưa kiểm tra khởi động cả 10 service cùng hệ thống phụ trợ.
+[Quy trình chạy lại](07-pipeline-validation.md) dùng registry tạm. Test kiểm tra manifest theo tag, băm lại nội dung và tải theo digest để đối chiếu. Các ID trong bảng dùng để tra cứu lần chạy này. Registry đã được thu hồi. Chưa kiểm tra khởi động cả 10 service cùng hệ thống phụ trợ.
 
 ## Hồi quy ngày 24/12/2026
 
-Nhóm `c5cb0c6a-536c-41fc-a358-e8ab767cc3af` dùng snapshot `9bdaa70e-39d9-4f03-b8d6-ee40baf1d08e` từ cùng commit. Bài chạy [bước 7.1](build-hardening.md) kiểm tra bộ lọc tên file và đường dẫn bằng hai worker `local`. Cả 10 job đều thành công ở lần đầu, dùng cùng appRoot và context như bảng trên. Từng digest trùng với lần chạy 23/12. Không có lệnh hạ tầng. Bài tích hợp mất 258,7 giây, bao gồm cả thiết lập và thu hồi môi trường. Kiểm tra nội dung private key PEM được bổ sung và kiểm thử riêng sau lượt này.
+Nhóm `c5cb0c6a-536c-41fc-a358-e8ab767cc3af` dùng snapshot `9bdaa70e-39d9-4f03-b8d6-ee40baf1d08e` từ cùng commit. Bài chạy [bước 7.1](07.1-build-hardening.md) kiểm tra bộ lọc tên file và đường dẫn bằng hai worker `local`. Cả 10 job đều thành công ở lần đầu, dùng cùng appRoot và context như bảng trên. Từng digest trùng với lần chạy 23/12. Không có lệnh hạ tầng. Bài tích hợp mất 258,7 giây, bao gồm cả thiết lập và thu hồi môi trường. Kiểm tra nội dung private key PEM được bổ sung và kiểm thử riêng sau lượt này.
 
 | Service | Job ID | Bắt đầu (UTC+7) | Kết thúc (UTC+7) |
 | --- | --- | --- | --- |

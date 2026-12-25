@@ -1,6 +1,8 @@
 # Bước 3 — Chọn build context và kiểm tra phụ thuộc
 
-[ProjectAnalysisEngine](../../analyzer-service/src/main/java/com/source2deploy/analyzerservice/domain/detector/ProjectAnalysisEngine.java) tạo được 10 plan khớp [Compose của Source2Deploy](../../docker-compose.yml) từ một lần quét. Luồng triển khai đơn vẫn chọn từng ứng dụng. [ManifestPlanner](../../analyzer-service/src/main/java/com/source2deploy/analyzerservice/application/service/ManifestPlanner.java) tạo bản nháp nhiều ứng dụng trong bộ nhớ. [Bước 4](release-groups.md) đã nối bản nháp với Kafka và API duyệt nhóm.
+[Kế hoạch](implementation-plan.md#step-3)
+
+[ProjectAnalysisEngine](../../analyzer-service/src/main/java/com/source2deploy/analyzerservice/domain/detector/ProjectAnalysisEngine.java) tạo được 10 plan khớp [Compose của Source2Deploy](../../docker-compose.yml) từ một lần quét. Luồng triển khai đơn vẫn chọn từng ứng dụng. [ManifestPlanner](../../analyzer-service/src/main/java/com/source2deploy/analyzerservice/application/service/ManifestPlanner.java) tạo bản nháp nhiều ứng dụng trong bộ nhớ. [Bước 4](04-release-groups.md) đã nối bản nháp với Kafka và API duyệt nhóm.
 
 ## Một plan thực tế
 
@@ -20,14 +22,14 @@
 3. Khi thiếu cấu hình, [MavenReactor](../../analyzer-service/src/main/java/com/source2deploy/analyzerservice/domain/detector/MavenReactor.java) tìm POM tổng hợp hoặc POM cha cục bộ, đối chiếu tọa độ module và theo các dependency trực tiếp lẫn bắc cầu. Lệnh `RUN mvn -pl … -am` chọn đúng module là căn cứ để dùng thư mục reactor. Chỉ thấy một dependency dùng chung thì cần xác nhận trước khi mở rộng context.
 4. [BuildLayoutResolver](../../analyzer-service/src/main/java/com/source2deploy/analyzerservice/domain/detector/BuildLayoutResolver.java) mặc định dùng context của ứng dụng. Mẫu tự sinh chỉ hỗ trợ context này. Nếu cần biên dịch module bên cạnh, cung cấp Dockerfile phù hợp. Analyzer chặn đường dẫn tuyệt đối, đường dẫn thoát snapshot, symlink được phát hiện trong đầu vào, Dockerfile thiếu và context thiếu module bắt buộc.
 
-Phân tích tĩnh không chạy Maven, Compose, shell hay nội suy môi trường máy chủ. Chưa hợp nhất các file Compose theo toàn bộ quy tắc của Docker, chưa đánh giá Maven profile, POM từ xa hoặc lệnh shell tùy ý. Phép kiểm tra context không mô phỏng toàn bộ `.dockerignore` hay từng lệnh `COPY`. Cần build thật để xác nhận Dockerfile sử dụng đủ source, như [lỗi source-service ở bước 0](baseline.md).
+Phân tích tĩnh không chạy Maven, Compose, shell hay nội suy môi trường máy chủ. Chưa hợp nhất các file Compose theo toàn bộ quy tắc của Docker, chưa đánh giá Maven profile, POM từ xa hoặc lệnh shell tùy ý. Phép kiểm tra context không mô phỏng toàn bộ `.dockerignore` hay từng lệnh `COPY`. Cần build thật để xác nhận Dockerfile sử dụng đủ source, như [lỗi source-service ở bước 0](00-baseline.md).
 
 ## Phân biệt quan hệ
 
 | Dữ liệu | Ảnh hưởng |
 | --- | --- |
 | `sourceModules` | Thư mục nguồn mỗi job cần. Hai job cùng dùng `common` vẫn chạy đồng thời được |
-| `buildDependsOn` | Chờ [image theo digest](group-results.md) từ job khác qua `imageInputs`. Chặn loại artifact chưa hỗ trợ với `UNSUPPORTED_BUILD_ARTIFACT` |
+| `buildDependsOn` | Chờ [image theo digest](06-group-results.md) từ job khác qua `imageInputs`. Chặn loại artifact chưa hỗ trợ với `UNSUPPORTED_BUILD_ARTIFACT` |
 | `readyAfter` | Chờ service nội bộ healthy. Suy ra từ `depends_on` bắt buộc với `service_healthy` |
 | `runtimeLinks` | Lưu tên đích, loại quan hệ, file bằng chứng và cờ `requiredStart`. Điều kiện bắt đầu hoặc hoàn tất của service nội bộ được kiểm tra riêng với readiness |
 | `findings` | Nguồn quyết định, độ tin cậy, cảnh báo và trường cần xác nhận. Bản nháp để service ở mức `INTERNAL` và chưa chọn readiness hay cấu hình bí mật |
@@ -50,7 +52,7 @@ Bản nháp giữ thành phần chưa rõ trong `findings` để xác nhận. L�
 
 ## Kiểm chứng ngày 23/12/2026
 
-Chạy từ thư mục gốc. [Source2DeployBaselineIT](../../analyzer-service/src/test/java/com/source2deploy/analyzerservice/Source2DeployBaselineIT.java) cần được gọi tường minh. Để kiểm tra trên bản cố định, xuất Git theo [hướng dẫn](baseline.md) và thêm `"-Ds2d.baselineRoot=$work/ba92ab6"` vào lệnh đầu tiên.
+Chạy từ thư mục gốc. [Source2DeployBaselineIT](../../analyzer-service/src/test/java/com/source2deploy/analyzerservice/Source2DeployBaselineIT.java) cần được gọi tường minh. Để kiểm tra trên bản cố định, xuất Git theo [hướng dẫn](00-baseline.md) và thêm `"-Ds2d.baselineRoot=$work/ba92ab6"` vào lệnh đầu tiên.
 
 ```powershell
 mvn -B -ntp -pl analyzer-service,deployment-service -am test "-Dtest=ProjectAnalysisEngineTest,MonorepoBaselineTest,Source2DeployBaselineIT,ComponentDiscoveryTest,LayoutPlanningTest,ManifestPlanningTest,ManifestContractTest,BuildInputLinksTest,LegacyWorkflowRoutingTest" "-Dsurefire.failIfNoSpecifiedTests=false"

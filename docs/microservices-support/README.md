@@ -1,14 +1,37 @@
 # Triển khai nhiều service từ một repository
 
-**Trạng thái** · Phân tích ban đầu tại `6e4b4f8` ngày 22/12/2026. Nhánh `feat/microservices-support` đã có [bộ mẫu](baseline.md), [hợp đồng dữ liệu](contracts.md), [phân loại thành phần](discovery.md), [lập kế hoạch build](build-context.md), [duyệt nhóm](release-groups.md), [build nhóm local](group-builds.md), [tổng hợp kết quả](group-results.md), [build 10 service](self-build-results.md), [chuẩn bị hạ tầng Docker local](sandbox.md), [migration PostgreSQL](sandbox-databases.md), [kiểm tra image có chữ ký](image-policy.md), [cluster Docker, Vault cùng kết nối runtime](sandbox-runtime.md), [rollout lần đầu](rollout.md), [nâng cấp, phục hồi bản ổn định](rollout-upgrades.md), [giám sát runtime](runtime-monitoring.md) và [hủy rollout, thử lại rollback](rollout-controls.md). Đã bổ sung [build theo thay đổi](incremental-builds.md) cho nhóm chỉ build. Xem [kế hoạch triển khai và kiểm thử](implementation-plan.md) và [luồng đang chạy](../deployment-flow.md).
+**Trạng thái** · Đã hoàn thành bước 0–9 trên môi trường thử và phần build theo thay đổi ở bước 10. Phân tích ban đầu dựa trên commit `6e4b4f8` ngày 22/12/2026. Xem [kế hoạch triển khai và kiểm thử](implementation-plan.md) và [luồng đang chạy](../deployment-flow.md).
 
 Source2Deploy có hai luồng. `/api/v1/deployments` chạy pipeline của một ứng dụng. `/api/v1/release-groups` lấy một snapshot, phân tích nhiều ứng dụng và dừng để người dùng chọn service. Sau khi duyệt, mỗi service đã chọn có một deployment con. Khi bật cho fixture đã kiểm soát, scheduler phát job theo giới hạn và lưu digest của từng service.
 
 **Mục tiêu đầu tiên** là dùng chính Source2Deploy làm đầu vào. Từ một snapshot, hệ thống phải phân biệt 10 service với 3 thư viện, cho phép chọn tập con, build từng service và đối chiếu từng digest với registry. Một nhóm chỉ được chuyển sang triển khai khi đạt chính sách phát hành. Việc xác nhận ứng dụng hoạt động trên môi trường đích có tiêu chí riêng.
 
+## Tài liệu theo bước triển khai
+
+| Bước trong kế hoạch | Tài liệu |
+|---|---|
+| [0](implementation-plan.md#step-0) | [Bộ mẫu kiểm chứng monorepo](00-baseline.md) |
+| [1](implementation-plan.md#step-1) | [Hợp đồng manifest và sự kiện nhóm](01-contracts.md) |
+| [2](implementation-plan.md#step-2) | [Nhận diện thành phần trong snapshot](02-discovery.md) |
+| [3](implementation-plan.md#step-3) | [Chọn build context và kiểm tra phụ thuộc](03-build-context.md) |
+| [4](implementation-plan.md#step-4) | [Tạo nhóm và duyệt manifest](04-release-groups.md) |
+| [5](implementation-plan.md#step-5) | [Lập lịch và build các service trong nhóm](05-group-builds.md) |
+| [6](implementation-plan.md#step-6) | [Kết quả build theo nhóm](06-group-results.md) |
+| [7](implementation-plan.md#step-7) | [Kiểm tra từ API đến container](07-pipeline-validation.md) · [Kết quả build Source2Deploy ngày 23/12/2026](07-self-build-results.md) |
+| [7.1](implementation-plan.md#step-7-1) | [Bảo vệ đầu vào và khôi phục worker](07.1-build-hardening.md) |
+| [8.1](implementation-plan.md#step-8-1) | [Chuẩn bị workload trên Docker local](08.1-sandbox.md) |
+| [8.2](implementation-plan.md#step-8-2) | [Migration PostgreSQL cho từng service](08.2-sandbox-databases.md) |
+| [8.3](implementation-plan.md#step-8-3) | [Xác minh image trước khi cấp hạ tầng](08.3-image-policy.md) |
+| [8.4](implementation-plan.md#step-8-4) | [Cluster Docker, Vault và kết nối runtime](08.4-sandbox-runtime.md) |
+| [9.1](implementation-plan.md#step-9-1) | [Rollout lần đầu trên Docker](09.1-rollout.md) |
+| [9.2](implementation-plan.md#step-9-2) | [Nâng cấp và phục hồi bản ổn định](09.2-rollout-upgrades.md) |
+| [9.3](implementation-plan.md#step-9-3) | [Giám sát runtime theo nhóm và service](09.3-runtime-monitoring.md) |
+| [9.4](implementation-plan.md#step-9-4) | [Hủy rollout và thử lại rollback](09.4-rollout-controls.md) |
+| [10](implementation-plan.md#step-10) | [Build theo thay đổi cho release group](10-incremental-builds.md) |
+
 ## 1. Kết quả phân tích monorepo
 
-**Kết quả mới ngày 23/12/2026** · Trên bản xuất Git `ba92ab6` và cây mã hiện tại, analyzer phân loại đúng 10 ứng dụng, 3 thư viện và 1 POM tổng hợp. Luồng một ứng dụng trả `AMBIGUOUS_PROJECT` với đúng 10 ứng viên. Chọn riêng thư viện trả `UNSUPPORTED_STACK`. [Bước 3](build-context.md) đã tạo 10 plan khớp Compose và tách các module nguồn khỏi điều kiện chờ giữa service.
+**Kết quả mới ngày 23/12/2026** · Trên bản xuất Git `ba92ab6` và cây mã hiện tại, analyzer phân loại đúng 10 ứng dụng, 3 thư viện và 1 POM tổng hợp. Luồng một ứng dụng trả `AMBIGUOUS_PROJECT` với đúng 10 ứng viên. Chọn riêng thư viện trả `UNSUPPORTED_STACK`. [Bước 3](03-build-context.md) đã tạo 10 plan khớp Compose và tách các module nguồn khỏi điều kiện chờ giữa service.
 
 ### Số liệu ban đầu
 
@@ -54,7 +77,7 @@ Ví dụ một phần tử trong manifest đề xuất. Trích đoạn lược b
 
 Các module trong `sourceModules` được Maven biên dịch trong job này. Chúng không tạo image hay job độc lập. Hai mảng rỗng cho biết service có thể build độc lập và không yêu cầu service nội bộ nào healthy trước. Khi phát hành cần xác nhận các phụ thuộc runtime.
 
-**Đã kiểm chứng ở bước 0** · Tại `ba92ab6`, Dockerfile của source-service chỉ copy một phần reactor. Maven báo thiếu 12 module. Commit `b011408` sửa [Dockerfile](../../source-service/Dockerfile#L6) để build từ gốc repo. [Build đối chứng](baseline.md) đã thành công với cả 10 service. Mốc này chỉ xác nhận đầu vào cho scheduler.
+**Đã kiểm chứng ở bước 0** · Tại `ba92ab6`, Dockerfile của source-service chỉ copy một phần reactor. Maven báo thiếu 12 module. Commit `b011408` sửa [Dockerfile](../../source-service/Dockerfile#L6) để build từ gốc repo. [Build đối chứng](00-baseline.md) đã thành công với cả 10 service. Mốc này chỉ xác nhận đầu vào cho scheduler.
 
 ## 2. Đối chiếu 16 vấn đề
 
@@ -66,13 +89,13 @@ Số thứ tự bám theo mục 14 của tài liệu *Source2Deploy Microservice
 | 2 | Dependency | Bản nháp tách source dùng chung, artifact, điều kiện chờ và liên lạc. Chặn artifact chưa có cơ chế bàn giao | 3 |
 | 3 | Job độc lập | Đã liên kết nhóm với các deployment con và có bảng lịch sử job. Scheduler cấp job cho từng service | 4–5 |
 | 4 | Build song song | [BuildQueue](../../build-service/src/main/java/com/source2deploy/buildservice/infrastructure/persistence/BuildQueue.java#L117) cho phép nhiều worker claim job. Đã có giới hạn chung và theo nhóm. Dockerfile có thể nhận image đầu vào theo digest | 5–6 |
-| 5 | Shared library | Analyzer kiểm tra context và module Maven. [Build theo thay đổi](incremental-builds.md) so sánh đầu vào từng service và các image phụ thuộc | 2–3, 10 |
+| 5 | Shared library | Analyzer kiểm tra context và module Maven. [Build theo thay đổi](10-incremental-builds.md) so sánh đầu vào từng service và các image phụ thuộc | 2–3, 10 |
 | 6 | Dockerfile | [DockerRecipe](../../build-service/src/main/java/com/source2deploy/buildservice/infrastructure/runner/DockerRecipe.java#L16) cho phép context riêng với Dockerfile sẵn. Mẫu tự sinh còn yêu cầu context trùng root ứng dụng | 3, 5 |
 | 7 | Image version | [ContainerRunner](../../build-service/src/main/java/com/source2deploy/buildservice/infrastructure/runner/ContainerRunner.java#L54) dùng repository riêng cho từng service trong nhóm và tag kèm commit, job. Mỗi lần build lưu digest và phiên bản manifest | 5 |
 | 8 | Registry | Có local và ECR. Cần kiểm tra quyền, lưu giữ image để rollback và đối chiếu digest. Harbor là lựa chọn adapter khi cần | 5, 8, 10 |
 | 9 | Triển khai theo nhóm | [Infrastructure](../../infrastructure-service/src/main/java/com/source2deploy/infrastructureservice/application/service/InfrastructureApplicationService.java#L35) tạo ARN mô phỏng. [Deploy](../../deploy-service/src/main/java/com/source2deploy/deployservice/application/service/DeployApplicationService.java#L65) ghi URL rồi kích hoạt release. Cần kiểm tra workload thực | 6, 8–9 |
 | 10 | Giao tiếp | Chưa cấp DNS nội bộ, network, cổng, TLS và ingress cho service của người dùng | 8 |
-| 11 | Database | Flyway của nền tảng quản lý schema nội bộ. Sandbox áp dụng [migration đã duyệt](sandbox-databases.md) trên database ứng dụng riêng | 8–9 |
+| 11 | Database | Flyway của nền tảng quản lý schema nội bộ. Sandbox áp dụng [migration đã duyệt](08.2-sandbox-databases.md) trên database ứng dụng riêng | 8–9 |
 | 12 | Cấu hình | [Adapter hiện tại](../../deployment-service/src/main/java/com/source2deploy/deploymentservice/infrastructure/persistence/JpaEnvironmentVariablesAdapter.java#L27) đưa reference vào event, còn giá trị gốc lưu ở DB. Thiếu phạm vi service, môi trường và cơ chế cấp secret lúc chạy | 4, 8 |
 | 13 | Lỗi một phần | Đã xử lý chặn theo phụ thuộc, tổng hợp lỗi, retry, hủy và rollback trên sandbox | 6, 9 |
 | 14 | Giám sát | Đã có log theo nhóm, service và lần chạy, cùng số đếm trạng thái. Còn sức khỏe runtime | 6, 9 |
@@ -114,4 +137,4 @@ flowchart TD
 | Build thật trên máy local | Cùng 1 snapshot, 10 job cho 10 service, 10 ánh xạ service → digest được registry xác nhận. Trường hợp 1 job lỗi phát 0 lệnh hạ tầng với chính sách mặc định |
 | Phát hành trên môi trường thử | Kiểm tra endpoint thật, DNS nội bộ, readiness, giới hạn quyền và rollback về digest trước. URL mô phỏng không đủ để nghiệm thu mốc này |
 
-Đã hoàn thành [bước 0](baseline.md), [bước 1](contracts.md), [bước 2](discovery.md), [bước 3](build-context.md), [bước 4](release-groups.md), [bước 5 cho fixture local](group-builds.md), [bước 6](group-results.md) và [bước 7 với 10/10 service](self-build-results.md). Xem [bước 7.1 về bảo vệ build và khôi phục worker](build-hardening.md). Tiếp theo là [bước 8 — Chuẩn bị hạ tầng và dữ liệu trên môi trường thử](implementation-plan.md#step-8). Kết quả test cho luồng cũ được ghi riêng tại [Build Service](../build-service/README.md).
+Kết quả kiểm thử luồng một ứng dụng được ghi riêng tại [Build Service](../build-service/README.md).

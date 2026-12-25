@@ -11,7 +11,7 @@
 | `source-service/Dockerfile` tại `ba92ab6`, context `.` | Maven báo thiếu 12 module của `/pom.xml` | Lỗi nằm ở cách Dockerfile copy reactor ngay cả khi chọn đúng context |
 | Cùng context tại `b011408` | Image source build được. Kiểm tra trong container có `/app/app.jar`, Git và user `appuser` | Đã sửa riêng Dockerfile và bỏ lệnh bỏ qua lỗi Maven |
 
-[MonorepoBaselineTest](../../analyzer-service/src/test/java/com/source2deploy/analyzerservice/MonorepoBaselineTest.java) và [Source2DeployBaselineIT](../../analyzer-service/src/test/java/com/source2deploy/analyzerservice/Source2DeployBaselineIT.java) đã cập nhật kỳ vọng theo [bước 2](discovery.md). Analyzer hiện loại thư viện và module test khỏi danh sách có thể chọn. Từ [bước 3](build-context.md), test kiểm tra context gốc cho cả hai ứng dụng mẫu và cả 10 service thật. Bảng trên giữ lại kết quả ban đầu.
+[MonorepoBaselineTest](../../analyzer-service/src/test/java/com/source2deploy/analyzerservice/MonorepoBaselineTest.java) và [Source2DeployBaselineIT](../../analyzer-service/src/test/java/com/source2deploy/analyzerservice/Source2DeployBaselineIT.java) đã cập nhật kỳ vọng theo [bước 2](02-discovery.md). Analyzer hiện loại thư viện và module test khỏi danh sách có thể chọn. Từ [bước 3](03-build-context.md), test kiểm tra context gốc cho cả hai ứng dụng mẫu và cả 10 service thật. Bảng trên giữ lại kết quả ban đầu.
 
 ## Kết quả kiểm thử tại bước 0
 

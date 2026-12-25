@@ -1,12 +1,12 @@
-# Build theo thay đổi cho release group
+# Bước 10 — Build theo thay đổi cho release group
 
-[Bước 10](implementation-plan.md#step-10) · [Duyệt nhóm](release-groups.md) · [Scheduler và worker](group-builds.md) · [Xác minh image](image-policy.md)
+[Bước 10](implementation-plan.md#step-10) · [Duyệt nhóm](04-release-groups.md) · [Scheduler và worker](05-group-builds.md) · [Xác minh image](08.3-image-policy.md)
 
 Khi duyệt một nhóm **chỉ build**, truyền `reuseFromGroupId` để so sánh với một nhóm đã build thành công. Service có đầu vào giữ nguyên và digest còn tồn tại có thể dùng lại image. Mỗi service vẫn có deployment con để theo dõi kết quả. Bỏ trường này để yêu cầu build mới cho toàn bộ nhóm.
 
 ## Cách dùng
 
-1. Triển khai migration V12 và phiên bản mới của deployment-service cùng analyzer-service. Thiết lập [quyền và cấu hình build local](group-builds.md). Giữ `RELEASE_BUILD_TRUSTED_SOURCE` của deployment-service và build-service trùng với `<projectId>@<commit>` đang chuẩn bị build. Khi đổi commit, cập nhật cả hai tiến trình. Việc chọn nhóm mốc không cấp thêm quyền cho commit.
+1. Triển khai migration V12 và phiên bản mới của deployment-service cùng analyzer-service. Thiết lập [quyền và cấu hình build local](05-group-builds.md). Giữ `RELEASE_BUILD_TRUSTED_SOURCE` của deployment-service và build-service trùng với `<projectId>@<commit>` đang chuẩn bị build. Khi đổi commit, cập nhật cả hai tiến trình. Việc chọn nhóm mốc không cấp thêm quyền cho commit.
 2. Tạo và duyệt nhóm đầu tiên như bình thường. Chờ `BUILD_SUCCEEDED`. Lưu `data.id` làm mốc. Cần cùng chủ nhóm, project, repository URL, branch và môi trường.
 3. Tạo nhóm cho commit tiếp theo. Khi nhóm ở `AWAITING_APPROVAL`, đọc `data.proposal.draft.manifestVersion` và chọn **đầy đủ** các service mong muốn cùng dependency. Gửi `POST /api/v1/release-groups/{id}/approve` với bearer token có `deployment:create`, khóa `Idempotency-Key` mới và body như dưới đây. Thay UUID và tên service theo nhóm thực tế.
 

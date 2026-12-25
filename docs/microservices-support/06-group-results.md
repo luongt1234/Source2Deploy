@@ -1,10 +1,12 @@
 # Bước 6 — Kết quả build theo nhóm
 
-Sau khi [scheduler cấp job](group-builds.md), mỗi deployment con giữ kết quả riêng. Nhóm mặc định chỉ build và xác minh image. Kể cả khi tất cả service thành công, hệ thống chỉ gửi yêu cầu hạ tầng nếu cả người duyệt và máy chủ cùng bật rollout.
+[Kế hoạch](implementation-plan.md#step-6)
+
+Sau khi [scheduler cấp job](05-group-builds.md), mỗi deployment con giữ kết quả riêng. Nhóm mặc định chỉ build và xác minh image. Kể cả khi tất cả service thành công, hệ thống chỉ gửi yêu cầu hạ tầng nếu cả người duyệt và máy chủ cùng bật rollout.
 
 ## Ví dụ ba service
 
-Gửi phần thân sau đến `POST /api/v1/release-groups/{id}/approve` với [quyền và khóa idempotency](release-groups.md). Trong ví dụ, Dockerfile của `api` đã khai báo `ARG S2D_IMAGE_BASE` và sử dụng giá trị này. `worker` build độc lập.
+Gửi phần thân sau đến `POST /api/v1/release-groups/{id}/approve` với [quyền và khóa idempotency](04-release-groups.md). Trong ví dụ, Dockerfile của `api` đã khai báo `ARG S2D_IMAGE_BASE` và sử dụng giá trị này. `worker` build độc lập.
 
 ```json
 {
@@ -48,7 +50,7 @@ flowchart TD
 | Một job thất bại | Các service phụ thuộc trực tiếp hoặc gián tiếp chuyển sang `BLOCKED` với `DEPENDENCY_FAILED`. Job độc lập tiếp tục. Khi hết việc khả thi, nhóm sang `BUILD_FAILED`. |
 | Worker thử lại | Giữ cùng job, stage, số lần chạy của deployment và slot. |
 | Người dùng gọi `POST /api/v1/release-groups/{id}/services/base/retry` | Khi snapshot còn hạn, đặt lại riêng service lỗi. Scheduler cấp job và stage mới, giữ lịch sử cũ và digest đã có. Chỉ mở lại service bị chặn khi đã đủ đầu vào. |
-| Gọi `POST /api/v1/release-groups/{id}/cancel` khi đang build | Dừng cấp job. Hủy ngay các service đang chờ hoặc bị chặn. Với job đang chạy, gửi lệnh hủy đúng job, deployment và stage. Chờ kết quả hoặc deadline trước khi kết thúc. Image đã push có thể còn ở registry. Sau build, xem [hủy rollout](rollout-controls.md). |
+| Gọi `POST /api/v1/release-groups/{id}/cancel` khi đang build | Dừng cấp job. Hủy ngay các service đang chờ hoặc bị chặn. Với job đang chạy, gửi lệnh hủy đúng job, deployment và stage. Chờ kết quả hoặc deadline trước khi kết thúc. Image đã push có thể còn ở registry. Sau build, xem [hủy rollout](09.4-rollout-controls.md). |
 
 [Consumer](../../deployment-service/src/main/java/com/source2deploy/deploymentservice/infrastructure/messaging/consumer/GroupBuildResultConsumer.java) chỉ nhận kết quả chính. [Kho trạng thái](../../deployment-service/src/main/java/com/source2deploy/deploymentservice/infrastructure/persistence/ReleaseBuildStore.java) ghi inbox theo consumer và event ID, khóa nhóm, đối chiếu project, snapshot, phiên bản, service, deployment, job và stage. Cập nhật attempt, slot, deployment, trạng thái nhóm và outbox trong cùng giao dịch. Nếu rollback, có thể xử lý lại cùng event ID. Bản tin muộn không thay đổi job đã kết thúc.
 
@@ -58,7 +60,7 @@ flowchart TD
 
 Mặc định `RELEASE_ROLLOUT_ENABLED=false` trên deployment-service. Nếu gửi `"rollout": true` khi cờ này tắt, API trả 409. Khi cờ bật, bỏ qua trường `rollout` vẫn chỉ build. [Bộ phát sự kiện](../../deployment-service/src/main/java/com/source2deploy/deploymentservice/infrastructure/persistence/ReleaseBuildEvents.java) kiểm tra lại cờ, bản duyệt, chính sách `ALL_OR_NOTHING` và tập image trước khi ghi lệnh.
 
-[Migration V8](../../deployment-service/src/main/resources/db/migration/V8__release_transitions.sql) giới hạn một lệnh cho mỗi nhóm, phiên bản và bước chuyển. Lệnh `GroupInfrastructureRequestedEvent` trên `group.infrastructure.events` chứa ID lệnh, nhóm, phiên bản, project, môi trường và ánh xạ service sang image theo digest. Lệnh còn mang `workloads` từ manifest đã duyệt, gồm cổng, visibility, readiness và `configRefs`. [Worker sandbox ở bước 8](sandbox.md) có thể nhận lại cùng `commandId` để đối chiếu với Docker. Nhóm giữ `BUILD_SUCCEEDED` và trả thêm trường `rollout` khi [bộ điều phối](rollout.md) phát quyết định cho nhóm.
+[Migration V8](../../deployment-service/src/main/resources/db/migration/V8__release_transitions.sql) giới hạn một lệnh cho mỗi nhóm, phiên bản và bước chuyển. Lệnh `GroupInfrastructureRequestedEvent` trên `group.infrastructure.events` chứa ID lệnh, nhóm, phiên bản, project, môi trường và ánh xạ service sang image theo digest. Lệnh còn mang `workloads` từ manifest đã duyệt, gồm cổng, visibility, readiness và `configRefs`. [Worker sandbox ở bước 8](08.1-sandbox.md) có thể nhận lại cùng `commandId` để đối chiếu với Docker. Nhóm giữ `BUILD_SUCCEEDED` và trả thêm trường `rollout` khi [bộ điều phối](09.1-rollout.md) phát quyết định cho nhóm.
 
 ## Kiểm chứng
 

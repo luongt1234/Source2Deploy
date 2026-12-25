@@ -15,7 +15,7 @@ import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-/** Run explicitly against a clean export of ba92ab6. See docs/microservices-support/baseline.md. */
+/** Run explicitly against a clean export of ba92ab6. See docs/microservices-support/00-baseline.md. */
 class Source2DeployBaselineIT {
     private static final Set<String> SERVICES = Set.of(
             "analyzer-service", "auth-service", "build-service", "deploy-service", "deployment-service",

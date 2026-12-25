@@ -1,8 +1,8 @@
-# Hợp đồng manifest và sự kiện nhóm
+# Bước 1 — Hợp đồng manifest và sự kiện nhóm
 
 [Bước 1](implementation-plan.md#step-1) · 23/12/2026 · [Mã nguồn DTO](../../shared/event-contracts/src/main/java/com/source2deploy/event/manifest)
 
-**Phạm vi đã có** gồm DTO bất biến, kiểm tra dữ liệu, đường ghi lệnh phân tích vào outbox và quy tắc phân tách sự kiện. Luồng đơn vẫn chạy độc lập. [Luồng nhóm](release-groups.md) đã tạo bản nháp, lưu bản duyệt và tạo deployment con. [Bước 5](group-builds.md) đã bật lập lịch cho fixture local có cấu hình cho phép.
+**Phạm vi đã có** gồm DTO bất biến, kiểm tra dữ liệu, đường ghi lệnh phân tích vào outbox và quy tắc phân tách sự kiện. Luồng đơn vẫn chạy độc lập. [Luồng nhóm](04-release-groups.md) đã tạo bản nháp, lưu bản duyệt và tạo deployment con. [Bước 5](05-group-builds.md) đã bật lập lịch cho fixture local có cấu hình cho phép.
 
 ## Từ phân tích đến phê duyệt
 
@@ -64,16 +64,16 @@ Dữ liệu minh họa dưới đây dùng một service. [ManifestContractTest]
 
 ## Quan hệ trong bản nháp
 
-Từ [bước 3](build-context.md), `ServiceDefinition` có thêm `runtimeLinks` tùy chọn. Mỗi mục gồm `target`, `relation`, `evidencePath` và `requiredStart`. Bản ghi cũ thiếu trường này được đọc thành danh sách rỗng. Khi rỗng, trường được lược bỏ khỏi JSON. Schema của `BuildPlanDto` giữ nguyên.
+Từ [bước 3](03-build-context.md), `ServiceDefinition` có thêm `runtimeLinks` tùy chọn. Mỗi mục gồm `target`, `relation`, `evidencePath` và `requiredStart`. Bản ghi cũ thiếu trường này được đọc thành danh sách rỗng. Khi rỗng, trường được lược bỏ khỏi JSON. Schema của `BuildPlanDto` giữ nguyên.
 
-`DeploymentManifest` kiểm tra đích và chu trình riêng cho build và runtime. Mỗi cạnh `buildDependsOn` phải tương ứng với một [đầu vào image theo digest](group-results.md) trong `imageInputs` của Dockerfile có sẵn. Các loại artifact còn lại trả `UNSUPPORTED_BUILD_ARTIFACT`. `ApprovedRelease` kiểm tra tập service được chọn có đủ các đích chờ bắt buộc.
+`DeploymentManifest` kiểm tra đích và chu trình riêng cho build và runtime. Mỗi cạnh `buildDependsOn` phải tương ứng với một [đầu vào image theo digest](06-group-results.md) trong `imageInputs` của Dockerfile có sẵn. Các loại artifact còn lại trả `UNSUPPORTED_BUILD_ARTIFACT`. `ApprovedRelease` kiểm tra tập service được chọn có đủ các đích chờ bắt buộc.
 
 ## Định tuyến Kafka
 
 | Topic | Mục đích | Bảo vệ luồng cũ |
 | --- | --- | --- |
 | `manifest.analysis.events` | Lệnh phân tích và phản hồi manifest | Dùng [enqueueManifestAnalysis](../../deployment-service/src/main/java/com/source2deploy/deploymentservice/application/port/output/DeploymentOutboxPort.java). Adapter kiểm tra topic, loại event và ID. Consumer phân tích cũ chỉ xử lý `AnalysisRequestedEvent` |
-| `release.group.events` | Thông báo bản duyệt và yêu cầu retry của [nhóm](release-groups.md) | Chỉ mang ID nhóm, phiên bản và danh sách service. Scheduler phải đọc lại trạng thái nhóm |
+| `release.group.events` | Thông báo bản duyệt và yêu cầu retry của [nhóm](04-release-groups.md) | Chỉ mang ID nhóm, phiên bản và danh sách service. Scheduler phải đọc lại trạng thái nhóm |
 | `group.build.events` | Dành cho lệnh nhóm và kết quả build thành công, thất bại | Worker xử lý lệnh build và hủy riêng theo nhóm. Consumer `build.events` từ chối lệnh build hoặc hủy có group. Consumer deployment cũ bỏ qua kết quả nhóm |
 | `group.registry.events` | Audit khi push image của nhóm | Có ID job, stage và group. Sự kiện audit không được chuyển trạng thái deployment |
 

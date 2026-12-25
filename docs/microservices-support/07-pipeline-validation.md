@@ -1,5 +1,7 @@
 # Bước 7 — Kiểm tra từ API đến container
 
+[Kế hoạch](implementation-plan.md#step-7)
+
 [BuildPipelineIT](../../build-service/src/test/java/com/source2deploy/buildservice/BuildPipelineIT.java) gọi HTTP trực tiếp tới deployment-service bằng khóa gateway tạm. [PipelineSource](../../source-service/src/test/java/com/source2deploy/fixtures/PipelineSource.java) thay phần lấy Git bằng mã mẫu. Source thực hiện nén, lưu snapshot và phát sự kiện. Luồng tiếp tục qua analyzer, deployment, build, registry và monitoring.
 
 ## Cách chạy lại
@@ -59,7 +61,7 @@ Chế độ này giữ consumer Kafka và outbox của build-service trong JVM k
 | Hủy `app-5` | Gọi API khi worker đã bắt đầu build. Kiểm tra trạng thái `CANCELLED` ở cả job và nhóm |
 | Deadline của `app-9` | Đưa deadline của attempt tại deployment-service về quá khứ bằng SQL trong DB thử nghiệm. Worker thật vẫn chạy. Kết quả muộn bị bỏ qua, service không nhận digest và `app-7` bị chặn |
 | Retry sau timeout | API tạo job mới cho `app-9`. Sau khi có digest, `app-7` được mở lại. Kiểm tra label `base` từ image đã nạp theo digest và gọi HTTP tới container |
-| Dữ liệu nhạy cảm | Fixture không có `.dockerignore`. Worker lọc `.env`, `nested/.ENV.production` và `nested/identity.pem` trước Docker. Test kiểm tra context, output của lệnh lỗi, log, outbox, cấu hình và từng layer gzip của image mẫu được tải để kiểm tra HTTP. Xem [giới hạn và các ca restart khi push](build-hardening.md) |
+| Dữ liệu nhạy cảm | Fixture không có `.dockerignore`. Worker lọc `.env`, `nested/.ENV.production` và `nested/identity.pem` trước Docker. Test kiểm tra context, output của lệnh lỗi, log, outbox, cấu hình và từng layer gzip của image mẫu được tải để kiểm tra HTTP. Xem [giới hạn và các ca restart khi push](07.1-build-hardening.md) |
 
 ## Build Source2Deploy
 
@@ -69,4 +71,4 @@ mvn -B -ntp -pl build-service -am test "-Dtest=BuildPipelineIT#deploymentThrough
 
 Cần có Git và commit `b13809d0c855216deb7d34d954a85f6a79651d1c` trong repository local. `PipelineSource` xuất đúng cây mã bằng `git archive`. Cặp project UUID tạm và commit này được cấu hình tại cả scheduler lẫn worker. Các thay đổi chưa commit không đi vào snapshot. Test duyệt cả 10 service, xác nhận mỗi service có đúng một job, một kết quả đã xử lý, log monitoring và không có lệnh hạ tầng. Test tải manifest theo tag và theo digest, băm lại dữ liệu rồi đối chiếu với DB. Registry được Testcontainers thu hồi khi kết thúc.
 
-Xem [bảng job và digest của lần chạy](self-build-results.md). Phạm vi nghiệm thu là build và xác minh image. Khởi động đồng bộ cả hệ thống với database, broker và các secret runtime thuộc các bước sau.
+Xem [bảng job và digest của lần chạy](07-self-build-results.md). Phạm vi nghiệm thu là build và xác minh image. Khởi động đồng bộ cả hệ thống với database, broker và các secret runtime thuộc các bước sau.

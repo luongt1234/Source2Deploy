@@ -1,10 +1,12 @@
 # Bước 5 — Lập lịch và build các service trong nhóm
 
-Sau khi [duyệt manifest](release-groups.md), mỗi service đã chọn có một deployment con. Trong chế độ thử local, scheduler cấp job cho từng deployment con đang chờ, worker tạo image và registry xác nhận digest. Nhóm dừng tại `BUILD_SUCCEEDED`, `BUILD_FAILED` hoặc `CANCELLED`. Mặc định chỉ build. Có thể chọn [mốc so sánh](incremental-builds.md) khi duyệt để dùng lại image không đổi. Xem [điều kiện gửi yêu cầu hạ tầng chung](group-results.md).
+[Kế hoạch](implementation-plan.md#step-5)
+
+Sau khi [duyệt manifest](04-release-groups.md), mỗi service đã chọn có một deployment con. Trong chế độ thử local, scheduler cấp job cho từng deployment con đang chờ, worker tạo image và registry xác nhận digest. Nhóm dừng tại `BUILD_SUCCEEDED`, `BUILD_FAILED` hoặc `CANCELLED`. Mặc định chỉ build. Có thể chọn [mốc so sánh](10-incremental-builds.md) khi duyệt để dùng lại image không đổi. Xem [điều kiện gửi yêu cầu hạ tầng chung](06-group-results.md).
 
 ## Bật trên fixture đã kiểm soát
 
-Mặc định `RELEASE_BUILD_TRUSTED_SOURCE` rỗng. Nhóm đã duyệt sẽ chờ ở `APPROVED`. Để chạy thử, dùng cùng giá trị `<project UUID>@<commit Git đầy đủ>` trên deployment-service và build-service, với commit đã được rà soát. Có thể lấy ID project và commit từ `data.proposal.draft.source` trước khi duyệt. Cấp quyền project và môi trường theo [hướng dẫn bước 4](release-groups.md).
+Mặc định `RELEASE_BUILD_TRUSTED_SOURCE` rỗng. Nhóm đã duyệt sẽ chờ ở `APPROVED`. Để chạy thử, dùng cùng giá trị `<project UUID>@<commit Git đầy đủ>` trên deployment-service và build-service, với commit đã được rà soát. Có thể lấy ID project và commit từ `data.proposal.draft.source` trước khi duyệt. Cấp quyền project và môi trường theo [hướng dẫn bước 4](04-release-groups.md).
 
 | Biến | Service | Ý nghĩa |
 | --- | --- | --- |
@@ -65,7 +67,7 @@ Repository nhóm có dạng `<registry>/<prefix>/<projectId>/<serviceKey>`. Khó
 
 `mvn verify` qua 186 test trên 14 module. Hai lượt riêng `BuildPipelineIT` và `Source2DeployBaselineIT` lần lượt qua 8 và 5 test. Không có test bị bỏ qua. `docker compose config --quiet` thành công.
 
-Bài tích hợp lấy một snapshot, sinh 10 plan, duyệt 3 service và xác minh 3 digest khác nhau. Hai job đầu chạy chồng thời gian. Job thứ ba được cấp khi có slot và digest của job đầu tiên. Test đọc cấu hình OCI để đối chiếu label `base` với tham chiếu image đã truyền vào Dockerfile. Không có lệnh hạ tầng cho nhóm. Bài chạy riêng trên Source2Deploy đã [xác minh đủ 10 image](self-build-results.md).
+Bài tích hợp lấy một snapshot, sinh 10 plan, duyệt 3 service và xác minh 3 digest khác nhau. Hai job đầu chạy chồng thời gian. Job thứ ba được cấp khi có slot và digest của job đầu tiên. Test đọc cấu hình OCI để đối chiếu label `base` với tham chiếu image đã truyền vào Dockerfile. Không có lệnh hạ tầng cho nhóm. Bài chạy riêng trên Source2Deploy đã [xác minh đủ 10 image](07-self-build-results.md).
 
 ## Chạy lại kiểm thử
 
@@ -80,4 +82,4 @@ mvn -B -ntp -pl analyzer-service -am test "-Dtest=Source2DeployBaselineIT" "-Dsu
 
 - [ReleaseGroupIntegrationTest](../../deployment-service/src/test/java/com/source2deploy/deploymentservice/ReleaseGroupIntegrationTest.java) kiểm tra hai scheduler tranh slot, hạn snapshot, timeout, hủy, retry, kết quả lặp hoặc đến muộn và digest không hợp lệ trên PostgreSQL.
 - [BuildPublishingTest](../../build-service/src/test/java/com/source2deploy/buildservice/BuildPublishingTest.java) kiểm tra việc claim, mất lease, xác định đúng nhóm khi hủy, phát lại và khôi phục dữ liệu push. [RegistryTestSupportTest](../../build-service/src/test/java/com/source2deploy/buildservice/infrastructure/runner/RegistryTestSupportTest.java) mô phỏng phản hồi lỗi sau khi registry đã ghi manifest.
-- [BuildPipelineIT](../../build-service/src/test/java/com/source2deploy/buildservice/BuildPipelineIT.java) chạy qua HTTP, Kafka, PostgreSQL, MinIO, Docker Buildx và registry local. [Checkout thử](../../source-service/src/test/java/com/source2deploy/fixtures/PipelineSource.java) sinh 10 ứng dụng. Duyệt hai nhóm riêng gồm hai và ba service dùng chung một file ở gốc, giới hạn hai job. [Bài kiểm tra HTTP](pipeline-validation.md) tải từng image theo digest và kiểm tra phản hồi của từng service. Test đối chiếu thời gian bắt đầu và kết thúc, tải manifest theo tag, tính lại SHA-256 và so sánh với digest đã lưu. Luồng nhóm yêu cầu số lệnh cấp hạ tầng bằng 0.
+- [BuildPipelineIT](../../build-service/src/test/java/com/source2deploy/buildservice/BuildPipelineIT.java) chạy qua HTTP, Kafka, PostgreSQL, MinIO, Docker Buildx và registry local. [Checkout thử](../../source-service/src/test/java/com/source2deploy/fixtures/PipelineSource.java) sinh 10 ứng dụng. Duyệt hai nhóm riêng gồm hai và ba service dùng chung một file ở gốc, giới hạn hai job. [Bài kiểm tra HTTP](07-pipeline-validation.md) tải từng image theo digest và kiểm tra phản hồi của từng service. Test đối chiếu thời gian bắt đầu và kết thúc, tải manifest theo tag, tính lại SHA-256 và so sánh với digest đã lưu. Luồng nhóm yêu cầu số lệnh cấp hạ tầng bằng 0.
