@@ -29,7 +29,7 @@ public class AnalyzerKafkaConfig {
 
         DeadLetterPublishingRecoverer recoverer = new DeadLetterPublishingRecoverer(
                 kafkaTemplate,
-                (record, ex) -> new TopicPartition(ANALYSIS_DLT_TOPIC, record.partition())
+                (record, ex) -> new TopicPartition(record.topic() + ".DLT", record.partition())
         );
         DefaultErrorHandler errorHandler = new DefaultErrorHandler(recoverer, new FixedBackOff(1_000L, 2L));
         errorHandler.addNotRetryableExceptions(

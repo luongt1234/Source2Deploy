@@ -10,20 +10,7 @@ import com.source2deploy.event.build.*;
 
 import org.apache.commons.compress.archivers.tar.*;
 import org.junit.jupiter.api.*;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.kafka.core.KafkaTemplate;
-import org.springframework.test.context.DynamicPropertyRegistry;
-import org.springframework.test.context.DynamicPropertySource;
-import org.testcontainers.containers.GenericContainer;
-import org.testcontainers.containers.KafkaContainer;
-import org.testcontainers.containers.PostgreSQLContainer;
-import org.testcontainers.containers.wait.strategy.Wait;
-import org.testcontainers.junit.jupiter.*;
-
 import software.amazon.awssdk.core.sync.RequestBody;
-import software.amazon.awssdk.services.s3.S3Client;
 
 import java.io.*;
 import java.net.*;
@@ -35,77 +22,14 @@ import java.util.*;
 import java.util.concurrent.TimeUnit;
 import java.util.zip.GZIPOutputStream;
 
-/** Explicit opt-in: executes Docker builds and runs only the fixed fixtures below. */
-@Testcontainers
-@org.springframework.test.annotation.DirtiesContext
-@org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc
-@SpringBootTest(
-        properties = {
-            "build.mode=local",
-            "build.poll-ms=100",
-            "build.outbox-ms=100",
-            "STORAGE_S3_ACCESS_KEY=buildtest",
-            "STORAGE_S3_SECRET_KEY=buildtest123",
-            "STORAGE_S3_BUCKET=snapshots"
-        })
-class BuildPipelineIT {
-    @Container
-    static final PostgreSQLContainer<?> pg = new PostgreSQLContainer<>("postgres:16-alpine");
-
-    @Container
-    static final KafkaContainer broker =
-            new KafkaContainer(
-                    org.testcontainers.utility.DockerImageName.parse(
-                            "confluentinc/cp-kafka:7.6.1"));
-
-    @Container
-    static final GenericContainer<?> minio =
-            new GenericContainer<>("bitnamilegacy/minio:latest")
-                    .withEnv("MINIO_ROOT_USER", "buildtest")
-                    .withEnv("MINIO_ROOT_PASSWORD", "buildtest123")
-                    .withExposedPorts(9000)
-                    .waitingFor(Wait.forHttp("/minio/health/live").forPort(9000));
-
-    @Container
-    static final GenericContainer<?> registry =
-            new GenericContainer<>("registry:2")
-                    .withExposedPorts(5000)
-                    .waitingFor(Wait.forHttp("/v2/"));
-
-    @DynamicPropertySource
-    static void configure(DynamicPropertyRegistry r) throws IOException {
-        var gateway =
-                java.nio.file.Files.writeString(
-                        java.nio.file.Files.createTempFile("s2d-build-test", ".key"),
-                        "e".repeat(64));
-        gateway.toFile().deleteOnExit();
-        r.add("security.gateway.key-file", gateway::toString);
-        r.add("spring.datasource.url", pg::getJdbcUrl);
-        r.add("spring.datasource.username", pg::getUsername);
-        r.add("spring.datasource.password", pg::getPassword);
-        r.add("spring.kafka.bootstrap-servers", broker::getBootstrapServers);
-        r.add("STORAGE_S3_ENDPOINT", () -> "http://localhost:" + minio.getMappedPort(9000));
-        r.add("BUILD_REGISTRY", () -> "http://localhost:" + registry.getMappedPort(5000));
-    }
-
-    @Autowired KafkaTemplate<String, Object> kafka;
-    @Autowired JdbcTemplate db;
-    @Autowired org.springframework.test.web.servlet.MockMvc api;
-    @Autowired S3Client storage;
-    final UUID project = UUID.randomUUID();
-    final UUID snapshot = UUID.randomUUID();
-    final UUID job = UUID.randomUUID();
-    final UUID deployment = UUID.randomUUID();
-    final UUID stage = UUID.randomUUID();
-
-    @BeforeEach
-    void bucket() {
-        if (storage.listBuckets().buckets().isEmpty())
-            storage.createBucket(b -> b.bucket("snapshots"));
-    }
-
+class BuildPipelineIT extends PipelineEnvironment {
     void submit(Map<String, String> files, BuildConfigurationDto cfg, String tool, boolean corrupt)
             throws Exception {
+        submit(files, cfg, tool, corrupt, 240);
+    }
+
+    void submit(Map<String, String> files, BuildConfigurationDto cfg, String tool, boolean corrupt,
+                int deadlineSeconds) throws Exception {
         var bytes = new ByteArrayOutputStream();
         try (var tar = new TarArchiveOutputStream(new GZIPOutputStream(bytes))) {
             for (var entry : files.entrySet()) {
@@ -146,7 +70,7 @@ class BuildPipelineIT {
                         Instant.now(),
                         corrupt ? "0".repeat(64) : checksum,
                         (long) bytes.size(),
-                        Instant.now().plusSeconds(240),
+                        Instant.now().plusSeconds(deadlineSeconds),
                         "fixture");
         var event = DomainEvent.of("BuildRequestedEvent", deployment, deployment, request);
         for (int i = 0; i < 2; i++)
@@ -164,77 +88,6 @@ class BuildPipelineIT {
                                         == 1);
     }
 
-    @org.junit.jupiter.api.io.TempDir java.nio.file.Path tmp;
-
-    private void add(TarArchiveOutputStream tar, String name, byte[] data) throws IOException {
-        var file = new TarArchiveEntry(name);
-        file.setSize(data.length);
-        tar.putArchiveEntry(file);
-        tar.write(data);
-        tar.closeArchiveEntry();
-    }
-
-    // Docker Desktop's daemon may have a different loopback interface. Fetch by digest from the
-    // test JVM.
-    private void importVerified(String repo, String digest, String local) throws Exception {
-        var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
-        var client = HttpClient.newHttpClient();
-        String base = "http://" + repo.replaceFirst("/", "/v2/") + "/";
-        var archive = tmp.resolve("image.tar");
-        try (var tar = new TarArchiveOutputStream(java.nio.file.Files.newOutputStream(archive))) {
-            var manifest =
-                    client.send(
-                            HttpRequest.newBuilder(URI.create(base + "manifests/" + digest))
-                                    .header("Accept", "application/vnd.oci.image.manifest.v1+json")
-                                    .build(),
-                            HttpResponse.BodyHandlers.ofByteArray());
-            assertEquals(200, manifest.statusCode());
-            assertEquals(
-                    digest,
-                    "sha256:"
-                            + HexFormat.of()
-                                    .formatHex(
-                                            MessageDigest.getInstance("SHA-256")
-                                                    .digest(manifest.body())));
-            var spec = mapper.readTree(manifest.body());
-            var blobs = new ArrayList<String>();
-            blobs.add(spec.path("config").path("digest").asText());
-            spec.path("layers").forEach(l -> blobs.add(l.path("digest").asText()));
-            for (String sha : new LinkedHashSet<>(blobs)) {
-                var bytes =
-                        client.send(
-                                        HttpRequest.newBuilder(URI.create(base + "blobs/" + sha))
-                                                .build(),
-                                        HttpResponse.BodyHandlers.ofByteArray())
-                                .body();
-                assertEquals(
-                        sha,
-                        "sha256:"
-                                + HexFormat.of()
-                                        .formatHex(
-                                                MessageDigest.getInstance("SHA-256")
-                                                        .digest(bytes)));
-                add(tar, sha.substring(7), bytes);
-            }
-            add(
-                    tar,
-                    "manifest.json",
-                    mapper.writeValueAsBytes(
-                            List.of(
-                                    Map.of(
-                                            "Config",
-                                            blobs.getFirst().substring(7),
-                                            "RepoTags",
-                                            List.of(local),
-                                            "Layers",
-                                            blobs.stream()
-                                                    .skip(1)
-                                                    .map(x -> x.substring(7))
-                                                    .toList()))));
-        }
-        docker("load", "-i", archive.toString());
-    }
-
     void runAndCheck() throws Exception {
         var row =
                 db.queryForMap(
@@ -245,54 +98,7 @@ class BuildPipelineIT {
                         "select repository_name from container_images where build_job_id=?",
                         String.class,
                         job);
-        String ref = "s2d-test:" + job;
-        importVerified(repo, (String) row.get("image_digest"), ref);
-        String name = "s2d-smoke-" + job;
-        try {
-            docker("run", "--pull=never", "--name", name, "--detach", "-p", "127.0.0.1::8080", ref);
-            String addr = docker("port", name, "8080/tcp").trim();
-            var client = HttpClient.newHttpClient();
-            await().ignoreExceptions()
-                    .atMost(Duration.ofSeconds(25))
-                    .until(
-                            () ->
-                                    client.send(
-                                                    HttpRequest.newBuilder(
-                                                                    URI.create(
-                                                                            "http://" + addr + "/"))
-                                                            .timeout(Duration.ofSeconds(3))
-                                                            .GET()
-                                                            .build(),
-                                                    HttpResponse.BodyHandlers.ofString())
-                                            .body()
-                                            .contains("s2d-ready"));
-        } finally {
-            docker("rm", "-f", name);
-            docker("image", "rm", ref);
-        }
-    }
-
-    static String docker(String... args) throws Exception {
-        var command = new ArrayList<>(List.of("docker"));
-        command.addAll(Arrays.asList(args));
-        var p = new ProcessBuilder(command).redirectErrorStream(true).start();
-        var data = new ByteArrayOutputStream();
-        var drain =
-                Thread.startVirtualThread(
-                        () -> {
-                            try {
-                                p.getInputStream().transferTo(data);
-                            } catch (IOException ignored) {
-                            }
-                        });
-        if (!p.waitFor(90, TimeUnit.SECONDS)) {
-            p.destroyForcibly();
-            fail("Docker timeout");
-        }
-        drain.join();
-        String output = data.toString(StandardCharsets.UTF_8);
-        assertEquals(0, p.exitValue(), output);
-        return output;
+        new RegistryImageVerifier(tmp).checkHttp(job, repo, (String) row.get("image_digest"), "s2d-ready");
     }
 
     @Test
@@ -300,16 +106,19 @@ class BuildPipelineIT {
             named = "s2d.workflow",
             matches = "true")
     void deploymentThroughAllWorkers() throws Exception {
+        assertFalse(RECOVERY && SELF, "Run self-build and worker recovery in separate invocations");
         var processes = new ArrayList<Process>();
         var logs =
                 java.nio.file.Files.createDirectories(
-                        java.nio.file.Path.of("target", "workflow-logs").toAbsolutePath());
+                        java.nio.file.Path.of("target", RECOVERY ? "recovery-logs" : "workflow-logs").toAbsolutePath());
         var keyFile = java.nio.file.Files.writeString(tmp.resolve("gateway.key"), "e".repeat(64));
         int port;
         try (var socket = new ServerSocket(0)) {
             port = socket.getLocalPort();
         }
         try {
+            ProcessBuilder worker = null;
+            ProcessBuilder coordinator = null;
             for (String service :
                     List.of(
                             "deployment",
@@ -318,6 +127,7 @@ class BuildPipelineIT {
                             "infrastructure",
                             "deploy",
                             "monitoring")) {
+                if (RECOVERY && (service.equals("deploy") || service.equals("infrastructure"))) continue;
                 String schema = "it_" + service;
                 db.execute("CREATE SCHEMA " + schema);
                 var target =
@@ -329,6 +139,8 @@ class BuildPipelineIT {
                         java.nio.file.Files.exists(jar), "Package the service jars first: " + jar);
                 var args =
                         new ArrayList<>(List.of("java", "-XX:ActiveProcessorCount=2", "-Xmx256m"));
+                // The two-CPU test JVM must run all Kafka listeners and serve HTTP concurrently.
+                if ("deployment".equals(service)) args.add("-Djdk.virtualThreadScheduler.parallelism=16");
                 if ("source".equals(service)) {
                     args.addAll(
                             List.of(
@@ -343,6 +155,7 @@ class BuildPipelineIT {
                                 .redirectErrorStream(true)
                                 .redirectOutput(logs.resolve(service + ".log").toFile());
                 var env = proc.environment();
+                if (RECOVERY && service.equals("source")) env.put("S2D_FIXTURE_RUN", GROUP_PROJECT.toString());
                 env.put("SERVER_ADDRESS", "127.0.0.1");
                 env.put("SERVER_PORT", service.equals("deployment") ? "" + port : "0");
                 env.put("GATEWAY_KEY_FILE", keyFile.toString());
@@ -355,10 +168,22 @@ class BuildPipelineIT {
                 env.put("STORAGE_S3_SECRET_KEY", "buildtest123");
                 env.put("STORAGE_S3_BUCKET", "snapshots");
                 env.put("BUILD_REGISTRY", "http://localhost:" + registry.getMappedPort(5000));
+                env.put("RELEASE_BUILD_TRUSTED_SOURCE", PIN);
+                env.put("RELEASE_BUILD_CAPACITY", "3");
                 env.put("DEPLOYMENT_OUTBOX_POLL_MS", "200");
                 env.put("SOURCE_OUTBOX_POLL_MS", "200");
+                if (RECOVERY && service.equals("deployment")) {
+                    coordinator = proc;
+                    worker = new ProcessBuilder("java", "-XX:ActiveProcessorCount=2", "-Xmx256m",
+                            "-Djava.io.tmpdir=" + tmp.toAbsolutePath(), "-jar", "target/build-service-1.0.0-SNAPSHOT.jar")
+                            .redirectErrorStream(true).redirectOutput(logs.resolve("worker.log").toFile());
+                    worker.environment().putAll(env);
+                    worker.environment().putAll(Map.of("SERVER_PORT","0","SPRING_DATASOURCE_URL", pg.getJdbcUrl(),
+                            "BUILD_MODE","local","BUILD_LEASE_SECONDS","10","SPRING_KAFKA_LISTENER_AUTO_STARTUP","false"));
+                }
                 processes.add(proc.start());
             }
+            var groups = new ReleaseGroupScenarios(db, kafka, new RegistryImageVerifier(tmp));
             var client = HttpClient.newHttpClient();
             String host = "http://127.0.0.1:" + port;
             await().atMost(Duration.ofSeconds(120))
@@ -381,6 +206,25 @@ class BuildPipelineIT {
                                     return false;
                                 }
                             });
+            if (RECOVERY) {
+                db.update("insert into it_deployment.release_project_grants values (?, 'dev', 'fixture', ?)",
+                        GROUP_PROJECT, "https://github.com/example/fixture.git");
+                if (INCREMENTAL) {
+                    groups.incremental(client,host,Objects.requireNonNull(coordinator),Objects.requireNonNull(worker),processes);
+                } else if (PUBLICATION) {
+                    var group = groups.approveGroup(client, host, List.of("app-6"), Map.of());
+                    new PublicationRecovery(db, tmp, Objects.requireNonNull(worker), processes).exercise(group.id());
+                } else groups.recovery(client, host, Objects.requireNonNull(worker), processes);
+                return;
+            }
+            if (SELF) {
+                db.update("insert into it_deployment.release_project_grants values (?, 'dev', 'fixture', ?)",
+                        GROUP_PROJECT, "https://github.com/example/fixture.git");
+                groups.verifyReleaseGroup(client, host, List.of("analyzer-service", "auth-service", "build-service",
+                        "deploy-service", "deployment-service", "gateway-service", "infrastructure-service",
+                        "monitoring-service", "project-service", "source-service"), Map.of());
+                return;
+            }
             for (String branch : List.of("main", "bad", "cancel", "no-app", "node")) {
                 var json = new com.fasterxml.jackson.databind.ObjectMapper();
                 var body =
@@ -498,6 +342,11 @@ class BuildPipelineIT {
                                     Integer.class,
                                     dep));
             }
+            db.update("insert into it_deployment.release_project_grants values (?, 'dev', 'fixture', ?)",
+                    GROUP_PROJECT, "https://github.com/example/fixture.git");
+            groups.verifyReleaseGroup(client, host, List.of("app-6", "app-7"), Map.of());
+            groups.verifyReleaseGroup(client, host, List.of("app-1", "app-2", "app-3"),
+                    Map.of("app-3", Map.of("imageInputs", Map.of("S2D_IMAGE_BASE", "app-1"))));
         } finally {
             for (Process p : processes) p.destroy();
             for (Process p : processes) if (!p.waitFor(5, TimeUnit.SECONDS)) p.destroyForcibly();
@@ -589,6 +438,18 @@ class BuildPipelineIT {
                 0,
                 db.queryForObject(
                         "select count(*) from container_images where id=?", Integer.class, job));
+    }
+
+    @Test
+    void workerDeadlineExpiresDuringBuildWithoutDatabaseEdits() throws Exception {
+        submit(Map.of("docker/Dockerfile", "FROM alpine\nRUN echo " + job + " && sleep 90\n"),
+                null, "docker", false, 12);
+        var result = db.queryForMap("select status,error_code,build_logs from build_jobs where id=?", job);
+        assertEquals("FAILED", result.get("status"));
+        assertEquals("BUILD_TIMEOUT", result.get("error_code"));
+        assertTrue(result.get("build_logs").toString().contains("BUILDING_IMAGE"));
+        assertEquals(0, db.queryForObject("select count(*) from container_images where build_job_id=?", Integer.class, job));
+        assertEquals(0, db.queryForObject("select count(*) from build_jobs where id=? and claim_token is not null", Integer.class, job));
     }
 
     @Test

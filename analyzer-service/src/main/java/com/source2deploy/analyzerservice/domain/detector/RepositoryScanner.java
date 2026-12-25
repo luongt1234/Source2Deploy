@@ -40,12 +40,13 @@ public class RepositoryScanner {
 
     public RepositoryIndex scan(Path workspaceRoot) {
         Path normalizedRoot = workspaceRoot.toAbsolutePath().normalize();
-        if (!Files.exists(normalizedRoot) || !Files.isDirectory(normalizedRoot)) {
+        if (!Files.isDirectory(normalizedRoot) || Files.isSymbolicLink(normalizedRoot)) {
             throw new ArtifactReadException("WORKSPACE_INVALID",
                     "Workspace root does not exist or is not a directory", false);
         }
 
         List<String> relativeFiles = new ArrayList<>();
+        List<String> links = new ArrayList<>();
         try {
             Files.walkFileTree(normalizedRoot, new SimpleFileVisitor<>() {
                 @Override
@@ -64,12 +65,16 @@ public class RepositoryScanner {
 
                 @Override
                 public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) {
-                    if (attrs.isSymbolicLink() || !attrs.isRegularFile()) {
-                        return FileVisitResult.CONTINUE;
-                    }
-                    if (relativeFiles.size() >= maxFiles) {
+                    if (relativeFiles.size() + links.size() >= maxFiles) {
                         throw new ArtifactReadException("SCAN_QUOTA_EXCEEDED",
                                 "Repository exceeds maximum indexed file count (" + maxFiles + ")", false);
+                    }
+                    if (attrs.isSymbolicLink()) {
+                        links.add(normalizedRoot.relativize(file).toString().replace('\\', '/'));
+                        return FileVisitResult.CONTINUE;
+                    }
+                    if (!attrs.isRegularFile()) {
+                        return FileVisitResult.CONTINUE;
                     }
                     String rel = normalizedRoot.relativize(file).toString().replace('\\', '/');
                     relativeFiles.add(rel);
@@ -84,6 +89,6 @@ public class RepositoryScanner {
         }
 
         Collections.sort(relativeFiles);
-        return new RepositoryIndex(normalizedRoot, relativeFiles, readBudgetBytes);
+        return new RepositoryIndex(normalizedRoot, relativeFiles, readBudgetBytes, links);
     }
 }

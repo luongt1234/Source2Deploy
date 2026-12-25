@@ -3,14 +3,8 @@
 FROM maven:3.9.9-eclipse-temurin-21-alpine AS builder
 WORKDIR /build
 
-COPY pom.xml ../pom.xml
-COPY shared/event-contracts ../shared/event-contracts
-COPY source-service/pom.xml .
-
-RUN mvn dependency:go-offline -B -f ../pom.xml -pl :source-service -am || true
-
-COPY source-service/src ./src
-RUN mvn clean package -DskipTests -f ../pom.xml -pl :source-service -am
+COPY . .
+RUN --mount=type=cache,target=/root/.m2 mvn -B -pl source-service -am package -DskipTests
 
 FROM eclipse-temurin:21-jre-alpine
 WORKDIR /app
@@ -19,7 +13,7 @@ RUN apk add --no-cache git \
     && addgroup -S appgroup && adduser -S appuser -G appgroup
 USER appuser
 
-COPY --from=builder /build/source-service/target/*.jar app.jar
+COPY --from=builder /build/source-service/target/source-service-*.jar app.jar
 
 ENV SERVER_PORT=8090
 ENV JAVA_OPTS="-XX:+UseZGC -XX:+ZGenerational -XX:MaxRAMPercentage=75.0"

@@ -2,13 +2,7 @@ package com.source2deploy.analyzerservice.domain.detector;
 
 import com.source2deploy.analyzerservice.domain.model.AnalysisSignal;
 import com.source2deploy.analyzerservice.domain.model.BuildConfiguration;
-import org.w3c.dom.Document;
-import org.w3c.dom.NodeList;
-import org.xml.sax.InputSource;
 
-import javax.xml.XMLConstants;
-import javax.xml.parsers.DocumentBuilderFactory;
-import java.io.StringReader;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -39,7 +33,6 @@ public class JavaProjectDetector implements ProjectTypeDetector {
         String buildTool = null;
         String runtimeVersion = null;
         boolean springBoot = false;
-        boolean aggregatorPom = false;
 
         // 1. Build / Config signal (+40 max)
         if (view.hasFile("pom.xml")) {
@@ -48,15 +41,22 @@ public class JavaProjectDetector implements ProjectTypeDetector {
             signals.add(new AnalysisSignal("CONFIG", "maven_pom", pomPath, 40, "Found pom.xml"));
             score += 40;
 
-            String pomContent = view.readAppFile("pom.xml").orElse("");
-            PomInfo pomInfo = parsePomSafely(pomContent);
-            if (pomInfo.javaVersion != null) {
-                runtimeVersion = pomInfo.javaVersion;
+            MavenPom pomInfo = view.mavenPom();
+            if (pomInfo.javaVersion() != null) {
+                runtimeVersion = pomInfo.javaVersion();
             }
-            if (pomInfo.springBoot) {
+            if (pomInfo.springBoot()) {
                 springBoot = true;
             }
-            aggregatorPom = "pom".equalsIgnoreCase(pomInfo.packaging) && pomInfo.hasModules;
+            boolean aggregatorPom = "pom".equalsIgnoreCase(pomInfo.packaging()) && !pomInfo.modules().isEmpty();
+            if (aggregatorPom) {
+                signals.add(new AnalysisSignal("MODULE", "maven_aggregator", pomPath, 0,
+                        "POM packaging with child modules"));
+            }
+            if (pomInfo.executablePlugin()) {
+                signals.add(new AnalysisSignal("CONFIG", "java_packaging_plugin", pomPath, 0,
+                        "Executable packaging plugin configured"));
+            }
         } else if (view.hasFile("build.gradle") || view.hasFile("build.gradle.kts")) {
             buildTool = "gradle";
             String gradleRel = view.hasFile("build.gradle.kts") ? "build.gradle.kts" : "build.gradle";
@@ -67,6 +67,13 @@ public class JavaProjectDetector implements ProjectTypeDetector {
             String gradleContent = view.readAppFile(gradleRel).orElse("");
             if (gradleContent.contains("org.springframework.boot")) {
                 springBoot = true;
+            }
+            if (gradleContent.contains("java-library")) {
+                signals.add(new AnalysisSignal("MODULE", "java_library", gradlePath, 0, "Gradle java-library plugin"));
+            }
+            if (springBoot || gradleContent.contains("mainClass")) {
+                signals.add(new AnalysisSignal("CONFIG", "java_packaging_plugin", gradlePath, 0,
+                        "Gradle application packaging configured"));
             }
             Matcher m = GRADLE_JAVA_VER.matcher(gradleContent);
             if (m.find()) {
@@ -80,7 +87,8 @@ public class JavaProjectDetector implements ProjectTypeDetector {
         }
 
         // 2. Structure & source files (+20 max)
-        List<String> sourceFiles = view.filesWithExtension(".java", ".kt");
+        List<String> sourceFiles = view.filesWithExtension(".java", ".kt").stream()
+                .filter(file -> !view.isTestSource(file)).toList();
         boolean hasStandardLayout = view.repoRelativeFiles().stream()
                 .map(view::toAppRelativePath)
                 .anyMatch(p -> p.startsWith("src/main/java/") || p.startsWith("src/main/kotlin/")
@@ -100,7 +108,8 @@ public class JavaProjectDetector implements ProjectTypeDetector {
             if (inspected++ >= 60) {
                 break;
             }
-            String content = view.readRepoFile(src).orElse("");
+            String content = view.readRepoFile(src).orElse("")
+                    .replaceAll("(?s)/\\*.*?\\*/|//[^\\r\\n]*", "");
             if (content.contains("@SpringBootApplication")) {
                 springBoot = true;
                 entryEvidence = src;
@@ -121,8 +130,8 @@ public class JavaProjectDetector implements ProjectTypeDetector {
             return Optional.empty();
         }
 
-        // Pure parent aggregator POM without an entry point is not a deployable app
-        boolean deployable = !(aggregatorPom && entryEvidence == null) && (entryEvidence != null || score >= 60);
+        // A high stack score does not establish an executable entry point.
+        boolean deployable = entryEvidence != null;
 
         // Extract port from application.yml / application.yaml / application.properties
         Integer detectedPort = detectSpringPort(view, signals);
@@ -209,54 +218,4 @@ public class JavaProjectDetector implements ProjectTypeDetector {
         }
         return trimmed;
     }
-
-    private PomInfo parsePomSafely(String xml) {
-        if (xml == null || xml.isBlank()) {
-            return new PomInfo(null, null, false, false);
-        }
-        try {
-            DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
-            factory.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
-            factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
-            factory.setFeature("http://xml.org/sax/features/external-general-entities", false);
-            factory.setFeature("http://xml.org/sax/features/external-parameter-entities", false);
-            factory.setXIncludeAware(false);
-            factory.setExpandEntityReferences(false);
-
-            Document doc = factory.newDocumentBuilder().parse(new InputSource(new StringReader(xml)));
-            String packaging = firstText(doc, "packaging");
-            boolean hasModules = doc.getElementsByTagName("module").getLength() > 0;
-            String javaVersion = firstNonBlank(
-                    firstText(doc, "java.version"),
-                    firstText(doc, "maven.compiler.release"),
-                    firstText(doc, "maven.compiler.target")
-            );
-            boolean springBoot = xml.contains("spring-boot-starter");
-            return new PomInfo(packaging, javaVersion, hasModules, springBoot);
-        } catch (Exception ex) {
-            return new PomInfo(null, null, false, xml.contains("spring-boot-starter"));
-        }
-    }
-
-    private String firstText(Document doc, String tagName) {
-        NodeList list = doc.getElementsByTagName(tagName);
-        if (list.getLength() > 0 && list.item(0) != null) {
-            String text = list.item(0).getTextContent();
-            if (text != null && !text.isBlank() && !text.trim().startsWith("${")) {
-                return text.trim();
-            }
-        }
-        return null;
-    }
-
-    private String firstNonBlank(String... values) {
-        for (String v : values) {
-            if (v != null && !v.isBlank()) {
-                return v;
-            }
-        }
-        return null;
-    }
-
-    private record PomInfo(String packaging, String javaVersion, boolean hasModules, boolean springBoot) {}
 }

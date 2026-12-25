@@ -17,6 +17,10 @@ import java.net.URI;
 @Configuration
 @ConditionalOnExpression("'${build.mode}' != 'simulated'")
 public class RunnerConfiguration {
+    @Value("${BUILD_EVIDENCE_DIR:}") private String evidence = "";
+    @Value("${BUILD_SIGNING_DIR:}") private String signing = "";
+    @Value("${BUILD_TRIVY_CACHE:}") private String cache = "";
+
     @Bean
     S3Client buildStorage(
             @Value("${STORAGE_S3_ENDPOINT:}") String endpoint,
@@ -61,12 +65,18 @@ public class RunnerConfiguration {
                         "ECR requires a named builder and a regional ECR HTTPS endpoint");
             }
             registry = new OciRegistry(mapper, endpoint, new EcrToken(region));
-        } else if ("local".equals(mode)
+        } else if (("local".equals(mode) || "isolated".equals(mode))
                 && ("http".equals(endpoint.getScheme()) || "https".equals(endpoint.getScheme()))) {
             registry = new OciRegistry(mapper, endpoint, null);
         } else throw new IllegalArgumentException("Unknown build mode or registry");
+        SignedPublisher publisher = null;
+        if (!evidence.isBlank() || !signing.isBlank() || !cache.isBlank()) {
+            if (!"isolated".equals(mode) || evidence.isBlank() || signing.isBlank() || cache.isBlank())
+                throw new IllegalArgumentException("Signed publication requires isolated builder, keys, cache and evidence");
+            publisher = new SignedPublisher(mapper, java.nio.file.Path.of(signing), java.nio.file.Path.of(evidence), cache);
+        }
         return new ContainerRunner(
-                mode, new SnapshotReader(storage, bucket), registry, builder, prefix);
+                mode, new SnapshotReader(storage, bucket), registry, builder, prefix, publisher);
     }
 
     static final class EcrToken implements java.util.function.Supplier<String> {

@@ -54,7 +54,8 @@ public class KafkaSourceEventPublisher implements SourceEventPublisherPort {
                 snapshot.getStoragePath() != null ? snapshot.getStoragePath() : "",
                 snapshot.getArchiveChecksum(),
                 snapshot.getSizeBytes(),
-                snapshot.getFetchedAt() != null ? snapshot.getFetchedAt() : Instant.now()
+                snapshot.getFetchedAt() != null ? snapshot.getFetchedAt() : Instant.now(),
+                snapshot.getExpiresAt()
         );
         UUID aggregateId = effectiveDeploymentId != null ? effectiveDeploymentId : snapshot.getId();
         UUID correlationId = snapshot.getCorrelationId() != null ? snapshot.getCorrelationId() : aggregateId;

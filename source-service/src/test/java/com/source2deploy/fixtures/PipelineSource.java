@@ -24,7 +24,82 @@ public class PipelineSource {
         return (url, branch, hash, token, dir) -> {
             try {
                 Files.createDirectories(dir);
-                if ("no-app".equals(branch)) {
+                if ("self-build".equals(branch)) {
+                    String commit = "b13809d0c855216deb7d34d954a85f6a79651d1c";
+                    var archive = Files.createTempFile("self-build-", ".zip");
+                    try {
+                        var git = new ProcessBuilder("git", "-C", "..", "archive", "--format=zip",
+                                "-o", archive.toString(), commit).inheritIO().start();
+                        if (git.waitFor() != 0) throw new IOException("Git archive failed");
+                        try (var zip = new java.util.zip.ZipInputStream(Files.newInputStream(archive))) {
+                            for (var entry = zip.getNextEntry(); entry != null; entry = zip.getNextEntry()) {
+                                var target = dir.resolve(entry.getName()).normalize();
+                                if (!target.startsWith(dir)) throw new IOException("Invalid Git path");
+                                if (entry.isDirectory()) Files.createDirectories(target);
+                                else {
+                                    Files.createDirectories(target.getParent());
+                                    Files.copy(zip, target);
+                                }
+                            }
+                        }
+                        return commit;
+                    } catch (InterruptedException ex) {
+                        Thread.currentThread().interrupt();
+                        throw new IOException(ex);
+                    } finally {
+                        Files.deleteIfExists(archive);
+                    }
+                }
+                if ("incremental".equals(branch)) {
+                    if (!"a".repeat(40).equals(hash) && !"b".repeat(40).equals(hash))
+                        throw new IllegalArgumentException("Expected fixture commit");
+                    Files.writeString(Files.createDirectories(dir.resolve("suite/shared")).resolve("value.txt"),hash);
+                    var compose = new StringBuilder("services:\n");
+                    for (int i=1; i<=4; i++) {
+                        String name = "app-"+i;
+                        boolean shared = i<=2;
+                        String root = shared ? "suite" : name;
+                        var app = Files.createDirectories(dir.resolve(shared ? "suite/"+name : name));
+                        Files.writeString(app.resolve("Dockerfile"),"FROM python:3.12-alpine\n"
+                                + (shared ? "COPY shared/value.txt /value.txt\n" : "")
+                                + (i==3 ? "ARG S2D_IMAGE_BASE\nLABEL base=$S2D_IMAGE_BASE\n" : "")
+                                + "LABEL app="+name+"\nEXPOSE 8080\nCMD [\"python\",\"-m\",\"http.server\",\"8080\"]\n");
+                        compose.append("  ").append(name).append(":\n    build: {context: ").append(root)
+                                .append(", dockerfile: ").append(shared ? name+"/" : "").append("Dockerfile}\n");
+                    }
+                    Files.writeString(dir.resolve("compose.yml"),compose);
+                    return hash;
+                }
+                if ("release-group".equals(branch)) {
+                    Files.writeString(dir.resolve("common.txt"), "shared by each build " + System.getenv().getOrDefault("S2D_FIXTURE_RUN", ""));
+                    Files.writeString(dir.resolve(".env"), "PASSWORD=s2d-private-canary");
+                    Files.writeString(Files.createDirectories(dir.resolve("nested")).resolve(".ENV.production"),
+                            "PASSWORD=s2d-private-canary");
+                    Files.writeString(dir.resolve("nested/identity.pem"), "s2d-private-canary");
+                    var compose = new StringBuilder("services:\n");
+                    for (int i = 1; i <= 10; i++) {
+                        String key = "app-" + i;
+                        Files.writeString(Files.createDirectories(dir.resolve(key)).resolve("Dockerfile"),
+                                "FROM python:3.12-alpine\nCOPY common.txt /common.txt\n"
+                                        + (i == 3 ? "ARG S2D_IMAGE_BASE\nRUN echo \"$S2D_IMAGE_BASE\" | "
+                                                + "grep -Eq '/app-1@sha256:[a-f0-9]{64}$'\nLABEL base=$S2D_IMAGE_BASE\n" : "")
+                                        + "RUN --mount=type=bind,target=/fixture test ! -e /fixture/.env"
+                                        + " && test ! -e /fixture/nested/.ENV.production && test ! -e /fixture/nested/identity.pem\n"
+                                        + (switch (i) {
+                                            case 4 -> "RUN echo s2d-output-canary && exit 19\n";
+                                            case 7 -> "ARG S2D_IMAGE_BASE\nLABEL base=$S2D_IMAGE_BASE\n";
+                                            case 5, 8, 9 -> "RUN sleep " + (i == 5 ? 45 : 10) + "\n";
+                                            default -> "";
+                                        })
+                                        + "LABEL app=" + key
+                                        + "\nRUN sleep 2\nEXPOSE 8080\n"
+                                        + "RUN mkdir /www && echo " + key + " > /www/index.html\n"
+                                        + "CMD [\"python\",\"-m\",\"http.server\",\"8080\",\"--directory\",\"/www\"]\n");
+                        compose.append("  ").append(key).append(":\n    build: {context: ., dockerfile: ")
+                                .append(key).append("/Dockerfile}\n");
+                    }
+                    Files.writeString(dir.resolve("compose.yml"), compose);
+                } else if ("no-app".equals(branch)) {
                     Files.writeString(dir.resolve("README.md"), "no application");
                 } else if ("node".equals(branch)) {
                     Files.writeString(

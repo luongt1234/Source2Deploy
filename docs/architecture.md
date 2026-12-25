@@ -2,6 +2,8 @@
 
 This document describes the architectural principles, microservice boundaries, domain-driven design, and event-driven communication patterns established for the **Source2Deploy** platform.
 
+For the proposed support for deploying multiple user services from one repository, see the [gap analysis](microservices-support/README.md) and [implementation and test plan](microservices-support/implementation-plan.md).
+
 ---
 
 ## 1. System Overview & Monorepo Structure

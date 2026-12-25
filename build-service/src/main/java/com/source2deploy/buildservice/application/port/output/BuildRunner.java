@@ -10,6 +10,10 @@ public interface BuildRunner {
     interface Context {
         boolean active();
 
+        default void checkpoint() {
+            if (!active()) throw new Failure("BUILD_INTERRUPTED", false);
+        }
+
         void log(String step);
 
         Intent intent();

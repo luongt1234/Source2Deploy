@@ -73,3 +73,13 @@ security:
 service:
   openapi:
     description: Terraform Execution and AWS Infrastructure Provisioning Microservice
+
+release:
+  sandbox:
+    enabled: ${RELEASE_SANDBOX_ENABLED:false}
+    registry: ${RELEASE_SANDBOX_REGISTRY:localhost:5000/source2deploy}
+    registry-scheme: ${RELEASE_SANDBOX_REGISTRY_SCHEME:https}
+    evidence-dir: ${RELEASE_SANDBOX_EVIDENCE_DIR:}
+    trust-dir: ${RELEASE_SANDBOX_TRUST_DIR:}
+    vault-url: ${RELEASE_SANDBOX_VAULT_URL:}
+    vault-readers: ${RELEASE_SANDBOX_VAULT_READERS:}

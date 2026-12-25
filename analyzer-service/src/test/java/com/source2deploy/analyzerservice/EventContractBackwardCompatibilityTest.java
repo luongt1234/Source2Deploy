@@ -2,22 +2,38 @@ package com.source2deploy.analyzerservice;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
+import com.source2deploy.analyzerservice.application.service.AnalysisApplicationService;
+import com.source2deploy.analyzerservice.infrastructure.messaging.consumer.AnalysisRequestedConsumer;
+import com.source2deploy.event.DomainEvent;
 import com.source2deploy.event.analysis.AnalysisCompletedEvent;
 import com.source2deploy.event.analysis.BuildConfigurationDto;
 import com.source2deploy.event.analysis.BuildPlanDto;
 import com.source2deploy.event.analysis.BuildPlanMode;
 import com.source2deploy.event.build.BuildRequestedEvent;
 import org.junit.jupiter.api.Test;
+import org.springframework.kafka.support.Acknowledgment;
 
 import java.time.Instant;
 import java.util.Map;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
 
 class EventContractBackwardCompatibilityTest {
 
     private final ObjectMapper mapper = new ObjectMapper().registerModule(new JavaTimeModule());
+
+    @Test
+    void legacyListenerAcknowledgesMisroutedManifestWithoutAnalyzing() {
+        var service = mock(AnalysisApplicationService.class);
+        var ack = mock(Acknowledgment.class);
+        var listener = new AnalysisRequestedConsumer(service, mapper);
+        listener.handleAnalysisRequested(DomainEvent.of("ManifestAnalysisRequestedEvent",
+                UUID.randomUUID(), UUID.randomUUID(), Map.of()), ack);
+        verifyNoInteractions(service);
+        verify(ack).acknowledge();
+    }
 
     @Test
     void shouldDeserializeLegacyAnalysisCompletedAndBuildRequestedWithoutBuildPlan() throws Exception {

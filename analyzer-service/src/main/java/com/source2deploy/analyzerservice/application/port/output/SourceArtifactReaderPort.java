@@ -24,6 +24,9 @@ public interface SourceArtifactReaderPort {
     interface ArtifactWorkspace extends AutoCloseable {
         Path root();
 
+        /** Canonical archive paths mapped to file kind and content digest. Empty if unverified. */
+        default java.util.Map<String,String> verifiedEntries() { return java.util.Map.of(); }
+
         @Override
         void close();
     }

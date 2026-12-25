@@ -11,9 +11,13 @@ import com.source2deploy.buildservice.infrastructure.messaging.producer.BuildOut
 import com.source2deploy.buildservice.infrastructure.persistence.BuildQueue;
 import com.source2deploy.buildservice.infrastructure.runner.SimulatedRunner;
 import com.source2deploy.event.DomainEvent;
+import com.source2deploy.event.KafkaTopics;
+import com.source2deploy.event.analysis.BuildPlanDto;
 import com.source2deploy.event.build.*;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.jdbc.AutoConfigureTestDatabase;
 import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
@@ -99,6 +103,110 @@ class BuildPublishingTest {
         return db.queryForObject("select count(*) from " + table, Integer.class);
     }
 
+    private BuildRequestedEvent groupedRequest() {
+        var snapshot = UUID.randomUUID();
+        var plan = BuildPlanDto.existingDockerfile(snapshot, "api", ".", "api/Dockerfile", 8080);
+        var group = new BuildGroupRef(UUID.randomUUID(), "api", 2, snapshot);
+        return new BuildRequestedEvent(id, deployment, stage, project, snapshot, "repo", "main",
+                "a".repeat(40), "s3://bucket/source", "api/Dockerfile", "maven", plan, Instant.now(),
+                "b".repeat(64), 100L, Instant.now().plusSeconds(300), "user", group);
+    }
+
+    @Test
+    void legacyListenerNeverSchedulesGroupCommandsOrManifestProposals() {
+        var consumer = new BuildRequestedConsumer(queue, runner, json);
+        var request = groupedRequest();
+        var payload = json.valueToTree(request);
+        consumer.handleBuildRequested(
+                DomainEvent.of("ManifestProposedEvent", deployment, deployment, payload));
+        consumer.handleBuildRequested(
+                DomainEvent.of("BuildRequestedEvent", deployment, deployment, payload));
+        consumer.handleBuildRequested(DomainEvent.of("BuildCancelRequestedEvent", deployment, deployment,
+                new BuildCancelRequestedEvent(id, deployment, stage, request.group())));
+        assertEquals(0, count("build_jobs"));
+        assertEquals(0, count("build_cancellations"));
+        assertEquals(2, db.queryForObject(
+                "SELECT count(*) FROM build_rejections WHERE reason='WRONG_BUILD_TOPIC'", Integer.class));
+    }
+
+    @Test
+    void groupListenerRequiresConsistentEnvelopeAndFencesCancellationByGroup() {
+        var cmd = groupedRequest();
+        var group = cmd.group();
+        var listener = new BuildRequestedConsumer(queue, runner, json);
+        listener.handleGroupCommand(DomainEvent.of("BuildRequestedEvent", deployment, deployment, request()));
+        listener.handleGroupCommand(DomainEvent.of("BuildRequestedEvent", deployment, UUID.randomUUID(), cmd));
+        assertEquals(0, count("build_jobs"));
+        assertEquals(2, count("build_rejections"));
+        var other = new BuildGroupRef(UUID.randomUUID(), "api", 2, group.sourceSnapshotId());
+        listener.handleGroupCommand(DomainEvent.of("BuildCancelRequestedEvent", deployment, other.releaseGroupId(),
+                new BuildCancelRequestedEvent(id, deployment, stage, other)));
+        var event = DomainEvent.of("BuildRequestedEvent", deployment, group.releaseGroupId(), cmd);
+        listener.handleGroupCommand(event);
+        listener.handleGroupCommand(event);
+        assertEquals(1, count("build_jobs"));
+        var claim = queue.claim(runner.mode());
+        assertTrue(queue.renew(claim));
+        listener.handleGroupCommand(DomainEvent.of("BuildCancelRequestedEvent", deployment, group.releaseGroupId(),
+                new BuildCancelRequestedEvent(id, deployment, stage, group)));
+        assertFalse(queue.renew(claim));
+        queue.finish(claim, null, "BUILD_INTERRUPTED", false);
+        assertEquals("CANCELLED", status());
+    }
+
+    @Test
+    void untrustedGroupCanNeverUseTheSimulatorAsProofOfBuild() {
+        submit(groupedRequest());
+        work();
+        assertEquals("FAILED", status());
+        assertEquals(0, count("container_images"));
+        assertEquals("GROUP_BUILD_NOT_TRUSTED", db.queryForObject("select error_code from build_jobs", String.class));
+    }
+
+    @Test
+    void groupedImagesUseCanonicalServiceKeyAndUniqueJobTag() {
+        var cmd = groupedRequest();
+        assertEquals("test/" + project + "/api", cmd.group().repository("test", project));
+        assertEquals("sha-aaaaaaaaaaaa-job-" + id, BuildGroupRef.tag(cmd.commitHash(), id));
+        assertNotEquals(BuildGroupRef.tag(cmd.commitHash(), id), BuildGroupRef.tag(cmd.commitHash(), UUID.randomUUID()));
+        for (String invalid : java.util.List.of("Api", "a--b", "a/b", "a b")) {
+            assertThrows(IllegalArgumentException.class,
+                    () -> new BuildGroupRef(UUID.randomUUID(), invalid, 1, cmd.sourceSnapshotId()));
+        }
+        assertTrue(BuildGroupRef.trusted(project + "@" + cmd.commitHash(), project, cmd.commitHash()));
+        assertFalse(BuildGroupRef.trusted(project + "@" + cmd.commitHash(), project, "b".repeat(40)));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void groupResultsRetainAttemptAndNeverReachLegacyTopics(boolean success) throws Exception {
+        var cmd = groupedRequest();
+        // Exercise durable storage and outbox independently from Kafka.
+        submit(cmd);
+        submit(cmd);
+        var claim = queue.claim(runner.mode());
+        assertEquals(cmd.group(), claim.request().group());
+        queue.finish(claim, success ? runner.run(cmd, null) : null, success ? null : "FAILED", false);
+        assertEquals(success ? 2 : 1, count("build_outbox"));
+        for (var row : db.queryForList("SELECT topic, envelope::text AS body FROM build_outbox")) {
+            var envelope = json.readTree((String) row.get("body"));
+            var payload = envelope.path("payload");
+            assertEquals(cmd.group().releaseGroupId().toString(), envelope.path("correlationId").asText());
+            assertEquals(cmd.group(), json.treeToValue(payload.path("group"), BuildGroupRef.class));
+            assertEquals(id.toString(), payload.path("buildJobId").asText());
+            assertEquals(stage.toString(), payload.path("stageExecutionId").asText());
+            assertEquals(deployment.toString(), payload.path("deploymentId").asText());
+            if ("ImagePushedEvent".equals(envelope.path("eventType").asText())) {
+                assertTrue(success);
+                assertEquals(KafkaTopics.GROUP_REGISTRY_EVENTS, row.get("topic"));
+            } else {
+                assertEquals(success ? "BuildCompletedEvent" : "BuildFailedEvent",
+                        envelope.path("eventType").asText());
+                assertEquals(KafkaTopics.GROUP_BUILD_EVENTS, row.get("topic"));
+            }
+        }
+    }
+
     @Test
     void replayAndConflictPreserveResult() {
         var request = request();
@@ -159,7 +267,19 @@ class BuildPublishingTest {
             assertNotEquals(a.get() == null, b.get() == null);
             var stale = a.get() == null ? b.get() : a.get();
             db.update("update build_jobs set lease_until=now()-interval '1 second'");
-            var current = queue.claim("simulated");
+            var gate = new java.util.concurrent.CyclicBarrier(8);
+            var candidates = java.util.stream.IntStream.range(0, 8).mapToObj(i -> pool.submit(() -> {
+                gate.await(10, java.util.concurrent.TimeUnit.SECONDS);
+                return queue.claim("simulated");
+            })).toList();
+            var winners = new java.util.ArrayList<BuildQueue.Claim>();
+            for (var candidate : candidates) {
+                var claimed = candidate.get(20, java.util.concurrent.TimeUnit.SECONDS);
+                if (claimed != null) winners.add(claimed);
+            }
+            assertEquals(1, winners.size());
+            var current = winners.getFirst();
+            assertEquals(2, current.attempt());
             assertFalse(queue.renew(stale));
             queue.finish(stale, null, "STALE", false);
             assertEquals("BUILDING", status());

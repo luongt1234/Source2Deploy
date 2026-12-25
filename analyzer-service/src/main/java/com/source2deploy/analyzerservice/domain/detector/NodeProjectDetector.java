@@ -47,13 +47,10 @@ public class NodeProjectDetector implements ProjectTypeDetector {
         }
 
         // 2. Structure / source files (+20 max)
-        List<String> jsFiles = view.filesWithExtension(".ts", ".tsx", ".js", ".jsx", ".mjs");
-        boolean hasLayout = view.repoRelativeFiles().stream()
-                .map(view::toAppRelativePath)
-                .anyMatch(p -> p.startsWith("src/") || p.startsWith("pages/") || p.startsWith("app/"));
-        if (hasLayout || !jsFiles.isEmpty()) {
-            String evidence = !jsFiles.isEmpty() ? jsFiles.get(0) : view.toRepoPath("src");
-            signals.add(new AnalysisSignal("STRUCTURE", "node_source_tree", evidence, 20,
+        List<String> jsFiles = view.filesWithExtension(".ts", ".tsx", ".js", ".jsx", ".mjs").stream()
+                .filter(file -> !view.isTestSource(file)).toList();
+        if (!jsFiles.isEmpty()) {
+            signals.add(new AnalysisSignal("STRUCTURE", "node_source_tree", jsFiles.getFirst(), 20,
                     "Found " + jsFiles.size() + " JS/TS file(s)"));
             score += 20;
         }
@@ -62,23 +59,40 @@ public class NodeProjectDetector implements ProjectTypeDetector {
         String startScript = script(pkg, "start");
         String buildScript = script(pkg, "build");
         String mainField = pkg != null && pkg.hasNonNull("main") ? pkg.get("main").asText() : null;
+        if (pkg != null && pkg.hasNonNull("bin")) {
+            signals.add(new AnalysisSignal("MODULE", "node_cli", view.toRepoPath("package.json"), 0,
+                    "Package provides a command-line executable"));
+        }
+        boolean exports = pkg != null && (pkg.hasNonNull("exports") || pkg.hasNonNull("types"));
+        if (exports) {
+            signals.add(new AnalysisSignal("MODULE", "node_library", view.toRepoPath("package.json"), 0,
+                    "Package publishes module exports or type declarations"));
+        }
+        if (pkg != null && pkg.hasNonNull("workspaces") && startScript == null) {
+            signals.add(new AnalysisSignal("MODULE", "node_workspace", view.toRepoPath("package.json"), 0,
+                    "Workspace root without a start command"));
+        }
 
         String entryEvidence = null;
         String entryDetail = null;
         if (startScript != null && !startScript.isBlank()) {
             entryEvidence = view.toRepoPath("package.json");
-            entryDetail = "scripts.start=" + startScript;
+            entryDetail = "Found scripts.start";
         } else if (hasNextConfig(view) || view.hasFile("nest-cli.json") || hasViteConfig(view)) {
             entryEvidence = findFrameworkConfig(view);
             entryDetail = "Found framework config";
-        } else if (mainField != null && !mainField.isBlank() && view.hasFile(mainField)) {
-            entryEvidence = view.toRepoPath(mainField);
-            entryDetail = "package.json main=" + mainField;
-        } else {
-            for (String candidate : List.of("src/index.ts", "src/index.js", "src/main.ts", "server.js", "app.js", "index.js")) {
-                if (view.hasFile(candidate)) {
+        } else if (!exports) {
+            // "main" is also the entry point of a library. Require a runtime signal before running it.
+            var candidates = mainField != null && !mainField.isBlank()
+                    ? List.of(mainField) : List.of("server.js", "app.js", "index.js", "src/index.js");
+            for (String candidate : candidates) {
+                if (view.isTestSource(view.toRepoPath(candidate))) continue;
+                var source = view.readAppFile(candidate);
+                if (source.isPresent() && source.get().lines().anyMatch(line ->
+                        !line.stripLeading().startsWith("//") && line.contains(".listen("))) {
                     entryEvidence = view.toRepoPath(candidate);
-                    entryDetail = "Found " + candidate;
+                    entryDetail = "Node server listens for connections";
+                    mainField = candidate;
                     break;
                 }
             }

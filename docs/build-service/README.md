@@ -1,5 +1,7 @@
 # Build service
 
+[Build nhiều service từ một snapshot](../microservices-support/05-group-builds.md) có cấu hình worker, giới hạn job và cách kiểm chứng digest riêng. Các ví dụ triển khai đơn dưới đây vẫn dùng topic cũ.
+
 Service nhận lệnh Kafka, tải đúng snapshot mà analyzer đã đọc, tạo image OCI và phát kết quả cho deployment. Mặc định ứng dụng dùng mô phỏng. Có thể kiểm thử đường build thật với Docker và registry cục bộ mà không cần tài khoản AWS.
 
 ## Kết quả kiểm thử ngày 22/12/2026
@@ -25,14 +27,15 @@ mvn -B -ntp verify
 mvn -B -ntp -pl build-service -am test "-Dtest=BuildPipelineIT" "-Dsurefire.failIfNoSpecifiedTests=false" "-Ds2d.workflow=true"
 ```
 
-[BuildPipelineIT](../../build-service/src/test/java/com/source2deploy/buildservice/BuildPipelineIT.java) dùng Testcontainers để tạo PostgreSQL, Kafka, MinIO và registry tạm. Cần truy cập các image thử nghiệm và Maven Central khi cache trống. Bài test chỉ chạy Dockerfile từ fixture của repo. Cổng và tên container được cấp riêng. Các tiến trình Spring của bài liên service ghi log vào `build-service/target/workflow-logs`.
+[BuildPipelineIT](../../build-service/src/test/java/com/source2deploy/buildservice/BuildPipelineIT.java) dùng Testcontainers để tạo PostgreSQL, Kafka, MinIO và registry tạm. Cần truy cập các image thử nghiệm và Maven Central khi cache trống. Mặc định bài test chạy Dockerfile mẫu. [Các lượt riêng](../microservices-support/07.1-build-hardening.md) kiểm tra restart lúc push, builder offline và source từ commit đã ghim. Cổng và tên container được cấp riêng. Các tiến trình Spring của bài liên service ghi log vào `build-service/target/workflow-logs`.
 
 | Phạm vi | Dữ liệu và tiêu chí |
 | --- | --- |
 | Build thật | Dockerfile ở `api/docker/Dockerfile`, Java 21, Node 22 và Python 3.12. Mỗi lệnh được gửi hai lần. Tải lại manifest và blob từ registry, kiểm tra digest, nạp vào Docker và gọi HTTP đến ứng dụng trên cổng 8080 |
 | Dừng sớm | Checksum sai, Dockerfile lỗi, lệnh hủy đến trước yêu cầu build. Kiểm tra mã lỗi hoặc trạng thái cuối trong PostgreSQL |
 | Luồng liên service | Gọi API tạo deployment hai lần với cùng khóa. Kiểm tra source, analyzer, build, infrastructure, deploy và monitoring. Hai luồng thành công dùng Dockerfile có sẵn và Node tự tạo cấu hình. Ba luồng còn lại gồm lỗi build, hủy khi đang chạy và stack không hỗ trợ |
-| Số lệnh hạ tầng | Mỗi lần thành công phát đúng một `InfrastructureRequestedEvent` và ghi URL gắn digest vào bản phát hành. Các nhánh lỗi và hủy phát 0 lệnh |
+| [Build theo nhóm](../microservices-support/07-pipeline-validation.md) | Duyệt hai hoặc ba service từ cùng một snapshot mỗi nhóm. Chạy hai worker, xác minh image theo digest, gọi HTTP từng container và kiểm tra log. Chế độ chỉ build phát 0 lệnh hạ tầng |
+| Số lệnh hạ tầng khi triển khai đơn | Mỗi lần thành công phát đúng một `InfrastructureRequestedEvent` và ghi URL gắn digest vào bản phát hành. Các nhánh lỗi và hủy phát 0 lệnh |
 
 Bài liên service gọi thẳng HTTP của deployment trên loopback với khóa gateway tạm. [PipelineSource](../../source-service/src/test/java/com/source2deploy/fixtures/PipelineSource.java) thay riêng `GitFetchPort` để chủ động tạo từng tình huống. Source vẫn tự nén, tính checksum, upload và phát sự kiện. Không gọi GitHub, không đăng nhập OAuth, không tạo tài nguyên AWS. Infrastructure và deploy hiện trả kết quả mô phỏng. Bài chạy HTTP độc lập ở trên xác minh ứng dụng trong Docker, không dựa vào URL mô phỏng.
 
@@ -41,6 +44,7 @@ Bài liên service gọi thẳng HTTP của deployment trên loopback với khó
 | `BUILD_MODE` | Cách hoạt động |
 | --- | --- |
 | `simulated` | Mặc định. Ghi digest `simulated:<jobId>`, không tải snapshot hay push. Để trống `BUILD_REGISTRY` khi deploy mô phỏng |
+| `isolated` | [BuildKit rootless theo job](../microservices-support/07.1-build-hardening.md) dùng image `moby/buildkit:rootless` đã có trên máy. Chặn mạng trong builder, giới hạn CPU, RAM, PID và dung lượng tạm. Dùng cho Dockerfile offline, worker push tới `BUILD_REGISTRY` |
 | `local` | Buildx tạo OCI cho `linux/amd64`. Đặt `BUILD_REGISTRY` bằng origin của registry thử nghiệm, ví dụ `http://localhost:5000` khi chạy JVM trên máy. Registry này dùng không xác thực, chỉ dành cho môi trường thử riêng |
 | `ecr` | Đặt `BUILD_REGISTRY` bằng `https://<account>.dkr.ecr.<region>.amazonaws.com` không có dấu gạch chéo cuối, khai báo `BUILD_ECR_REGION` và `BUILD_BUILDER`. SDK lấy token bằng chuỗi thông tin xác thực mặc định của AWS. Phải chuẩn bị repository trước |
 

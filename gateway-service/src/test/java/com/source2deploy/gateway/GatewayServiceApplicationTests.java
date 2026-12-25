@@ -47,6 +47,8 @@ class GatewayServiceApplicationTests {
         Files.writeString(accountKey.resolve("key"), TEST_GATEWAY_KEY);
         Files.writeString(Files.createDirectory(keys.resolve("build-service")).resolve("key"), "b".repeat(64));
         Files.writeString(Files.createDirectory(keys.resolve("source-service")).resolve("key"), "c".repeat(64));
+        Files.writeString(Files.createDirectory(keys.resolve("deployment-service")).resolve("key"), "d".repeat(64));
+        config.add("DEPLOYMENT_SERVICE_URL", () -> "http://127.0.0.1:" + upstream.getAddress().getPort());
         config.add("BUILD_SERVICE_URL", () -> "http://127.0.0.1:" + upstream.getAddress().getPort());
         config.add("SOURCE_SERVICE_URL", () -> "http://127.0.0.1:" + upstream.getAddress().getPort());
         config.add("security.gateway.key-directory", keys::toString);
@@ -125,6 +127,26 @@ class GatewayServiceApplicationTests {
                 .expectBody(String.class).isEqualTo("c".repeat(64) + "|null");
     }
 
+    @Test
+    void releaseRoutesRequireMatchingPermissionAndForwardVerifiedSubject() throws JOSEException {
+        var http = WebTestClient.bindToServer().baseUrl("http://127.0.0.1:" + port).build();
+        String root = "/api/v1/release-groups";
+        for (String suffix : List.of("", "/42", "/42/runtime", "/42/approve", "/42/services/api/retry", "/42/cancel", "/42/rollout/retry-rollback")) {
+            boolean read = suffix.equals("/42") || suffix.equals("/42/runtime");
+            String permission = read ? "deployment:read"
+                    : suffix.endsWith("cancel") || suffix.endsWith("retry-rollback") ? "deployment:cancel" : "deployment:create";
+            String token = sign(claims(permission, List.of("USER"), List.of(permission)), SIGNING_KEY);
+            var method = read ? org.springframework.http.HttpMethod.GET : org.springframework.http.HttpMethod.POST;
+            http.method(method).uri(root + suffix).headers(headers -> headers.setBearerAuth(token))
+                    .header(GatewayHop.SUBJECT_HEADER, "spoofed").header("Idempotency-Key", "cmd")
+                    .exchange().expectStatus().isOk().expectBody(String.class)
+                    .isEqualTo("d".repeat(64) + "|local-test-user|cmd");
+        }
+        String viewer = sign(claims("deployment:read", List.of("USER"), List.of("deployment:read")), SIGNING_KEY);
+        http.post().uri(root + "/42/approve").headers(h -> h.setBearerAuth(viewer))
+                .exchange().expectStatus().isForbidden();
+    }
+
     private JWTClaimsSet claims(String scope, List<String> roles, List<String> permissions) {
         return new JWTClaimsSet.Builder().issuer(ISSUER).audience("source2deploy-api").subject("local-test-user")
                 .expirationTime(Date.from(Instant.now().plusSeconds(300))).claim("token_use", "access")
@@ -166,6 +188,15 @@ class GatewayServiceApplicationTests {
                             headers.getFirst(GatewayHop.KEY_HEADER), headers.getFirst(GatewayHop.SUBJECT_HEADER))
                             .getBytes(StandardCharsets.UTF_8);
                     exchange.getResponseHeaders().set("Set-Cookie", "upstream=test; HttpOnly");
+                    exchange.sendResponseHeaders(200, body.length);
+                    exchange.getResponseBody().write(body);
+                }
+            });
+            server.createContext("/api/v1/release-groups", exchange -> {
+                try (exchange) {
+                    var h = exchange.getRequestHeaders();
+                    byte[] body = (h.getFirst(GatewayHop.KEY_HEADER) + "|" + h.getFirst(GatewayHop.SUBJECT_HEADER)
+                            + "|" + h.getFirst("Idempotency-Key")).getBytes(StandardCharsets.UTF_8);
                     exchange.sendResponseHeaders(200, body.length);
                     exchange.getResponseBody().write(body);
                 }

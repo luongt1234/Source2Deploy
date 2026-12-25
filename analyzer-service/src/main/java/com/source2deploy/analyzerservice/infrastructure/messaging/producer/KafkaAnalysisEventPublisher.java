@@ -1,17 +1,13 @@
 package com.source2deploy.analyzerservice.infrastructure.messaging.producer;
 
+import com.source2deploy.analyzerservice.application.service.BuildPlanMapper;
 import com.source2deploy.analyzerservice.application.port.output.AnalysisEventPublisherPort;
 import com.source2deploy.analyzerservice.domain.model.AnalysisJob;
 import com.source2deploy.analyzerservice.domain.model.AnalysisResult;
-import com.source2deploy.analyzerservice.domain.model.BuildConfiguration;
-import com.source2deploy.analyzerservice.domain.model.BuildPlan;
 import com.source2deploy.event.DomainEvent;
 import com.source2deploy.event.KafkaTopics;
 import com.source2deploy.event.analysis.AnalysisCompletedEvent;
 import com.source2deploy.event.analysis.AnalysisFailedEvent;
-import com.source2deploy.event.analysis.BuildConfigurationDto;
-import com.source2deploy.event.analysis.BuildPlanDto;
-import com.source2deploy.event.analysis.BuildPlanMode;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.kafka.core.KafkaTemplate;
@@ -56,7 +52,7 @@ public class KafkaAnalysisEventPublisher implements AnalysisEventPublisherPort {
                 res.buildTool(),
                 res.port(),
                 res.dockerfilePath(),
-                toBuildPlanDto(res.buildPlan()),
+                BuildPlanMapper.toDto(res.buildPlan()),
                 occurredAt
         );
 
@@ -121,30 +117,5 @@ public class KafkaAnalysisEventPublisher implements AnalysisEventPublisherPort {
         } catch (Exception ex) {
             throw new IllegalStateException("Failed to publish " + event.eventType() + " to Kafka", ex);
         }
-    }
-
-    private BuildPlanDto toBuildPlanDto(BuildPlan plan) {
-        if (plan == null) {
-            return null;
-        }
-        BuildConfiguration cfg = plan.buildConfiguration();
-        BuildConfigurationDto cfgDto = cfg != null
-                ? new BuildConfigurationDto(
-                        cfg.baseImage(),
-                        cfg.buildCommand(),
-                        cfg.runCommand(),
-                        cfg.targetPort(),
-                        cfg.buildArgs())
-                : null;
-        return new BuildPlanDto(
-                plan.schemaVersion(),
-                plan.sourceSnapshotId(),
-                plan.appRoot(),
-                plan.buildContext(),
-                BuildPlanMode.valueOf(plan.mode().name()),
-                plan.dockerfilePath(),
-                cfgDto,
-                plan.targetPort()
-        );
     }
 }
