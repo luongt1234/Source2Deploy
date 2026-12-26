@@ -28,7 +28,8 @@ final class ComponentClassifier {
         if (docker != null) evidence.addAll(docker.signals());
         String root = view.appRoot();
         String name = basename(root);
-        var sources = view.filesWithExtension(".java", ".kt", ".js", ".mjs", ".ts", ".tsx", ".jsx", ".py");
+        var sources = view.filesWithExtension(".java", ".kt", ".js", ".mjs", ".ts", ".tsx", ".jsx", ".py",
+                ".cs", ".fs", ".vb", ".go");
         boolean testsOnly = !sources.isEmpty() && sources.stream().allMatch(view::isTestSource);
         boolean dockerReady = docker != null && docker.baseImage() != null;
         boolean executable = !runnable.isEmpty() || dockerReady;
@@ -40,10 +41,13 @@ final class ComponentClassifier {
 
         Kind role = null;
         String reason = null;
-        if (has(evidence, "maven_aggregator") || has(evidence, "node_workspace")) {
+        if (has(evidence, "maven_aggregator") || has(evidence, "node_workspace")
+                || has(evidence, "dotnet_solution") || has(evidence, "go_workspace")
+                || has(evidence, "go_module_aggregator")) {
             role = AGGREGATOR;
             reason = "Parent project groups child modules";
-        } else if (testsOnly || Set.of("test", "tests", "integration-tests", "e2e").contains(name)) {
+        } else if (has(evidence, "dotnet_test_project") || testsOnly
+                || Set.of("test", "tests", "integration-tests", "e2e").contains(name)) {
             role = TEST;
             reason = "Test-only sources or dedicated test module";
         } else if (isMigrationRoot(root)) {
@@ -52,7 +56,8 @@ final class ComponentClassifier {
         } else if (has(evidence, "node_cli") || Set.of("tools", "tool", "scripts", "codegen", "cli").contains(name)) {
             role = TOOL;
             reason = "Command-line tool or generator";
-        } else if (has(evidence, "java_library") || has(evidence, "node_library")) {
+        } else if (has(evidence, "java_library") || has(evidence, "node_library")
+                || has(evidence, "dotnet_library") || has(evidence, "go_package_library")) {
             role = LIBRARY;
             reason = "Explicit library configuration";
         }
@@ -75,9 +80,10 @@ final class ComponentClassifier {
                     true, evidence);
         }
         if (executable) {
-            boolean worker = name.matches("(^|.*[-_.])(worker|workers|consumer|consumers)")
+            boolean worker = has(evidence, "dotnet_worker")
+                    || name.matches("(^|.*[-_.])(worker|workers|consumer|consumers)")
                     || evidence.stream().anyMatch(s -> "ENTRY_POINT".equals(s.category())
-                    && s.evidencePath().matches(".*(Worker|Consumer)\\.(java|kt)$"));
+                    && s.evidencePath().matches(".*(Worker|Consumer)\\.(java|kt|cs|go)$"));
             String detail = runnable.isEmpty() ? "Dockerfile defines a runtime image"
                     : "Detected " + runnable.getFirst().language() + " entry point";
             int score = runnable.isEmpty() ? 80 : Math.min(100, runnable.getFirst().score());

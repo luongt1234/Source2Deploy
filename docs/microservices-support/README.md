@@ -1,6 +1,6 @@
 # Triển khai nhiều service từ một repository
 
-**Trạng thái** · Đã hoàn thành các bước 0–7.1 trên môi trường local và 8–9.4 trên sandbox Docker. Bước 10 đã hoàn thành phần [build theo thay đổi](10-incremental-builds.md) cho nhóm chỉ build. Phân tích ban đầu dựa trên commit `6e4b4f8` ngày 22/12/2026. Xem [kế hoạch triển khai và kiểm thử](implementation-plan.md) và [luồng đang chạy](../deployment-flow.md).
+**Trạng thái** · Đã hoàn thành các bước 0–7.1 trên môi trường local và 8–9.4 trên sandbox Docker. Bước 10 đã hoàn thành [10.1 build theo thay đổi](10-incremental-builds.md) cho nhóm chỉ build và [10.2 nhận diện .NET và Go](10.2-dotnet-go-discovery.md). Phân tích ban đầu dựa trên commit `6e4b4f8` ngày 22/12/2026. Xem [kế hoạch triển khai và kiểm thử](implementation-plan.md) và [luồng đang chạy](../deployment-flow.md).
 
 Source2Deploy có hai luồng. `/api/v1/deployments` chạy pipeline của một ứng dụng. `/api/v1/release-groups` lấy một snapshot, phân tích nhiều ứng dụng và dừng để người dùng chọn service. Sau khi duyệt, mỗi service đã chọn có một deployment con. Khi bật cho fixture đã kiểm soát, scheduler phát job theo giới hạn và lưu digest của từng service.
 
@@ -31,7 +31,7 @@ Source2Deploy có hai luồng. `/api/v1/deployments` chạy pipeline của một
 | [9.4](implementation-plan.md#step-9-4) | [Hủy rollout và thử lại rollback](09.4-rollout-controls.md) | 9.1–9.3 | Hoàn thành trên sandbox | Hủy khi đang chuyển ingress và thử lại đúng revision lỗi |
 | [10](implementation-plan.md#step-10) | **Mở rộng sau nghiệm thu** | Theo từng mục | Hoàn thành một phần | Kiểm thử riêng từng tính năng |
 | [10.1](implementation-plan.md#step-10-1) | [Build theo thay đổi](10-incremental-builds.md) | 7 | Hoàn thành cho nhóm chỉ build | Chỉ build lại service bị ảnh hưởng, build toàn bộ khi thiếu bằng chứng |
-| [10.2](implementation-plan.md#step-10-2) | Nhận diện dự án .NET và Go | 3 | Dự kiến | Phân biệt ứng dụng, thư viện và test |
+| [10.2](implementation-plan.md#step-10-2) | [Nhận diện dự án .NET và Go](10.2-dotnet-go-discovery.md) | 3 | Hoàn thành | Phân biệt ứng dụng, worker, thư viện, solution/workspace và test |
 | [10.3](implementation-plan.md#step-10-3) | Nhiều repository trong một nhóm | 7 | Dự kiến | Chốt từng commit và tránh trộn snapshot cũ khi một repository lỗi |
 | [10.4](implementation-plan.md#step-10-4) | Tích hợp Harbor | 7 | Khi cần | Xác minh quyền, digest và chính sách giữ image phục vụ rollback |
 | [10.5](implementation-plan.md#step-10-5) | Phát hành một phần | 9 | Dự kiến | Chỉ phát hành service độc lập đủ điều kiện và chặn các service phụ thuộc bị lỗi |
@@ -94,7 +94,7 @@ Bảng giữ thứ tự của mục 14 trong *Source2Deploy Microservices Techni
 
 | # | Vấn đề | Kết quả và bằng chứng | Giới hạn hiện tại | Bước |
 |---|---|---|---|---|
-| 1 | Nhận diện service | [Analyzer](02-discovery.md) hỗ trợ Java, Node.js, Python và Dockerfile. Trên Source2Deploy, analyzer đề xuất đúng 10 ứng dụng, loại 3 thư viện và 1 POM tổng hợp. | Chưa có bộ nhận diện riêng cho .NET và Go khi thiếu Dockerfile. | [2](implementation-plan.md#step-2), [10.2](implementation-plan.md#step-10-2) |
+| 1 | Nhận diện service | [Analyzer](02-discovery.md) hỗ trợ Java, Node.js, Python, [.NET, Go](10.2-dotnet-go-discovery.md) và Dockerfile. Trên Source2Deploy, analyzer đề xuất đúng 10 ứng dụng, loại 3 thư viện và 1 POM tổng hợp. | `DockerRecipe` chưa có template tự sinh cho .NET và Go khi build thật không có Dockerfile. | [2](implementation-plan.md#step-2), [10.2](implementation-plan.md#step-10-2) |
 | 2 | Dependency | [Manifest](03-build-context.md) tách module nguồn, phụ thuộc image và điều kiện khởi động. Đã truyền image bằng digest qua `imageInputs` và kiểm tra chu trình. | Chưa hỗ trợ chuyển artifact khác giữa các job. Một lời gọi HTTP hoặc việc dùng chung broker không tự tạo thứ tự khởi động. | [3](implementation-plan.md#step-3), [6](implementation-plan.md#step-6) |
 | 3 | Job độc lập | Mỗi service được duyệt có một [deployment con](04-release-groups.md). Retry tạo job và stage mới, giữ lịch sử cũ. Service dùng lại image tham chiếu job gốc và có `attempt=0`. | Retry chỉ áp dụng cho service lỗi đủ điều kiện khi snapshot còn hạn. | [4](implementation-plan.md#step-4), [5](implementation-plan.md#step-5), [6](implementation-plan.md#step-6), [10.1](implementation-plan.md#step-10-1) |
 | 4 | Build song song | Scheduler áp dụng giới hạn chung và `maxParallelBuilds`. [BuildQueue](../../build-service/src/main/java/com/source2deploy/buildservice/infrastructure/persistence/BuildQueue.java#L119-L127) cho phép nhiều worker nhận job. [Lần build 10 service](07-self-build-results.md) chạy với hai slot. | Job cần image đầu vào phải chờ producer thành công. Scheduler và worker chỉ nhận project và commit đã cho phép. | [5](implementation-plan.md#step-5), [7](implementation-plan.md#step-7), [7.1](implementation-plan.md#step-7-1) |

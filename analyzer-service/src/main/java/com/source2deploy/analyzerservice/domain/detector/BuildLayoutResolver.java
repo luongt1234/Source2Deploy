@@ -4,8 +4,13 @@ import com.source2deploy.analyzerservice.domain.model.BuildLayout;
 import com.source2deploy.analyzerservice.domain.model.BuildSettings;
 import com.source2deploy.analyzerservice.domain.model.PlanningException;
 
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.TreeSet;
 
 import static com.source2deploy.analyzerservice.domain.detector.SnapshotPaths.*;
 
@@ -15,16 +20,58 @@ final class BuildLayoutResolver {
     private final RepositoryIndex index;
     private final ComposeCatalog compose;
     private final MavenReactor maven;
+    private final Map<String, List<String>> dotNetReferences;
     private final DockerfileInspector inspector;
     private final Map<String, BuildSettings> settings;
 
     BuildLayoutResolver(RepositoryIndex index, ComposeCatalog compose, MavenReactor maven,
+                        List<RepositoryIndex.AppView> views,
                         DockerfileInspector inspector, Map<String, BuildSettings> settings) {
         this.index = index;
         this.compose = compose;
         this.maven = maven;
+        this.dotNetReferences = resolveDotNetReferences(views);
         this.inspector = inspector;
         this.settings = Map.copyOf(settings);
+    }
+
+    private static Map<String, List<String>> resolveDotNetReferences(List<RepositoryIndex.AppView> views) {
+        var direct = new HashMap<String, List<String>>();
+        var roots = new java.util.HashSet<String>();
+        for (var view : views) {
+            roots.add(view.appRoot());
+        }
+        for (var view : views) {
+            var refs = view.dotNetProject().projectReferences();
+            if (refs.isEmpty()) continue;
+            var targets = new ArrayList<String>();
+            for (var ref : refs) {
+                try {
+                    String resolved = resolve(view.appRoot(), ref);
+                    String targetRoot = resolved.endsWith(".csproj") || resolved.endsWith(".fsproj") || resolved.endsWith(".vbproj")
+                            ? parent(resolved) : resolved;
+                    if (roots.contains(targetRoot) && !targetRoot.equals(view.appRoot())) {
+                        targets.add(targetRoot);
+                    }
+                } catch (PlanningException ignored) {
+                    // External project reference outside snapshot handled by context validation if needed
+                }
+            }
+            if (!targets.isEmpty()) direct.put(view.appRoot(), targets);
+        }
+        var transitive = new HashMap<String, List<String>>();
+        for (String root : direct.keySet()) {
+            var seen = new TreeSet<String>();
+            var queue = new ArrayDeque<>(direct.get(root));
+            while (!queue.isEmpty()) {
+                String next = queue.removeFirst();
+                if (!next.equals(root) && seen.add(next)) {
+                    queue.addAll(direct.getOrDefault(next, List.of()));
+                }
+            }
+            if (!seen.isEmpty()) transitive.put(root, List.copyOf(seen));
+        }
+        return transitive;
     }
 
     Resolution resolveFor(RepositoryIndex.AppView view) {
@@ -82,14 +129,31 @@ final class BuildLayoutResolver {
         if (file == null && !context.equals(root))
             throw new PlanningException("BUILD_CONTEXT_INCOMPLETE", "Generated recipes require the application context");
 
-        var modules = inputs.modules();
+        var modules = new TreeSet<>(inputs.modules());
+        modules.addAll(dotNetReferences.getOrDefault(root, List.of()));
+        if (file != null) {
+            for (String dep : dotNetReferences.getOrDefault(root, List.of())) {
+                if (!contains(context, dep)) {
+                    throw new PlanningException("BUILD_CONTEXT_INCOMPLETE",
+                            "Context cannot supply referenced .NET project " + dep + " for " + root);
+                }
+            }
+        }
         var builds = override != null && override.buildDependsOn() != null ? override.buildDependsOn() : List.<String>of();
         List<String> waits = entry == null ? List.of() : entry.readyAfter();
         if (override != null && override.readyAfter() != null) waits = override.readyAfter();
-        String key = entry != null ? entry.key() : root.equals(".") ? "app" : name(root);
-        var layout = new BuildLayout(key, context, file, modules, builds, waits,
+        String key = entry != null ? entry.key() : root.equals(".") ? "app" : normalizeServiceKey(name(root));
+        var layout = new BuildLayout(key, context, file, List.copyOf(modules), builds, waits,
                 entry == null ? List.of() : entry.links(), evidence, origin,
                 override != null && (override.buildDependsOn() != null || override.readyAfter() != null));
         return new Resolution(layout, file == null ? null : inspector.inspect(file, content));
+    }
+
+    private static String normalizeServiceKey(String raw) {
+        String normalized = raw.toLowerCase(Locale.ROOT)
+                .replaceAll("[^a-z0-9._-]+", "-")
+                .replaceAll("[._-]{2,}", "-")
+                .replaceAll("^[._-]+|[._-]+$", "");
+        return normalized.isEmpty() ? "app" : normalized;
     }
 }

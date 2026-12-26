@@ -130,7 +130,8 @@ public record ServiceDefinition(
                 throw new IllegalArgumentException("Invalid generated configuration");
             config.buildArgs().forEach((key, value) -> {
                 boolean supported = switch (key) {
-                    case "JAVA_VERSION", "NODE_VERSION", "PYTHON_VERSION" -> value.matches("[0-9]+([.][0-9]+){0,2}");
+                    case "JAVA_VERSION", "NODE_VERSION", "PYTHON_VERSION", "DOTNET_VERSION", "GO_VERSION" ->
+                            value.matches("[0-9]+([.][0-9]+){0,2}");
                     case "PACKAGE_MANAGER" -> Set.of("npm", "yarn", "pnpm").contains(value);
                     default -> false;
                 };

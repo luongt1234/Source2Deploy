@@ -45,9 +45,12 @@ public final class ManifestPlanner {
                     layout.readyAfter(), ServiceDefinition.Visibility.INTERNAL, null, Map.of(), links));
             findings.add(new Finding(root, layout.evidencePath(), layout.origin(), component.confidence(),
                     List.of(), List.of("visibility", "readiness", "configRefs")));
-            if (!layout.sourceModules().isEmpty())
-                findings.add(new Finding(root, root.equals(".") ? "pom.xml" : root + "/pom.xml",
-                        "MAVEN_MODULES", component.confidence(), List.of(), List.of()));
+            if (!layout.sourceModules().isEmpty()) {
+                boolean isDotNet = "dotnet".equals(outcome.result().buildTool());
+                String evidencePath = isDotNet ? root : (root.equals(".") ? "pom.xml" : root + "/pom.xml");
+                String sourceOrigin = isDotNet ? "DOTNET_PROJECT_REFERENCES" : "MAVEN_MODULES";
+                findings.add(new Finding(root, evidencePath, sourceOrigin, component.confidence(), List.of(), List.of()));
+            }
             if (layout.dependenciesConfirmed())
                 findings.add(new Finding(root, root, "CONFIRMED_DEPENDENCIES", 100, List.of(), List.of()));
         }
