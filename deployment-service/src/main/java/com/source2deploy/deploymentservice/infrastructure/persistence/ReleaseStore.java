@@ -14,9 +14,11 @@ import org.springframework.stereotype.Repository;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Supplier;
+import java.util.stream.Collectors;
 
 import static com.source2deploy.deploymentservice.domain.exception.ReleaseException.Reason.*;
 
@@ -276,16 +278,30 @@ public class ReleaseStore {
                 """,Integer.class,commandId,id,version,project,environment).isEmpty();
     }
 
+    public boolean matchesReleasedImages(UUID id, Map<String, String> serviceImages) {
+        if (serviceImages == null || serviceImages.isEmpty()) return false;
+        var approval = db.queryForList("select approved_json from release_approvals where release_group_id=?", String.class, id)
+                .stream().map(value -> decode(value, ApprovedRelease.class)).findFirst().orElse(null);
+        if (approval == null) return false;
+        var byKey = children(id).stream().collect(Collectors.toMap(Child::serviceKey, c -> c));
+        if (approval.failurePolicy() == ApprovedRelease.FailurePolicy.ALL_OR_NOTHING
+                && serviceImages.size() != byKey.size()) return false;
+        for (var entry : serviceImages.entrySet()) {
+            var child = byKey.get(entry.getKey());
+            if (child == null || !"BUILD_SUCCEEDED".equals(child.status()) || !child.image().equals(entry.getValue()))
+                return false;
+        }
+        return true;
+    }
+
     public void recordRollout(GroupRolloutEvent progress, Instant occurredAt) {
         UUID id = progress.releaseGroupId();
         if (progress.revision() < 1 || progress.phase() == null || occurredAt==null
                 || !matchesCommand(progress.commandId(),id,progress.manifestVersion(),
                         progress.projectId(),progress.environment())) return;
-        var children = children(id);
-        if (children.size() != progress.services().size() || children.stream().anyMatch(c -> {
-            var s = progress.services().get(c.serviceKey());
-            return s == null || !"BUILD_SUCCEEDED".equals(c.status()) || !c.image().equals(s.image());
-        })) return;
+        var images = progress.services().entrySet().stream()
+                .collect(Collectors.toMap(Map.Entry::getKey, e -> e.getValue().image()));
+        if (!matchesReleasedImages(id, images)) return;
         db.update("""
                 insert into release_rollout(command_id,release_group_id,revision,progress,occurred_at)
                 values (?,?,?,?::jsonb,?) on conflict (command_id) do update

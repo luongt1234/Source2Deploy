@@ -118,7 +118,7 @@ public class ReleaseGroupService {
         return store.once(subject, key, List.of("cancel", id), () -> {
             if (g.status() == CANCELLED || g.status() == CANCEL_REQUESTED)
                 return new Receipt(id, g.status(), g.manifestVersion());
-            if (g.status()==BUILD_SUCCEEDED)
+            if (g.status()==BUILD_SUCCEEDED || g.status()==PARTIALLY_FAILED)
                 return control(g,subject,GroupRolloutControl.Operation.CANCEL,null);
             if (g.status()==COMPLETED) throw new ReleaseException(CONFLICT, "RELEASE_COMPLETED");
             outbox.cancelPendingForDeployment(g.coordinatorId());
@@ -144,7 +144,7 @@ public class ReleaseGroupService {
 
     private Receipt control(ReleaseGroup group, String subject, GroupRolloutControl.Operation op, Long revision) {
         var current = store.rollout(group.id());
-        if (group.status()!=BUILD_SUCCEEDED || current==null)
+        if ((group.status()!=BUILD_SUCCEEDED && group.status()!=PARTIALLY_FAILED) || current==null)
             throw new ReleaseException(CONFLICT,"ROLLOUT_NOT_ACTIVE");
         if (op==GroupRolloutControl.Operation.CANCEL) {
             if (current.phase()!=Phase.STARTING && current.phase()!=Phase.SWITCHING)
@@ -165,7 +165,13 @@ public class ReleaseGroupService {
         var g = authorized(id, subject, true);
         return store.once(subject, key, List.of("retry", id, service), () -> {
             var approval = store.approval(g);
-            if ((g.status() != FAILED && g.status() != BUILD_FAILED) || approval == null || !approval.selectedServices().contains(service))
+            if ((g.status() != FAILED && g.status() != BUILD_FAILED && g.status() != PARTIALLY_FAILED)
+                    || approval == null || !approval.selectedServices().contains(service))
+                throw new ReleaseException(CONFLICT, "RETRY_NOT_ALLOWED");
+            var activeRollout = store.rollout(id);
+            if (activeRollout != null && (activeRollout.phase() == Phase.STARTING
+                    || activeRollout.phase() == Phase.SWITCHING
+                    || activeRollout.phase() == Phase.ROLLING_BACK))
                 throw new ReleaseException(CONFLICT, "RETRY_NOT_ALLOWED");
             requireLiveSource(g);
             if (!store.retry(g, service)) throw new ReleaseException(CONFLICT, "RETRY_NOT_ALLOWED");

@@ -942,4 +942,126 @@ class ReleaseGroupIntegrationTest {
         results.receive(success(jobs(id).getLast(), DIGEST));
         assertEquals(0, infrastructure(id));
     }
+
+    @Test
+    void partialPolicyReleasesEligibleSubsetBlocksBuildAndStartupDependentsAndSupportsRetry() throws Exception {
+        UUID id = draft();
+        String partialApproval = """
+                {"manifestVersion":1,"selectedServices":["app-1","app-2","app-3","app-4"],
+                 "failurePolicy":"PARTIAL","maxParallelBuilds":4,"rollout":true,
+                 "overrides":{
+                   "app-1":{"readyAfter":["app-2"]},
+                   "app-3":{"imageInputs":{"S2D_IMAGE_BASE":"app-2"}},
+                   "app-4":{"visibility":"PUBLIC"}
+                 }}
+                """;
+        command("/" + id + "/approve", "approve-partial", partialApproval).andExpect(status().isAccepted());
+        assertEquals(3, scheduler(4).dispatch()); // app-1, app-2, app-4 dispatched; app-3 waits on app-2
+
+        var dispatched = jobs(id);
+        var app1 = dispatched.stream().filter(j -> "app-1".equals(j.group().serviceKey())).findFirst().orElseThrow();
+        var app2 = dispatched.stream().filter(j -> "app-2".equals(j.group().serviceKey())).findFirst().orElseThrow();
+        var app4 = dispatched.stream().filter(j -> "app-4".equals(j.group().serviceKey())).findFirst().orElseThrow();
+
+        // app-2 fails, app-1 (readyAfter app-2) and app-4 (independent) succeed
+        results.receive(DomainEvent.of("BuildFailedEvent", app2.deploymentId(), id,
+                new BuildFailedEvent(app2.buildJobId(), app2.deploymentId(), app2.stageExecutionId(), project,
+                        "DOCKER_BUILD_FAILED", null, null, Instant.now(), app2.group())));
+        results.receive(success(app1, DIGEST));
+        results.receive(success(app4, DIGEST));
+
+        read(id, owner).andExpect(jsonPath("$.data.status").value("PARTIALLY_FAILED"))
+                .andExpect(jsonPath("$.data.errorCode").value("PARTIAL_SERVICE_BUILD_FAILED"))
+                .andExpect(jsonPath("$.data.statusCounts.BUILD_SUCCEEDED").value(2))
+                .andExpect(jsonPath("$.data.statusCounts.FAILED").value(1))
+                .andExpect(jsonPath("$.data.statusCounts.BLOCKED").value(1))
+                .andExpect(jsonPath("$.data.blockingServices.length()").value(2));
+
+        // Exactly 1 infrastructure command emitted containing ONLY independent app-4 (excluding failed app-2, build-blocked app-3, and readyAfter-blocked app-1)
+        assertEquals(1, infrastructure(id));
+        String infraPayload = db.queryForObject("""
+                select payload from deployment_outbox_events
+                where topic='group.infrastructure.events' and partition_key=?
+                """, String.class, id.toString());
+        JsonNode infraCmd = json.readTree(infraPayload).path("payload");
+        UUID commandId = UUID.fromString(infraCmd.path("commandId").asText());
+        assertEquals(1, infraCmd.path("images").size());
+        assertTrue(infraCmd.path("images").has("app-4"));
+        assertFalse(infraCmd.path("images").has("app-1"));
+        assertFalse(infraCmd.path("images").has("app-2"));
+        assertFalse(infraCmd.path("images").has("app-3"));
+        assertEquals(1, infraCmd.path("workloads").size());
+        assertTrue(infraCmd.path("workloads").has("app-4"));
+
+        // Rollout STARTING for app-4 is recorded; retry is blocked while rollout is active, cancel is allowed
+        String app4Image = infraCmd.at("/images/app-4").asText();
+        var starting = new GroupRolloutEvent(commandId, id, project, "dev", 1, 1, GroupRolloutEvent.Phase.STARTING,
+                List.of("app-4"), "app-4", Map.of("app-4",
+                new GroupRolloutEvent.Service(app4Image, GroupRolloutEvent.Status.STARTING,
+                        GroupRolloutEvent.Health.CHECKING, Instant.now().plusSeconds(60))), null);
+        rollout.receive(DomainEvent.of("GroupRolloutEvent", id, id, starting));
+        read(id, owner).andExpect(jsonPath("$.data.rollout.phase").value("STARTING"));
+
+        command("/" + id + "/services/app-2/retry", "retry-while-active", "").andExpect(status().isConflict());
+        command("/" + id + "/cancel", "cancel-partial-rollout", "").andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.data.controlRequestId").isNotEmpty());
+
+        // Rollout finishes HEALTHY and runtime sample for app-4 is accepted
+        var healthy = new GroupRolloutEvent(commandId, id, project, "dev", 1, 2, GroupRolloutEvent.Phase.HEALTHY,
+                List.of("app-4"), null, Map.of("app-4",
+                new GroupRolloutEvent.Service(app4Image, GroupRolloutEvent.Status.READY,
+                        GroupRolloutEvent.Health.HEALTHY, null)), null);
+        rollout.receive(DomainEvent.of("GroupRolloutEvent", id, id, healthy));
+        var sample = new GroupRuntimeSample(commandId, id, project, "dev", 1,
+                Instant.now().minusSeconds(15), Instant.now(), Map.of("app-4",
+                new GroupRuntimeSample.Service(app4Image, GroupRuntimeSample.State.RUNNING,
+                        GroupRuntimeSample.Health.HEALTHY, 5.0, 2048L, 0,
+                        new GroupRuntimeSample.Counts(2, 0, 20), new GroupRuntimeSample.Counts(1, 0, 5), List.of(), false)));
+        runtimeEvents.sample(DomainEvent.of("GroupRuntimeSample", id, id, json.convertValue(sample, Map.class)));
+        runtime(id, owner, "").andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.samples.length()").value(1))
+                .andExpect(jsonPath("$.data.digestHistory[0].phase").value("HEALTHY"))
+                .andExpect(jsonPath("$.data.digestHistory[0].images.app-4").value(app4Image));
+
+        // Once rollout is terminal, failed app-2 can be retried, unblocking app-3 and reaching BUILD_SUCCEEDED
+        command("/" + id + "/services/app-2/retry", "retry-app2", "").andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.data.status").value("APPROVED"));
+        assertEquals(1, scheduler(4).dispatch());
+        var retryApp2 = jobs(id).stream()
+                .filter(j -> "app-2".equals(j.group().serviceKey()) && !j.buildJobId().equals(app2.buildJobId()))
+                .findFirst().orElseThrow();
+        results.receive(success(retryApp2, DIGEST));
+        assertEquals(1, scheduler(4).dispatch()); // app-3 unblocked now
+        var app3 = jobs(id).stream().filter(j -> "app-3".equals(j.group().serviceKey())).findFirst().orElseThrow();
+        results.receive(success(app3, DIGEST));
+
+        read(id, owner).andExpect(jsonPath("$.data.status").value("BUILD_SUCCEEDED"))
+                .andExpect(jsonPath("$.data.statusCounts.BUILD_SUCCEEDED").value(4));
+        assertEquals(1, infrastructure(id)); // single transition guard preserved
+    }
+
+    @Test
+    void partialPolicyWithZeroEligibleServicesFailsGroupWithoutInfrastructure() throws Exception {
+        UUID id = draft();
+        String partialAllBlocked = """
+                {"manifestVersion":1,"selectedServices":["app-1","app-2"],
+                 "failurePolicy":"PARTIAL","maxParallelBuilds":2,"rollout":true,
+                 "overrides":{"app-1":{"readyAfter":["app-2"]}}}
+                """;
+        command("/" + id + "/approve", "approve-zero-eligible", partialAllBlocked).andExpect(status().isAccepted());
+        assertEquals(2, scheduler(2).dispatch());
+        var dispatched = jobs(id);
+        var app1 = dispatched.stream().filter(j -> "app-1".equals(j.group().serviceKey())).findFirst().orElseThrow();
+        var app2 = dispatched.stream().filter(j -> "app-2".equals(j.group().serviceKey())).findFirst().orElseThrow();
+
+        results.receive(DomainEvent.of("BuildFailedEvent", app2.deploymentId(), id,
+                new BuildFailedEvent(app2.buildJobId(), app2.deploymentId(), app2.stageExecutionId(), project,
+                        "DOCKER_BUILD_FAILED", null, null, Instant.now(), app2.group())));
+        results.receive(success(app1, DIGEST));
+
+        // app-1 requires app-2 at startup, so 0 services are eligible for release -> BUILD_FAILED, 0 infra commands
+        read(id, owner).andExpect(jsonPath("$.data.status").value("BUILD_FAILED"))
+                .andExpect(jsonPath("$.data.errorCode").value("SERVICE_BUILD_FAILED"));
+        assertEquals(0, infrastructure(id));
+    }
 }

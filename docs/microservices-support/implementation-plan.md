@@ -2,7 +2,7 @@
 
 [Phân tích vấn đề và sơ đồ](README.md) · [Luồng một ứng dụng hiện tại](../deployment-flow.md) · Nhánh `feat/microservices-support` · Mốc `6e4b4f8`
 
-**Trạng thái** · Đã hoàn thành các bước 0–7.1 trên môi trường local và 8–9.4 trên sandbox Docker. Bước 10 đã hoàn thành [10.1 build theo thay đổi](10-incremental-builds.md) cho nhóm chỉ build và [10.2 nhận diện .NET và Go](10.2-dotnet-go-discovery.md). Các mục 10.3–10.5 là những hướng mở rộng tiếp theo.
+**Trạng thái** · Đã hoàn thành các bước 0–7.1 trên môi trường local và 8–9.4 trên sandbox Docker. Bước 10 đã hoàn thành [10.1 build theo thay đổi](10-incremental-builds.md) cho nhóm chỉ build, [10.2 nhận diện .NET và Go](10.2-dotnet-go-discovery.md) và [10.5 phát hành một phần](10.5-partial-releases.md). Các mục 10.3–10.4 là những hướng mở rộng tiếp theo.
 
 **Cách làm mỗi bước** · Viết test tái hiện trước, chạy để thấy đúng nguyên nhân thất bại, triển khai phần nhỏ nhất, chạy lại test mới và hồi quy module. Khi thay contract, chạy cả bên gửi lẫn bên nhận. Ghi commit, lệnh, kết quả, số test bỏ qua và phần còn mô phỏng vào PR. Chỉ đánh dấu xong khi có bằng chứng cho tiêu chí đạt.
 
@@ -34,7 +34,7 @@
 | [10.2](#step-10-2) | [Nhận diện dự án .NET và Go](10.2-dotnet-go-discovery.md) | 3 | Hoàn thành | Phân biệt ứng dụng, worker, thư viện, solution/workspace và test |
 | [10.3](#step-10-3) | Nhiều repository trong một nhóm | 7 | Dự kiến | Chốt từng commit và tránh trộn snapshot cũ khi một repository lỗi |
 | [10.4](#step-10-4) | Tích hợp Harbor | 7 | Khi cần | Xác minh quyền, digest và chính sách giữ image phục vụ rollback |
-| [10.5](#step-10-5) | Phát hành một phần | 9 | Dự kiến | Chỉ phát hành service độc lập đủ điều kiện và chặn các service phụ thuộc bị lỗi |
+| [10.5](#step-10-5) | [Phát hành một phần](10.5-partial-releases.md) | 9 | Hoàn thành | Chỉ phát hành service độc lập đủ điều kiện, chặn các service phụ thuộc bị lỗi và hiển thị `PARTIALLY_FAILED` |
 
 <a id="step-0"></a>
 ## Bước 0 — Chốt bộ mẫu và kết quả ban đầu
@@ -200,7 +200,7 @@ Xem [phạm vi cách ly, giới hạn và lệnh chạy kiểm thử](07.1-build
 | <a id="step-10-2"></a>10.2 | [Nhận diện dự án .NET và Go](10.2-dotnet-go-discovery.md) | Sau bước 3, đã hoàn thành | Năm Web project, worker, thư viện và test trong solution có hoặc không có Dockerfile. Phân biệt Go executable với package và test |
 | <a id="step-10-3"></a>10.3 | Nhiều repository trong một nhóm | Sau bước 7 | `project-service` quản lý nguồn và quyền riêng. Chốt nhiều snapshot theo từng commit vào một manifest. Một repo lỗi không được trộn snapshot cũ |
 | <a id="step-10-4"></a>10.4 | Tích hợp Harbor | Sau bước 7, khi cần | Xác thực, phân quyền, push và đọc lại digest, hết hạn token, giữ image phục vụ rollback |
-| <a id="step-10-5"></a>10.5 | Phát hành một phần | Sau bước 9 | Chỉ phát hành nhóm độc lập đủ điều kiện, chặn các service phụ thuộc bị lỗi, hiển thị `PARTIALLY_FAILED` và thử retry riêng |
+| <a id="step-10-5"></a>10.5 | [Phát hành một phần](10.5-partial-releases.md) | Sau bước 9, đã hoàn thành | Chỉ phát hành nhóm độc lập đủ điều kiện, chặn các service phụ thuộc bị lỗi (cả build và `readyAfter`), hiển thị `PARTIALLY_FAILED` và thử retry riêng |
 
 ## Lệnh kiểm thử từ gốc repository
 

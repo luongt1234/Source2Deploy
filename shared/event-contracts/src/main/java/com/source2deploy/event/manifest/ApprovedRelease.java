@@ -15,7 +15,7 @@ public record ApprovedRelease(UUID releaseGroupId, DeploymentManifest manifest, 
         this(releaseGroupId, manifest, environment, selectedServices, failurePolicy, maxParallelBuilds, false);
     }
 
-    public enum FailurePolicy { ALL_OR_NOTHING }
+    public enum FailurePolicy { ALL_OR_NOTHING, PARTIAL }
 
     public ApprovedRelease {
         Objects.requireNonNull(releaseGroupId, "releaseGroupId");

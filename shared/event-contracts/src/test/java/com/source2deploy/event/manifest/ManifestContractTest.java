@@ -118,5 +118,12 @@ class ManifestContractTest {
                 () -> new ApprovedRelease(ref.releaseGroupId(), draft(), "dev", List.of("worker"), policy, 0));
         assertDoesNotThrow(() -> new ApprovedRelease(ref.releaseGroupId(), draft(), "dev",
                 List.of("worker"), policy, 1));
+        var partial = new ApprovedRelease(ref.releaseGroupId(), draft(), "dev",
+                List.of("api", "worker"), ApprovedRelease.FailurePolicy.PARTIAL, 2, true);
+        assertEquals(ApprovedRelease.FailurePolicy.PARTIAL,
+                assertDoesNotThrow(() -> json.readValue(json.writeValueAsString(partial), ApprovedRelease.class)).failurePolicy());
+        assertDoesNotThrow(() -> new com.source2deploy.event.build.ReleaseBuildProgressEvent(
+                ref.releaseGroupId(), UUID.randomUUID(), "api", UUID.randomUUID(), 1, "FAILED",
+                "PARTIALLY_FAILED", Map.of("FAILED", 1L, "BUILD_SUCCEEDED", 1L), List.of("api")));
     }
 }

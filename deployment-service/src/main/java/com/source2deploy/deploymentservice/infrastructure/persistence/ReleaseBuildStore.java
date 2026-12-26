@@ -160,9 +160,18 @@ public class ReleaseBuildStore {
             if (status == CANCEL_REQUESTED) status = CANCELLED;
             else if (!children.isEmpty() && children.stream().allMatch(c -> c.status().equals("BUILD_SUCCEEDED")))
                 status = BUILD_SUCCEEDED;
+            else if (approval != null && approval.failurePolicy() == ApprovedRelease.FailurePolicy.PARTIAL
+                    && !ReleaseBuildEvents.eligibleForRelease(approval, children).isEmpty())
+                status = PARTIALLY_FAILED;
             else status = BUILD_FAILED;
-            releases.transition(group, status, status == BUILD_FAILED ? "SERVICE_BUILD_FAILED" : null);
-            if (status == BUILD_SUCCEEDED) events.infrastructure(group, approval, children);
+            String errorCode = switch (status) {
+                case BUILD_FAILED -> "SERVICE_BUILD_FAILED";
+                case PARTIALLY_FAILED -> "PARTIAL_SERVICE_BUILD_FAILED";
+                default -> null;
+            };
+            releases.transition(group, status, errorCode);
+            if (status == BUILD_SUCCEEDED || status == PARTIALLY_FAILED)
+                events.infrastructure(group, approval, children);
         }
         if (result != null) events.progress(group.id(), status, children, result.job(), result.stage());
     }
