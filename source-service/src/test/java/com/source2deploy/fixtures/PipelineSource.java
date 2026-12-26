@@ -50,6 +50,88 @@ public class PipelineSource {
                         Files.deleteIfExists(archive);
                     }
                 }
+                if ("e2e-rollout".equals(branch)) {
+                    var rootfsDir = System.getenv("S2D_E2E_ROOTFS_DIR");
+                    if (rootfsDir == null || rootfsDir.isBlank())
+                        throw new IllegalStateException("S2D_E2E_ROOTFS_DIR is required for e2e-rollout");
+                    var rootfs = java.nio.file.Path.of(rootfsDir);
+                    Files.copy(rootfs.resolve("busybox"), Files.createDirectories(dir.resolve("bin")).resolve("busybox"));
+                    Files.copy(rootfs.resolve("ld-musl-x86_64.so.1"),
+                            Files.createDirectories(dir.resolve("lib")).resolve("ld-musl-x86_64.so.1"));
+                    Files.writeString(dir.resolve("package.json"), "{\"name\":\"s2d-e2e-app\",\"version\":\"1.0.0\"}\n");
+                    var workerDir = Files.createDirectories(dir.resolve("worker"));
+                    Files.writeString(workerDir.resolve("serve.sh"), """
+                            #!/bin/sh
+                            while IFS= read -r line; do
+                              line="${line%$(printf '\\r')}"
+                              [ -z "$line" ] && break
+                            done
+                            body="worker-ok"
+                            printf 'HTTP/1.1 200 OK\\r\\nContent-Type: text/plain\\r\\nContent-Length: %d\\r\\nConnection: close\\r\\n\\r\\n%s' "${#body}" "$body"
+                            """);
+                    Files.writeString(workerDir.resolve("Dockerfile"), """
+                            FROM scratch
+                            COPY --chmod=0755 bin/busybox /bin/busybox
+                            COPY --chmod=0755 bin/busybox /bin/sh
+                            COPY --chmod=0755 bin/busybox /bin/wget
+                            COPY --chmod=0755 bin/busybox /bin/nc
+                            COPY --chmod=0755 bin/busybox /bin/printf
+                            COPY --chmod=0755 bin/busybox /bin/cat
+                            COPY --chmod=0755 lib/ld-musl-x86_64.so.1 /lib/ld-musl-x86_64.so.1
+                            COPY --chmod=0755 lib/ld-musl-x86_64.so.1 /lib/libc.musl-x86_64.so.1
+                            COPY package.json /app/node_modules/s2d-e2e-worker/package.json
+                            COPY --chmod=0755 worker/serve.sh /bin/serve.sh
+                            EXPOSE 8080
+                            CMD ["/bin/busybox", "nc", "-lk", "-p", "8080", "-e", "/bin/serve.sh"]
+                            """);
+                    var apiDir = Files.createDirectories(dir.resolve("api"));
+                    Files.writeString(apiDir.resolve("serve.sh"), """
+                            #!/bin/sh
+                            while IFS= read -r line; do
+                              line="${line%$(printf '\\r')}"
+                              [ -z "$line" ] && break
+                            done
+                            secret="missing"
+                            if [ "$(cat /run/secrets/TOKEN/value 2>/dev/null)" = "e2e-vault-token" ]; then
+                              secret="ok"
+                            fi
+                            peer="$(wget -qO- http://worker:8080/ 2>/dev/null || echo peer-fail)"
+                            body="api-ok|secret=${secret}|peer=${peer}"
+                            printf 'HTTP/1.1 200 OK\\r\\nContent-Type: text/plain\\r\\nContent-Length: %d\\r\\nConnection: close\\r\\n\\r\\n%s' "${#body}" "$body"
+                            """);
+                    Files.writeString(apiDir.resolve("Dockerfile"), """
+                            FROM scratch
+                            COPY --chmod=0755 bin/busybox /bin/busybox
+                            COPY --chmod=0755 bin/busybox /bin/sh
+                            COPY --chmod=0755 bin/busybox /bin/wget
+                            COPY --chmod=0755 bin/busybox /bin/nc
+                            COPY --chmod=0755 bin/busybox /bin/printf
+                            COPY --chmod=0755 bin/busybox /bin/cat
+                            COPY --chmod=0755 lib/ld-musl-x86_64.so.1 /lib/ld-musl-x86_64.so.1
+                            COPY --chmod=0755 lib/ld-musl-x86_64.so.1 /lib/libc.musl-x86_64.so.1
+                            COPY package.json /app/node_modules/s2d-e2e-api/package.json
+                            COPY --chmod=0755 api/serve.sh /bin/serve.sh
+                            EXPOSE 8080
+                            CMD ["/bin/busybox", "nc", "-lk", "-p", "8080", "-e", "/bin/serve.sh"]
+                            """);
+                    Files.writeString(dir.resolve("compose.yml"), """
+                            services:
+                              worker:
+                                build:
+                                  context: .
+                                  dockerfile: worker/Dockerfile
+                              api:
+                                build:
+                                  context: .
+                                  dockerfile: api/Dockerfile
+                                ports:
+                                  - "8080:8080"
+                                depends_on:
+                                  worker:
+                                    condition: service_healthy
+                            """);
+                    return "e".repeat(40);
+                }
                 if ("incremental".equals(branch)) {
                     if (!"a".repeat(40).equals(hash) && !"b".repeat(40).equals(hash))
                         throw new IllegalArgumentException("Expected fixture commit");

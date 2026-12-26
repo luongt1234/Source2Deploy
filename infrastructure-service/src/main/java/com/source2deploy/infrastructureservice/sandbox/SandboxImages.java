@@ -27,6 +27,7 @@ import java.time.Instant;
 @ConditionalOnProperty(name = "release.sandbox.enabled", havingValue = "true")
 class SandboxImages {
     private final HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5))
+            .version(HttpClient.Version.HTTP_1_1)
             .followRedirects(HttpClient.Redirect.NEVER).build();
     private final ObjectMapper json;
     private final JdbcTemplate db;
