@@ -126,4 +126,41 @@ class ManifestContractTest {
                 ref.releaseGroupId(), UUID.randomUUID(), "api", UUID.randomUUID(), 1, "FAILED",
                 "PARTIALLY_FAILED", Map.of("FAILED", 1L, "BUILD_SUCCEEDED", 1L), List.of("api")));
     }
+
+    @Test
+    void supportsPolyrepoMultiSnapshotManifestAndMultiCommitTrustPin() throws Exception {
+        UUID projectId = source.projectId();
+        var secondSource = new ManifestSource(projectId, UUID.randomUUID(), "b".repeat(40), "d".repeat(64), 2048L);
+        var apiPlan = BuildPlanDto.existingDockerfile(source.sourceSnapshotId(), ".", ".", "Dockerfile", 8080);
+        var workerPlan = BuildPlanDto.existingDockerfile(secondSource.sourceSnapshotId(), ".", ".", "Dockerfile", 8081);
+        var api = new ServiceDefinition("api", ServiceDefinition.Kind.APPLICATION, apiPlan, List.of(), List.of(),
+                List.of("worker"), ServiceDefinition.Visibility.PUBLIC, new ServiceDefinition.Readiness("/health", 30), Map.of());
+        var worker = new ServiceDefinition("worker", ServiceDefinition.Kind.WORKER, workerPlan, List.of(), List.of(),
+                List.of(), ServiceDefinition.Visibility.INTERNAL, null, Map.of());
+
+        var polyManifest = new DeploymentManifest(1, 1, source, List.of(api, worker),
+                Map.of("api", source, "worker", secondSource));
+        var roundTrip = json.readValue(json.writeValueAsString(polyManifest), DeploymentManifest.class);
+        assertEquals(polyManifest, roundTrip);
+        assertEquals(source, roundTrip.sourceFor(api));
+        assertEquals(secondSource, roundTrip.sourceFor(worker));
+
+        // Cross-project source in manifest must be rejected
+        var foreignSource = new ManifestSource(UUID.randomUUID(), UUID.randomUUID(), "c".repeat(40), "e".repeat(64), 512L);
+        assertThrows(IllegalArgumentException.class, () -> new DeploymentManifest(1, 1, source, List.of(api),
+                Map.of("api", source, "other", foreignSource)));
+
+        // Unknown snapshot in a service buildPlan must be rejected
+        var strayPlan = BuildPlanDto.existingDockerfile(UUID.randomUUID(), ".", ".", "Dockerfile", 8082);
+        var stray = new ServiceDefinition("stray", ServiceDefinition.Kind.APPLICATION, strayPlan, List.of(), List.of(),
+                List.of(), ServiceDefinition.Visibility.INTERNAL, null, Map.of());
+        assertThrows(IllegalArgumentException.class, () -> new DeploymentManifest(1, 1, source, List.of(api, stray),
+                Map.of("api", source, "worker", secondSource)));
+
+        // Comma-separated multi-commit pin supports polyrepo commits
+        String pin = projectId + "@" + source.commitHash() + "," + projectId + "@" + secondSource.commitHash();
+        assertTrue(com.source2deploy.event.build.BuildGroupRef.trusted(pin, projectId, source.commitHash()));
+        assertTrue(com.source2deploy.event.build.BuildGroupRef.trusted(pin, projectId, secondSource.commitHash()));
+        assertFalse(com.source2deploy.event.build.BuildGroupRef.trusted(pin, projectId, "f".repeat(40)));
+    }
 }

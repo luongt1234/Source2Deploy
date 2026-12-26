@@ -24,6 +24,16 @@ public record ReleaseGroup(UUID id, UUID coordinatorId, Status status, UUID stag
         return new ManifestSource(projectId, fetchCommandId, commitHash, checksum, size);
     }
 
+    public record GroupSource(UUID id, UUID releaseGroupId, String sourceKey, String repositoryUrl, String branch,
+                              String requestedCommitHash, UUID fetchDeploymentId, UUID stageId, UUID fetchCommandId,
+                              UUID analysisCommandId, String status, String commitHash, String storagePath,
+                              String checksum, Long size, Instant snapshotExpiresAt, String proposalJson,
+                              String errorCode) {
+        public ManifestSource manifestSource(UUID projectId) {
+            return new ManifestSource(projectId, fetchCommandId, commitHash, checksum, size);
+        }
+    }
+
     public record Receipt(UUID id, Status status, Long manifestVersion,
                           @JsonInclude(JsonInclude.Include.NON_NULL) UUID controlRequestId) {
         public Receipt(UUID id, Status status, Long manifestVersion) {

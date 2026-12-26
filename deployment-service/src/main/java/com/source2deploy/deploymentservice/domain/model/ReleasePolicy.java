@@ -13,14 +13,48 @@ import java.util.UUID;
 public final class ReleasePolicy {
     private ReleasePolicy() {}
 
-    public record Create(UUID projectId, String repositoryUrl, String branch, String commitHash, String environment) {
-        public Create {
-            if (projectId == null || repositoryUrl == null || repositoryUrl.isBlank() || repositoryUrl.length() > 512
-                    || environment == null || !environment.matches("[A-Za-z0-9._-]{1,50}")
+    public record SourceInput(String sourceKey, String repositoryUrl, String branch, String commitHash) {
+        public SourceInput {
+            ServiceDefinition.validateKey(sourceKey);
+            if (sourceKey.length() > 64
+                    || repositoryUrl == null || repositoryUrl.isBlank() || repositoryUrl.length() > 512
                     || branch == null || branch.isBlank() || branch.length() > 100 || branch.startsWith("-")
                     || branch.chars().anyMatch(Character::isISOControl)
                     || (commitHash != null && !commitHash.matches("(?i)[0-9a-f]{40}([0-9a-f]{24})?")))
+                throw new IllegalArgumentException("Invalid repository source");
+        }
+    }
+
+    public record Create(UUID projectId, String repositoryUrl, String branch, String commitHash, String environment,
+                         @JsonInclude(JsonInclude.Include.NON_EMPTY) List<SourceInput> sources) {
+        public Create(UUID projectId, String repositoryUrl, String branch, String commitHash, String environment) {
+            this(projectId, repositoryUrl, branch, commitHash, environment, List.of());
+        }
+
+        public Create {
+            sources = sources == null ? List.of() : List.copyOf(sources);
+            if (projectId == null || environment == null || !environment.matches("[A-Za-z0-9._-]{1,50}"))
                 throw new IllegalArgumentException("Invalid release source");
+            if (sources.isEmpty()) {
+                if (repositoryUrl == null || repositoryUrl.isBlank() || repositoryUrl.length() > 512
+                        || branch == null || branch.isBlank() || branch.length() > 100 || branch.startsWith("-")
+                        || branch.chars().anyMatch(Character::isISOControl)
+                        || (commitHash != null && !commitHash.matches("(?i)[0-9a-f]{40}([0-9a-f]{24})?")))
+                    throw new IllegalArgumentException("Invalid release source");
+            } else {
+                if (sources.size() < 2 || repositoryUrl != null || branch != null || commitHash != null)
+                    throw new IllegalArgumentException("Polyrepo release requires two or more distinct sources without top-level repository fields");
+                var keys = new java.util.HashSet<String>();
+                var urls = new java.util.HashSet<String>();
+                for (var src : sources) {
+                    if (src == null || !keys.add(src.sourceKey()) || !urls.add(src.repositoryUrl()))
+                        throw new IllegalArgumentException("Duplicate sourceKey or repositoryUrl in polyrepo release");
+                }
+            }
+        }
+
+        public boolean polyrepo() {
+            return !sources.isEmpty();
         }
     }
 
@@ -69,7 +103,7 @@ public final class ReleasePolicy {
                         changes.configRefs() == null ? service.configRefs() : changes.configRefs(),
                         service.runtimeLinks(), inputs);
             }).toList();
-            var approved = new DeploymentManifest(draft.schemaVersion(), manifestVersion, draft.source(), services);
+            var approved = new DeploymentManifest(draft.schemaVersion(), manifestVersion, draft.source(), services, draft.sources());
             return new ApprovedRelease(id, approved, environment, selectedServices, failurePolicy, maxParallelBuilds, rollout);
         }
     }

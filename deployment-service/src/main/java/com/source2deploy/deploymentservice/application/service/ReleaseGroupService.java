@@ -52,13 +52,31 @@ public class ReleaseGroupService {
     }
 
     public Receipt create(String subject, String key, Create input) {
-        store.requireGrant(input.projectId(), input.environment(), subject, input.repositoryUrl());
+        if (input.polyrepo()) {
+            for (var src : input.sources()) {
+                store.requireGrant(input.projectId(), input.environment(), subject, src.repositoryUrl());
+            }
+        } else {
+            store.requireGrant(input.projectId(), input.environment(), subject, input.repositoryUrl());
+        }
         return store.once(subject, key, List.of("create", input), () -> {
             UUID group = UUID.randomUUID();
             UUID coordinator = UUID.randomUUID();
             UUID stage = UUID.randomUUID();
-            UUID command = UUID.randomUUID();
             var now = clock.instant();
+            if (input.polyrepo()) {
+                var groupSources = store.createPolyrepo(group, coordinator, stage, subject, input, now.plus(timeout));
+                for (var src : groupSources) {
+                    var fetch = new SourceFetchRequestedEvent(src.fetchCommandId(), src.fetchDeploymentId(),
+                            src.stageId(), input.projectId(), src.repositoryUrl(), src.branch(),
+                            src.requestedCommitHash(), now);
+                    outbox.enqueue(src.fetchCommandId(), src.fetchDeploymentId(), src.stageId(),
+                            KafkaTopics.SOURCE_EVENTS, src.fetchDeploymentId().toString(),
+                            "SourceFetchRequestedEvent", fetch);
+                }
+                return new Receipt(group, FETCHING_SOURCE, null);
+            }
+            UUID command = UUID.randomUUID();
             store.create(group, coordinator, stage, command, subject, input, now.plus(timeout));
             var fetch = new SourceFetchRequestedEvent(command, coordinator, stage, input.projectId(),
                     input.repositoryUrl(), input.branch(), input.commitHash(), now);
@@ -71,7 +89,14 @@ public class ReleaseGroupService {
     private ReleaseGroup authorized(UUID id, String subject, boolean lock) {
         var group = store.byId(id, lock);
         if (!group.owner().equals(subject)) throw new ReleaseException(FORBIDDEN, "RELEASE_FORBIDDEN");
-        store.requireGrant(group.projectId(), group.environment(), subject, group.repositoryUrl());
+        var polySources = store.sources(id);
+        if (polySources.isEmpty()) {
+            store.requireGrant(group.projectId(), group.environment(), subject, group.repositoryUrl());
+        } else {
+            for (var src : polySources) {
+                store.requireGrant(group.projectId(), group.environment(), subject, src.repositoryUrl());
+            }
+        }
         return group;
     }
 
@@ -122,6 +147,9 @@ public class ReleaseGroupService {
                 return control(g,subject,GroupRolloutControl.Operation.CANCEL,null);
             if (g.status()==COMPLETED) throw new ReleaseException(CONFLICT, "RELEASE_COMPLETED");
             outbox.cancelPendingForDeployment(g.coordinatorId());
+            for (var src : store.sources(id)) {
+                outbox.cancelPendingForDeployment(src.fetchDeploymentId());
+            }
             var running = store.cancelChildren(id);
             for (var attempt : running) {
                 var ref = new BuildGroupRef(id, attempt.key(), g.manifestVersion(), g.fetchCommandId());

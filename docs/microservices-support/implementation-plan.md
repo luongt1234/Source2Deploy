@@ -2,7 +2,7 @@
 
 [Phân tích vấn đề và sơ đồ](README.md) · [Luồng một ứng dụng hiện tại](../deployment-flow.md) · Nhánh `feat/microservices-support` · Mốc `6e4b4f8`
 
-**Trạng thái** · Đã hoàn thành các bước 0–7.1 trên môi trường local và 8–9.4 trên sandbox Docker. Bước 10 đã hoàn thành [10.1 build theo thay đổi](10-incremental-builds.md) cho nhóm chỉ build, [10.2 nhận diện .NET và Go](10.2-dotnet-go-discovery.md), [10.4 tích hợp Harbor](10.4-harbor-registry.md) và [10.5 phát hành một phần](10.5-partial-releases.md). Mục 10.3 (polyrepo) là hướng mở rộng còn lại.
+**Trạng thái** · Đã hoàn thành các bước 0–7.1 trên môi trường local, 8–9.4 trên sandbox Docker và toàn bộ các mở rộng 10.1–10.5.
 
 **Cách làm mỗi bước** · Viết test tái hiện trước, chạy để thấy đúng nguyên nhân thất bại, triển khai phần nhỏ nhất, chạy lại test mới và hồi quy module. Khi thay contract, chạy cả bên gửi lẫn bên nhận. Ghi commit, lệnh, kết quả, số test bỏ qua và phần còn mô phỏng vào PR. Chỉ đánh dấu xong khi có bằng chứng cho tiêu chí đạt.
 
@@ -29,10 +29,10 @@
 | [9.2](#step-9-2) | [Nâng cấp và phục hồi bản ổn định](09.2-rollout-upgrades.md) | 9.1 | Hoàn thành trên sandbox | Chuyển ingress và đưa traffic về bản trước khi cần |
 | [9.3](#step-9-3) | [Giám sát runtime theo nhóm và service](09.3-runtime-monitoring.md) | 9.2 | Hoàn thành trên sandbox | Đọc log, số liệu, lịch sử digest và cảnh báo |
 | [9.4](#step-9-4) | [Hủy rollout và thử lại rollback](09.4-rollout-controls.md) | 9.1–9.3 | Hoàn thành trên sandbox | Hủy khi đang chuyển ingress và thử lại đúng revision lỗi |
-| [10](#step-10) | **Mở rộng sau nghiệm thu** | Theo từng mục | Hoàn thành một phần | Kiểm thử riêng từng tính năng |
+| [10](#step-10) | **Mở rộng sau nghiệm thu** | Theo từng mục | Hoàn thành | Đã hoàn thành 10.1–10.5 với bộ kiểm thử riêng từng tính năng |
 | [10.1](#step-10-1) | [Build theo thay đổi](10-incremental-builds.md) | 7 | Hoàn thành cho nhóm chỉ build | Chỉ build lại service bị ảnh hưởng, build toàn bộ khi thiếu bằng chứng |
 | [10.2](#step-10-2) | [Nhận diện dự án .NET và Go](10.2-dotnet-go-discovery.md) | 3 | Hoàn thành | Phân biệt ứng dụng, worker, thư viện, solution/workspace và test |
-| [10.3](#step-10-3) | Nhiều repository trong một nhóm | 7 | Dự kiến | Chốt từng commit và tránh trộn snapshot cũ khi một repository lỗi |
+| [10.3](#step-10-3) | [Nhiều repository trong một nhóm](10.3-polyrepo.md) | 7 | Hoàn thành | Chốt nhiều snapshot theo từng commit vào một manifest, quản lý quyền theo repo và không trộn snapshot cũ khi một repo lỗi |
 | [10.4](#step-10-4) | [Tích hợp Harbor](10.4-harbor-registry.md) | 7 | Hoàn thành (kiểm thử mô phỏng giao thức) | Xác minh robot auth, Bearer token refresh, digest và quy tắc giữ tag phục vụ rollback |
 | [10.5](#step-10-5) | [Phát hành một phần](10.5-partial-releases.md) | 9 | Hoàn thành | Chỉ phát hành service độc lập đủ điều kiện, chặn các service phụ thuộc bị lỗi và hiển thị `PARTIALLY_FAILED` |
 
@@ -198,7 +198,7 @@ Xem [phạm vi cách ly, giới hạn và lệnh chạy kiểm thử](07.1-build
 |---|---|---|---|
 | <a id="step-10-1"></a>10.1 | [Build theo thay đổi](10-incremental-builds.md) | Sau bước 7, đã hoàn thành cho nhóm chỉ build | Sửa thư viện chung, lan truyền qua image phụ thuộc, dùng lại digest còn tồn tại. Thiếu bằng chứng hoặc có rollout thì build toàn bộ tập đã chọn |
 | <a id="step-10-2"></a>10.2 | [Nhận diện dự án .NET và Go](10.2-dotnet-go-discovery.md) | Sau bước 3, đã hoàn thành | Năm Web project, worker, thư viện và test trong solution có hoặc không có Dockerfile. Phân biệt Go executable với package và test |
-| <a id="step-10-3"></a>10.3 | Nhiều repository trong một nhóm | Sau bước 7 | `project-service` quản lý nguồn và quyền riêng. Chốt nhiều snapshot theo từng commit vào một manifest. Một repo lỗi không được trộn snapshot cũ |
+| <a id="step-10-3"></a>10.3 | [Nhiều repository trong một nhóm](10.3-polyrepo.md) | Sau bước 7, đã hoàn thành | `project-service` quản lý nguồn và quyền riêng. Chốt nhiều snapshot theo từng commit vào một manifest. Một repo lỗi làm fail nguyên tử cả nhóm, không trộn snapshot cũ |
 | <a id="step-10-4"></a>10.4 | [Tích hợp Harbor](10.4-harbor-registry.md) | Sau bước 7, đã hoàn thành (mô phỏng giao thức) | Xác thực robot account, đổi và làm mới Bearer token khi hết hạn, push/đọc lại digest, kiểm tra quy tắc immutability phục vụ rollback |
 | <a id="step-10-5"></a>10.5 | [Phát hành một phần](10.5-partial-releases.md) | Sau bước 9, đã hoàn thành | Chỉ phát hành nhóm độc lập đủ điều kiện, chặn các service phụ thuộc bị lỗi (cả build và `readyAfter`), hiển thị `PARTIALLY_FAILED` và thử retry riêng |
 

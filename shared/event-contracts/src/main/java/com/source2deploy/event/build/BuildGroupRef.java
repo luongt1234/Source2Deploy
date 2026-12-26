@@ -22,8 +22,13 @@ public record BuildGroupRef(UUID releaseGroupId, String serviceKey, long manifes
     }
 
     public static boolean trusted(String pin, UUID projectId, String commit) {
-        return commit != null && commit.matches("(?i)[a-f0-9]{40}([a-f0-9]{24})?")
-                && (projectId + "@" + commit).equalsIgnoreCase(pin);
+        if (pin == null || pin.isBlank() || projectId == null
+                || commit == null || !commit.matches("(?i)[a-f0-9]{40}([a-f0-9]{24})?")) return false;
+        String expected = projectId + "@" + commit;
+        for (String entry : pin.split(",")) {
+            if (expected.equalsIgnoreCase(entry.trim())) return true;
+        }
+        return false;
     }
 
     public static String tag(String commit, UUID job) {

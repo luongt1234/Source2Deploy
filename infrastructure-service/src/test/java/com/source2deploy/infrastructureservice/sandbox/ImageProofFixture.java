@@ -60,8 +60,12 @@ class ImageProofFixture implements AutoCloseable {
     }
 
     ImageEvidence.Origin sign(String service, String image, UUID release) throws Exception {
-        var origin = new ImageEvidence.Origin(UUID.randomUUID(), new BuildGroupRef(release,service,1,snapshot),
-                new ManifestSource(project,snapshot,"a".repeat(40),"b".repeat(64),100));
+        return sign(service,image,release,new ManifestSource(project,snapshot,"a".repeat(40),"b".repeat(64),100));
+    }
+
+    ImageEvidence.Origin sign(String service, String image, UUID release, ManifestSource source) throws Exception {
+        var origin = new ImageEvidence.Origin(UUID.randomUUID(),
+                new BuildGroupRef(release,service,1,source.sourceSnapshotId()),source);
         var now = Instant.now().getEpochSecond();
         var proof = new ImageEvidence.Statement(origin,image,"isolated",ImageEvidence.SCANNER,ImageEvidence.POLICY,
                 now,now-60,ImageEvidence.hash(inventory));

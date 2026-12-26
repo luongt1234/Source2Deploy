@@ -100,10 +100,12 @@ public class ReleaseBuildEvents {
                 .collect(Collectors.toMap(Child::serviceKey, Child::buildJobId));
         var workloads = approval.manifest().services().stream()
                 .filter(service -> images.containsKey(service.serviceKey()))
-                .collect(Collectors.toMap(ServiceDefinition::serviceKey, service ->
-                        GroupInfrastructureRequestedEvent.Workload.from(service, new ImageEvidence.Origin(
-                                jobs.get(service.serviceKey()), new BuildGroupRef(group.id(), service.serviceKey(),
-                                group.manifestVersion(), group.source().sourceSnapshotId()), group.source()))));
+                .collect(Collectors.toMap(ServiceDefinition::serviceKey, service -> {
+                    var serviceSource = approval.manifest().sourceFor(service);
+                    return GroupInfrastructureRequestedEvent.Workload.from(service, new ImageEvidence.Origin(
+                            jobs.get(service.serviceKey()), new BuildGroupRef(group.id(), service.serviceKey(),
+                            group.manifestVersion(), serviceSource.sourceSnapshotId()), serviceSource));
+                }));
         var command = new GroupInfrastructureRequestedEvent(commandId, group.id(), group.manifestVersion(),
                 group.projectId(), group.environment(), images, workloads);
         outbox.enqueue(commandId, group.coordinatorId(), group.stageId(), KafkaTopics.GROUP_INFRASTRUCTURE_EVENTS,
