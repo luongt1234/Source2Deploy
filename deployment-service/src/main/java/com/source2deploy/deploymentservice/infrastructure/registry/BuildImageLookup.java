@@ -58,15 +58,16 @@ public class BuildImageLookup {
             var digest = image.imageDigest();
             if (!(endpoint.getAuthority()+"/"+path).equals(image.imageRepository())
                     || digest==null || !digest.matches("sha256:[a-f0-9]{64}")) return false;
-            var builder = HttpRequest.newBuilder(endpoint.resolve("/v2/"+path+"/manifests/"+digest))
-                    .timeout(Duration.ofSeconds(2)).method("HEAD",HttpRequest.BodyPublishers.noBody())
-                    .header("Accept","application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json");
             if (trust != null) {
                 if (!trust.isAbsolute()) return false;
                 var token = RegistryAccess.credentials(endpoint, trust.resolve(group.projectId() + ".basic"));
-                builder.header("Authorization", "Basic " + token);
+                return RegistryAccess.matches(client, endpoint, path, digest, digest, token, Duration.ofSeconds(2));
             }
-            var response = client.send(builder.build(),HttpResponse.BodyHandlers.discarding());
+            var request = HttpRequest.newBuilder(endpoint.resolve("/v2/"+path+"/manifests/"+digest))
+                    .timeout(Duration.ofSeconds(2)).method("HEAD",HttpRequest.BodyPublishers.noBody())
+                    .header("Accept","application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json")
+                    .build();
+            var response = client.send(request,HttpResponse.BodyHandlers.discarding());
             return response.statusCode()==200 && digest.equals(response.headers().firstValue("Docker-Content-Digest").orElse(null));
         } catch (IOException | IllegalArgumentException ex) {
             return false;

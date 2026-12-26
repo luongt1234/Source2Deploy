@@ -1,12 +1,14 @@
 package com.source2deploy.buildservice.infrastructure.runner;
 
 import com.source2deploy.buildservice.application.port.output.BuildRunner;
+import com.source2deploy.common.registry.RegistryAccess;
 import com.source2deploy.event.build.BuildRequestedEvent;
 import com.source2deploy.event.build.BuildGroupRef;
 
 import org.springframework.util.FileSystemUtils;
 
 import java.io.*;
+import java.net.URI;
 import java.nio.file.*;
 import java.util.*;
 import java.util.concurrent.TimeUnit;
@@ -18,6 +20,9 @@ public final class ContainerRunner implements BuildRunner {
     private final String builder;
     private final String prefix;
     private final SignedPublisher signer;
+    private final Path credentialsDir;
+    private final boolean verifyHarborRetention;
+    private final URI registryEndpoint;
 
     ContainerRunner(
             String mode,
@@ -25,12 +30,28 @@ public final class ContainerRunner implements BuildRunner {
             OciRegistry registry,
             String builder,
             String prefix, SignedPublisher signer) {
+        this(mode, reader, registry, builder, prefix, signer, null, false, null);
+    }
+
+    ContainerRunner(
+            String mode,
+            SnapshotReader reader,
+            OciRegistry registry,
+            String builder,
+            String prefix,
+            SignedPublisher signer,
+            Path credentialsDir,
+            boolean verifyHarborRetention,
+            URI registryEndpoint) {
         this.signer = signer;
         this.mode = mode;
         this.reader = reader;
         this.registry = registry;
         this.builder = builder;
         this.prefix = prefix;
+        this.credentialsDir = credentialsDir;
+        this.verifyHarborRetention = verifyHarborRetention;
+        this.registryEndpoint = registryEndpoint;
     }
 
     public String mode() {
@@ -42,7 +63,24 @@ public final class ContainerRunner implements BuildRunner {
         try {
             context.checkpoint();
             var group = request.group();
-            var publisher = signer == null ? registry : registry.authenticated(signer, request);
+            OciRegistry publisher;
+            String harborBasic = null;
+            if (signer != null) {
+                publisher = registry.authenticated(signer, request);
+            } else if ("harbor".equals(mode)) {
+                try {
+                    harborBasic = RegistryAccess.credentials(
+                            registryEndpoint, credentialsDir.resolve(request.projectId() + ".basic"));
+                } catch (IOException missing) {
+                    throw new Failure("REGISTRY_ACCESS_DENIED", false);
+                }
+                publisher = registry.withCredentials(harborBasic);
+                if (verifyHarborRetention) {
+                    publisher.verifyHarborRetention(prefix, harborBasic);
+                }
+            } else {
+                publisher = registry;
+            }
             String repository = group == null ? prefix + "/" + request.projectId()
                     : group.repository(prefix, request.projectId());
             String tag = group == null ? "job-" + request.buildJobId()

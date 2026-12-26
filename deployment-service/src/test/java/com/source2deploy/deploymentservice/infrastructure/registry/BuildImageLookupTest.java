@@ -98,4 +98,59 @@ class BuildImageLookupTest {
             server.stop(0);
         }
     }
+
+    @Test
+    void exchangesHarborBearerTokenWhenRegistryChallenges(@TempDir Path dir) throws Exception {
+        var project = UUID.randomUUID();
+        var group = mock(ReleaseGroup.class);
+        when(group.id()).thenReturn(UUID.randomUUID());
+        when(group.projectId()).thenReturn(project);
+        when(group.commitHash()).thenReturn("f".repeat(40));
+        when(group.manifestVersion()).thenReturn(1L);
+        when(group.fetchCommandId()).thenReturn(UUID.randomUUID());
+
+        var digest = "sha256:" + "f".repeat(64);
+        var path = "source2deploy/" + project + "/api";
+        var expectedBasic = "Basic " + Base64.getEncoder()
+                .encodeToString("robot$source2deploy+reader:secret".getBytes(StandardCharsets.UTF_8));
+
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        var authority = "127.0.0.1:" + server.getAddress().getPort();
+        server.createContext("/service/token", ex -> {
+            try (ex) {
+                if (!expectedBasic.equals(ex.getRequestHeaders().getFirst("Authorization"))) {
+                    ex.sendResponseHeaders(401, -1);
+                    return;
+                }
+                byte[] body = "{\"token\":\"harbor-read-jwt\",\"expires_in\":120}".getBytes(StandardCharsets.UTF_8);
+                ex.getResponseHeaders().set("Content-Type", "application/json");
+                ex.sendResponseHeaders(200, body.length);
+                ex.getResponseBody().write(body);
+            }
+        });
+        server.createContext("/v2/" + path + "/manifests/" + digest, ex -> {
+            try (ex) {
+                if (!"Bearer harbor-read-jwt".equals(ex.getRequestHeaders().getFirst("Authorization"))) {
+                    ex.getResponseHeaders().set("WWW-Authenticate",
+                            "Bearer realm=\"http://" + authority + "/service/token\",service=\"harbor-registry\",scope=\"repository:" + path + ":pull\"");
+                    ex.sendResponseHeaders(401, -1);
+                    return;
+                }
+                ex.getResponseHeaders().set("Docker-Content-Digest", digest);
+                ex.sendResponseHeaders(200, -1);
+            }
+        });
+        server.start();
+        try {
+            var trust = Files.createDirectory(dir.resolve("harbor-trust"));
+            Files.writeString(trust.resolve(project + ".basic"), "robot$source2deploy+reader:secret\n");
+            var lookup = new BuildImageLookup("http://" + authority, "source2deploy",
+                    project + "@" + group.commitHash(), trust.toString());
+            var child = new ReleaseGroup.Child(UUID.randomUUID(), "api", "BUILD_SUCCEEDED", UUID.randomUUID(),
+                    authority + "/" + path, digest, null, 1, List.of());
+            assertTrue(lookup.available(group, child));
+        } finally {
+            server.stop(0);
+        }
+    }
 }
