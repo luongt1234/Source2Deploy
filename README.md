@@ -134,18 +134,21 @@ Each service is responsible for a specific part of the deployment lifecycle. Ser
 |---|---|---|
 | API Gateway | `8080` | Request routing, CORS, OAuth2.1 JWT validation & Gateway hop headers |
 | Project Service | `8081` | Project and GitHub repository management |
-| Deployment Service | `8082` | Deployment orchestration, state machine, inbox/outbox & lifecycle management |
-| Analyzer Service | `8083` | Signal-based source code analysis, monorepo detection & `BuildPlan` generation |
-| Build Service | `8084` | Container builds, registry publishing and metadata (simulation by default) |
-| Infrastructure Service | `8086` | Terraform execution and AWS infrastructure provisioning (scaffolded) |
-| Deploy Service | `8087` | Application deployment to ECS Fargate (scaffolded) |
-| Monitoring Service | `8088` | Deployment logs, status and application monitoring (scaffolded) |
+| Deployment Service | `8082` | Single-app & multi-service (`release-groups`) orchestration, scheduler, incremental build reuse, inbox/outbox & runtime reports |
+| Analyzer Service | `8083` | Signal-based source code analysis, monorepo component classification, build context/dependency resolution & `BuildPlan` generation |
+| Build Service | `8084` | Container builds (`simulated`, `local`, `isolated` rootless BuildKit, `ecr`), Trivy/SBOM/Ed25519 signing, registry publishing & metadata |
+| Infrastructure Service | `8086` | Docker sandbox provisioning (network, DNS, HAProxy, Vault KV v2 secrets, PostgreSQL migrations, image policy holds) & simulated AWS single-app path |
+| Deploy Service | `8087` | Sandbox rollout orchestration (readiness gates, upgrades, verified rollback, cancel/retry controls) & simulated ECS single-app path |
+| Monitoring Service | `8088` | Deployment & release-group progress logs, runtime metrics/alerts aggregation |
 | Auth Service | `8089` | OAuth2.1 / OIDC Authorization Server, users, roles & permissions |
 | Source Service | `8090` | Git clone/snapshot archival to MinIO/S3, GitHub webhooks & outbox |
 
 ## 4. Deployment Workflow
 
-See the [service flow diagrams and Kafka event reference (Vietnamese)](docs/deployment-flow.md) for the current implementation and simulated AWS steps.
+Source2Deploy supports two workflows:
+
+- **Single-application flow (`/api/v1/deployments`)**: See the [service flow diagrams and Kafka event reference (Vietnamese)](docs/deployment-flow.md) for the current implementation and simulated AWS steps.
+- **Multi-service release-group flow (`/api/v1/release-groups`)**: Analyzes a single snapshot into a proposed manifest, lets the user approve a subset of services, builds images in parallel (with optional incremental reuse), provisions isolated Docker sandbox infrastructure/databases/secrets, and orchestrates rollout, upgrades, rollback, and runtime monitoring. See the [microservices support overview](docs/microservices-support/README.md) and [step-by-step implementation plan](docs/microservices-support/implementation-plan.md).
 
 A typical deployment follows these stages:
 
@@ -245,11 +248,14 @@ Source2Deploy/
 │
 ├── docs/
 │   ├── architecture.md
+│   ├── deployment-flow.md
 │   ├── i18n-and-response-standard.md
 │   ├── auth-service/
 │   ├── source-service/
 │   ├── deployment-service/
-│   └── analyzer-service/
+│   ├── analyzer-service/
+│   ├── build-service/
+│   └── microservices-support/            # Steps 0–10.1 multi-service design, runbooks & verification results
 │
 └── README.md
 ```
@@ -285,6 +291,9 @@ mvn clean test
 
 For in-depth details, see:
 - [Architecture Documentation](docs/architecture.md)
+- [Deployment Flow & Kafka Reference (Vietnamese)](docs/deployment-flow.md)
+- [Multi-Service Release Groups & Sandbox Rollout (Vietnamese)](docs/microservices-support/README.md)
+- [Build Service Modes & Integration Tests (Vietnamese)](docs/build-service/README.md)
 - [i18n (`vi`/`en`) & Response Code Standard](docs/i18n-and-response-standard.md)
 - [Shared Service Base](shared/service-base/README.md)
 - [Auth Service Documentation](docs/auth-service/README.md)
