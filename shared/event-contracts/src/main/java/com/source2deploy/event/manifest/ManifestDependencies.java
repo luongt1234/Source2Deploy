@@ -3,10 +3,10 @@ package com.source2deploy.event.manifest;
 import java.util.*;
 
 /** Validate each graph independently, including drafts received from other processes. */
-final class ManifestDependencies {
+public final class ManifestDependencies {
     private ManifestDependencies() {}
 
-    static Set<String> waits(ServiceDefinition service) {
+    public static Set<String> waits(ServiceDefinition service) {
         var targets = new LinkedHashSet<>(service.readyAfter());
         for (var link : service.runtimeLinks()) {
             if (link.requiredStart()) targets.add(link.target());

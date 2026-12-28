@@ -4,6 +4,8 @@ import static java.net.http.HttpRequest.BodyPublishers;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.source2deploy.common.registry.HarborPolicy;
+import com.source2deploy.common.registry.RegistryAccess;
 import com.source2deploy.event.build.BuildRequestedEvent;
 import com.source2deploy.buildservice.application.port.output.BuildRunner.*;
 
@@ -14,6 +16,7 @@ import java.net.URI;
 import java.net.http.*;
 import java.nio.file.*;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.HexFormat;
 import java.util.function.Supplier;
 
@@ -23,10 +26,12 @@ final class OciRegistry {
             HttpClient.newBuilder()
                     .connectTimeout(Duration.ofSeconds(8))
                     .version(HttpClient.Version.HTTP_1_1)
+                    .followRedirects(HttpClient.Redirect.NEVER)
                     .build();
     private final ObjectMapper mapper;
     private final URI endpoint;
     private final Supplier<String> token;
+    private volatile RegistryAccess.BearerToken bearer;
 
     String authority() {
         return endpoint.getAuthority();
@@ -43,6 +48,15 @@ final class OciRegistry {
         return new OciRegistry(mapper, endpoint, () -> basic);
     }
 
+    OciRegistry withCredentials(String basic) {
+        return new OciRegistry(mapper, endpoint, () -> basic);
+    }
+
+    void verifyHarborRetention(String harborProject, String basic) throws IOException, InterruptedException {
+        boolean ok = HarborPolicy.verifyImmutabilityRule(client, endpoint, harborProject, basic);
+        if (!ok) throw new Failure("HARBOR_RETENTION_UNVERIFIED", false);
+    }
+
     private HttpResponse<Void> send(
             URI uri, String method, HttpRequest.BodyPublisher body, String type)
             throws IOException, InterruptedException {
@@ -50,18 +64,46 @@ final class OciRegistry {
                 || !endpoint.getAuthority().equals(uri.getAuthority())) {
             throw new Failure("REGISTRY_LOCATION_INVALID", false);
         }
+        String authHeader = null;
+        var cached = this.bearer;
+        if (cached != null && !cached.isExpired(Instant.now())) {
+            authHeader = "Bearer " + cached.token();
+        } else if (token != null) {
+            authHeader = "Basic " + token.get();
+        }
+        var response = execute(uri, method, body, type, authHeader);
+        if (response.statusCode() == 401 && token != null) {
+            var challenge = response.headers().firstValue("WWW-Authenticate").orElse(null);
+            if (challenge != null && challenge.regionMatches(true, 0, "Bearer ", 0, 7)) {
+                try {
+                    var fresh = RegistryAccess.exchangeBearerToken(client, endpoint, challenge, token.get());
+                    this.bearer = fresh;
+                    response = execute(uri, method, body, type, "Bearer " + fresh.token());
+                } catch (IOException ex) {
+                    if (ex.getMessage() != null && ex.getMessage().startsWith("Token service unavailable")) {
+                        throw new Failure("REGISTRY_UNAVAILABLE", true);
+                    }
+                    throw new Failure("REGISTRY_ACCESS_DENIED", false);
+                }
+            }
+        }
+        int code = response.statusCode();
+        if (code >= 500 || code == 429) throw new Failure("REGISTRY_UNAVAILABLE", true);
+        if (code == 401 || code == 403) throw new Failure("REGISTRY_ACCESS_DENIED", false);
+        return response;
+    }
+
+    private HttpResponse<Void> execute(
+            URI uri, String method, HttpRequest.BodyPublisher body, String type, String authHeader)
+            throws IOException, InterruptedException {
         var request =
                 HttpRequest.newBuilder(uri)
                         .timeout(Duration.ofMinutes(3))
                         .method(method, body)
                         .header("Accept", MIME);
         if (type != null) request.header("Content-Type", type);
-        if (token != null) request.header("Authorization", "Basic " + token.get());
-        var response = client.send(request.build(), HttpResponse.BodyHandlers.discarding());
-        int code = response.statusCode();
-        if (code >= 500 || code == 429) throw new Failure("REGISTRY_UNAVAILABLE", true);
-        if (code == 401 || code == 403) throw new Failure("REGISTRY_ACCESS_DENIED", false);
-        return response;
+        if (authHeader != null) request.header("Authorization", authHeader);
+        return client.send(request.build(), HttpResponse.BodyHandlers.discarding());
     }
 
     private String remoteDigest(URI uri) throws IOException, InterruptedException {

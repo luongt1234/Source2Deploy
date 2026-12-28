@@ -13,10 +13,15 @@ import org.springframework.stereotype.Repository;
 
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.function.Function;
 import java.util.function.Supplier;
+import java.util.stream.Collectors;
 
 import static com.source2deploy.deploymentservice.domain.exception.ReleaseException.Reason.*;
 
@@ -88,6 +93,130 @@ public class ReleaseStore {
                 values (?,?,?,?,?,?,?,3,'FETCHING_SOURCE',?)
                 """, coordinator, input.projectId(), input.repositoryUrl(), input.branch(), input.commitHash(),
                 input.environment(), owner, id);
+    }
+
+    public List<GroupSource> createPolyrepo(UUID id, UUID coordinator, UUID stage, String owner, Create input, Instant deadline) {
+        var ordered = input.sources().stream()
+                .sorted(Comparator.comparing(com.source2deploy.deploymentservice.domain.model.ReleasePolicy.SourceInput::sourceKey))
+                .toList();
+        var primary = ordered.getFirst();
+        UUID coordinatorFetchPlaceholder = UUID.randomUUID();
+        db.update("""
+                insert into release_groups(id,coordinator_id,status,stage_id,fetch_command_id,deadline_at)
+                values (?,?,'FETCHING_SOURCE',?,?,?)
+                """, id, coordinator, stage, coordinatorFetchPlaceholder, Timestamp.from(deadline));
+        db.update("""
+                insert into deployments(id,project_id,repository_url,branch,commit_hash,environment,created_by,
+                                        workflow_version,status,release_group_id)
+                values (?,?,?,?,?,?,?,3,'FETCHING_SOURCE',?)
+                """, coordinator, input.projectId(), primary.repositoryUrl(), primary.branch(), primary.commitHash(),
+                input.environment(), owner, id);
+
+        var created = new ArrayList<GroupSource>();
+        for (var src : ordered) {
+            UUID rowId = UUID.randomUUID();
+            UUID fetchDep = UUID.randomUUID();
+            UUID srcStage = UUID.randomUUID();
+            UUID fetchCmd = UUID.randomUUID();
+            db.update("""
+                    insert into deployments(id,project_id,repository_url,branch,commit_hash,environment,created_by,
+                                            workflow_version,status)
+                    values (?,?,?,?,?,?,?,3,'FETCHING_SOURCE')
+                    """, fetchDep, input.projectId(), src.repositoryUrl(), src.branch(), src.commitHash(),
+                    input.environment(), owner);
+            db.update("""
+                    insert into release_group_sources(id,release_group_id,source_key,repository_url,branch,
+                        requested_commit_hash,fetch_deployment_id,stage_id,fetch_command_id,status)
+                    values (?,?,?,?,?,?,?,?,?,'FETCHING_SOURCE')
+                    """, rowId, id, src.sourceKey(), src.repositoryUrl(), src.branch(), src.commitHash(),
+                    fetchDep, srcStage, fetchCmd);
+            created.add(new GroupSource(rowId, id, src.sourceKey(), src.repositoryUrl(), src.branch(),
+                    src.commitHash(), fetchDep, srcStage, fetchCmd, null, "FETCHING_SOURCE",
+                    null, null, null, null, null, null, null));
+        }
+        return List.copyOf(created);
+    }
+
+    public List<GroupSource> sources(UUID groupId) {
+        return db.query("""
+                select id,release_group_id,source_key,repository_url,branch,requested_commit_hash,
+                       fetch_deployment_id,stage_id,fetch_command_id,analysis_command_id,status,
+                       commit_hash,storage_path,archive_checksum,archive_size,snapshot_expires_at,
+                       proposal_json,error_code
+                from release_group_sources where release_group_id=? order by source_key
+                """, this::mapGroupSource, groupId);
+    }
+
+    public Optional<GroupSource> sourceByFetchDeployment(UUID fetchDeploymentId) {
+        return db.query("""
+                select id,release_group_id,source_key,repository_url,branch,requested_commit_hash,
+                       fetch_deployment_id,stage_id,fetch_command_id,analysis_command_id,status,
+                       commit_hash,storage_path,archive_checksum,archive_size,snapshot_expires_at,
+                       proposal_json,error_code
+                from release_group_sources where fetch_deployment_id=?
+                """, this::mapGroupSource, fetchDeploymentId).stream().findFirst();
+    }
+
+    private GroupSource mapGroupSource(java.sql.ResultSet r, int i) throws java.sql.SQLException {
+        Timestamp expires = r.getTimestamp("snapshot_expires_at");
+        return new GroupSource(idAt(r, "id"), idAt(r, "release_group_id"), r.getString("source_key"),
+                r.getString("repository_url"), r.getString("branch"), r.getString("requested_commit_hash"),
+                idAt(r, "fetch_deployment_id"), idAt(r, "stage_id"), idAt(r, "fetch_command_id"),
+                idAt(r, "analysis_command_id"), r.getString("status"), r.getString("commit_hash"),
+                r.getString("storage_path"), r.getString("archive_checksum"), r.getObject("archive_size", Long.class),
+                expires == null ? null : expires.toInstant(), r.getString("proposal_json"), r.getString("error_code"));
+    }
+
+    public void sourceAnalyzing(GroupSource src, SourceFetchedEvent event, ManifestAnalysisRef ref, Instant deadline) {
+        db.update("""
+                update deployments set source_snapshot_id=?,commit_hash=?,source_storage_path=?,archive_checksum=?,
+                    archive_size=?,status='ANALYZING',updated_at=now() where id=?
+                """, event.sourceSnapshotId(), event.commitHash(), event.storagePath(), event.archiveChecksum(),
+                event.sizeBytes(), src.fetchDeploymentId());
+        db.update("""
+                update release_group_sources set status='ANALYZING',stage_id=?,analysis_command_id=?,
+                    commit_hash=?,storage_path=?,archive_checksum=?,archive_size=?,snapshot_expires_at=?,updated_at=now()
+                where id=?
+                """, ref.stageExecutionId(), ref.commandId(), event.commitHash(), event.storagePath(),
+                event.archiveChecksum(), event.sizeBytes(), Timestamp.from(event.expiresAt()), src.id());
+        db.update("""
+                update release_groups set deadline_at=?,updated_at=now() where id=? and status in ('FETCHING_SOURCE','ANALYZING')
+                """, Timestamp.from(deadline), src.releaseGroupId());
+    }
+
+    public void sourceProposed(GroupSource src, ManifestProposedEvent proposal) {
+        db.update("""
+                update release_group_sources set status='PROPOSED',proposal_json=?,updated_at=now() where id=?
+                """, encode(proposal), src.id());
+        db.update("update deployments set status='COMPLETED',completed_at=now(),updated_at=now() where id=?",
+                src.fetchDeploymentId());
+    }
+
+    public void sourceFailed(GroupSource src, String error) {
+        db.update("""
+                update release_group_sources set status='FAILED',error_code=?,updated_at=now() where id=?
+                """, error, src.id());
+        db.update("update deployments set status='FAILED',error_code=?,completed_at=now(),updated_at=now() where id=?",
+                error, src.fetchDeploymentId());
+    }
+
+    public ManifestProposedEvent decodeProposal(String raw) {
+        return decode(raw, ManifestProposedEvent.class);
+    }
+
+    public void proposePolyrepo(ReleaseGroup g, ManifestProposedEvent merged, GroupSource primary, Instant minExpiresAt) {
+        long version = merged.draft().manifestVersion();
+        db.update("""
+                update deployments set source_snapshot_id=?,commit_hash=?,source_storage_path=?,archive_checksum=?,
+                    archive_size=?,updated_at=now() where id=?
+                """, primary.fetchCommandId(), primary.commitHash(), primary.storagePath(),
+                primary.checksum(), primary.size(), g.coordinatorId());
+        db.update("""
+                update release_groups set fetch_command_id=?,manifest_version=?,snapshot_expires_at=? where id=?
+                """, primary.fetchCommandId(), version, Timestamp.from(minExpiresAt), g.id());
+        db.update("insert into release_manifests(release_group_id,manifest_version,proposal_json) values (?,?,?)",
+                g.id(), version, encode(merged));
+        transition(g, Status.AWAITING_APPROVAL, null);
     }
 
     public Optional<ReleaseGroup> lockCoordinator(UUID coordinator) {
@@ -200,18 +329,35 @@ public class ReleaseStore {
                 insert into release_approvals(release_group_id,manifest_version,approved_json,approved_by,reuse_json)
                 values (?,?,?,?,?)
                 """, g.id(), g.manifestVersion(), encode(approval), g.owner(), reuse==null ? null : encode(reuse));
+        var polySources = approval.manifest().sources().isEmpty()
+                ? Map.<UUID, GroupSource>of()
+                : sources(g.id()).stream().collect(Collectors.toMap(GroupSource::fetchCommandId, Function.identity()));
         for (var service : approval.manifest().services()) {
             if (!approval.selectedServices().contains(service.serviceKey())) continue;
             var plan = service.buildPlan();
-            db.update("""
-                    insert into deployments(id,project_id,repository_url,branch,environment,created_by,workflow_version,
-                        status,release_group_id,service_key,manifest_version,source_snapshot_id,commit_hash,
-                        source_storage_path,archive_checksum,archive_size,build_plan_json,dockerfile_path,container_port)
-                    select ?,project_id,repository_url,branch,environment,created_by,3,'PENDING',release_group_id,?,?,
-                        source_snapshot_id,commit_hash,source_storage_path,archive_checksum,archive_size,?,?,?
-                    from deployments where id=?
-                    """, UUID.randomUUID(), service.serviceKey(), g.manifestVersion(), encode(plan),
-                    plan.dockerfilePath(), plan.targetPort(), g.coordinatorId());
+            if (polySources.isEmpty()) {
+                db.update("""
+                        insert into deployments(id,project_id,repository_url,branch,environment,created_by,workflow_version,
+                            status,release_group_id,service_key,manifest_version,source_snapshot_id,commit_hash,
+                            source_storage_path,archive_checksum,archive_size,build_plan_json,dockerfile_path,container_port)
+                        select ?,project_id,repository_url,branch,environment,created_by,3,'PENDING',release_group_id,?,?,
+                            source_snapshot_id,commit_hash,source_storage_path,archive_checksum,archive_size,?,?,?
+                        from deployments where id=?
+                        """, UUID.randomUUID(), service.serviceKey(), g.manifestVersion(), encode(plan),
+                        plan.dockerfilePath(), plan.targetPort(), g.coordinatorId());
+            } else {
+                var src = polySources.get(plan.sourceSnapshotId());
+                if (src == null) throw new IllegalStateException("Missing polyrepo source for " + service.serviceKey());
+                db.update("""
+                        insert into deployments(id,project_id,repository_url,branch,environment,created_by,workflow_version,
+                            status,release_group_id,service_key,manifest_version,source_snapshot_id,commit_hash,
+                            source_storage_path,archive_checksum,archive_size,build_plan_json,dockerfile_path,container_port)
+                        values (?,?,?,?,?,?,3,'PENDING',?,?,?,?,?,?,?,?,?,?,?)
+                        """, UUID.randomUUID(), g.projectId(), src.repositoryUrl(), src.branch(), g.environment(),
+                        g.owner(), g.id(), service.serviceKey(), g.manifestVersion(), src.fetchCommandId(),
+                        src.commitHash(), src.storagePath(), src.checksum(), src.size(), encode(plan),
+                        plan.dockerfilePath(), plan.targetPort());
+            }
         }
         if (reuse!=null) {
             for (var job : reuse.reusedJobs().entrySet()) {
@@ -276,22 +422,52 @@ public class ReleaseStore {
                 """,Integer.class,commandId,id,version,project,environment).isEmpty();
     }
 
+    public boolean matchesReleasedImages(UUID id, Map<String, String> serviceImages) {
+        if (serviceImages == null || serviceImages.isEmpty()) return false;
+        var approval = db.queryForList("select approved_json from release_approvals where release_group_id=?", String.class, id)
+                .stream().map(value -> decode(value, ApprovedRelease.class)).findFirst().orElse(null);
+        if (approval == null) return false;
+        var byKey = children(id).stream().collect(Collectors.toMap(Child::serviceKey, c -> c));
+        if (approval.failurePolicy() == ApprovedRelease.FailurePolicy.ALL_OR_NOTHING
+                && serviceImages.size() != byKey.size()) return false;
+        for (var entry : serviceImages.entrySet()) {
+            var child = byKey.get(entry.getKey());
+            if (child == null || !"BUILD_SUCCEEDED".equals(child.status()) || !child.image().equals(entry.getValue()))
+                return false;
+        }
+        return true;
+    }
+
     public void recordRollout(GroupRolloutEvent progress, Instant occurredAt) {
         UUID id = progress.releaseGroupId();
         if (progress.revision() < 1 || progress.phase() == null || occurredAt==null
                 || !matchesCommand(progress.commandId(),id,progress.manifestVersion(),
                         progress.projectId(),progress.environment())) return;
-        var children = children(id);
-        if (children.size() != progress.services().size() || children.stream().anyMatch(c -> {
-            var s = progress.services().get(c.serviceKey());
-            return s == null || !"BUILD_SUCCEEDED".equals(c.status()) || !c.image().equals(s.image());
-        })) return;
+        var images = progress.services().entrySet().stream()
+                .collect(Collectors.toMap(Map.Entry::getKey, e -> e.getValue().image()));
+        if (!matchesReleasedImages(id, images)) return;
         db.update("""
                 insert into release_rollout(command_id,release_group_id,revision,progress,occurred_at)
                 values (?,?,?,?::jsonb,?) on conflict (command_id) do update
                 set progress=excluded.progress,revision=excluded.revision,occurred_at=excluded.occurred_at
                 where release_rollout.revision < excluded.revision
                 """,progress.commandId(),id,progress.revision(),encode(progress),Timestamp.from(occurredAt));
+    }
+
+    public record ChildSource(UUID deploymentId, String serviceKey, String status, UUID sourceSnapshotId,
+                              String repositoryUrl, String branch, String commitHash, String storagePath,
+                              String checksum, long size) {}
+
+    public List<ChildSource> childSources(UUID id) {
+        return db.query("""
+                select id,service_key,status,source_snapshot_id,repository_url,branch,commit_hash,
+                       source_storage_path,archive_checksum,archive_size
+                from deployments
+                where release_group_id=? and service_key is not null order by service_key
+                """, (r, i) -> new ChildSource(idAt(r, "id"), r.getString("service_key"), r.getString("status"),
+                idAt(r, "source_snapshot_id"), r.getString("repository_url"), r.getString("branch"),
+                r.getString("commit_hash"), r.getString("source_storage_path"), r.getString("archive_checksum"),
+                r.getLong("archive_size")), id);
     }
 
     public List<Child> children(UUID id) {

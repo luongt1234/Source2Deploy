@@ -11,8 +11,10 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
 import java.sql.Timestamp;
+import java.util.Map;
 import java.util.TreeMap;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 @Repository
 public class ReleaseRuntimeStore {
@@ -30,11 +32,9 @@ public class ReleaseRuntimeStore {
         UUID id = sample.releaseGroupId();
         if (!releases.matchesCommand(sample.commandId(),id,sample.manifestVersion(),
                 sample.projectId(),sample.environment())) return;
-        var children = releases.children(id);
-        if (children.size()!=sample.services().size() || children.stream().anyMatch(child -> {
-            var service = sample.services().get(child.serviceKey());
-            return service==null || !"BUILD_SUCCEEDED".equals(child.status()) || !child.image().equals(service.image());
-        })) return;
+        var images = sample.services().entrySet().stream()
+                .collect(Collectors.toMap(Map.Entry::getKey, e -> e.getValue().image()));
+        if (!releases.matchesReleasedImages(id, images)) return;
         int inserted = db.update("""
                 insert into release_runtime_samples(event_id,release_group_id,sampled_until,sample)
                 values (?,?,?,?::jsonb) on conflict do nothing

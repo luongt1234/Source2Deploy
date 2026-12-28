@@ -15,6 +15,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Predicate;
 
 /**
  * Deterministic, read-only index of a scanned repository workspace with a strict byte-read budget.
@@ -114,7 +115,8 @@ public class RepositoryIndex {
                 slash = file.lastIndexOf('/', slash - 1);
             }
         }
-        return groups.entrySet().stream().map(e -> new AppView(this, e.getKey(), e.getValue())).toList();
+        Set<String> snapshotRoots = Set.copyOf(roots);
+        return groups.entrySet().stream().map(e -> new AppView(this, e.getKey(), e.getValue(), snapshotRoots)).toList();
     }
 
     public static String normalizeRoot(String appRoot) {
@@ -135,17 +137,49 @@ public class RepositoryIndex {
         private final RepositoryIndex index;
         private final String appRoot;
         private final List<String> repoRelativeFiles;
+        private final Set<String> allRoots;
         private MavenPom pom;
+        private DotNetProject dotNet;
 
         MavenPom mavenPom() {
             if (pom == null) pom = MavenPom.parse(readAppFile("pom.xml").orElse(""));
             return pom;
         }
 
-        AppView(RepositoryIndex index, String appRoot, List<String> repoRelativeFiles) {
+        DotNetProject dotNetProject() {
+            if (dotNet == null) {
+                var proj = filesWithExtension(".csproj", ".fsproj", ".vbproj").stream()
+                        .filter(path -> !toAppRelativePath(path).contains("/"))
+                        .sorted().findFirst();
+                dotNet = proj.flatMap(this::readRepoFile).map(DotNetProject::parse).orElseGet(DotNetProject::empty);
+            }
+            return dotNet;
+        }
+
+        AppView(RepositoryIndex index, String appRoot, List<String> repoRelativeFiles, Set<String> allRoots) {
             this.index = index;
             this.appRoot = appRoot;
             this.repoRelativeFiles = Collections.unmodifiableList(repoRelativeFiles);
+            this.allRoots = allRoots;
+        }
+
+        public Optional<String> findAncestorFile(String fileName) {
+            String dir = appRoot;
+            while (!".".equals(dir)) {
+                dir = SnapshotPaths.parent(dir);
+                String candidate = ".".equals(dir) ? fileName : dir + "/" + fileName;
+                if (index.containsFile(candidate)) return Optional.of(candidate);
+            }
+            return Optional.empty();
+        }
+
+        public boolean hasChildRootMatching(Predicate<String> predicate) {
+            for (String candidate : allRoots) {
+                if (!candidate.equals(appRoot) && SnapshotPaths.contains(appRoot, candidate) && predicate.test(candidate)) {
+                    return true;
+                }
+            }
+            return false;
         }
 
         public String appRoot() {
@@ -176,7 +210,8 @@ public class RepositoryIndex {
             String path = "/" + toAppRelativePath(repoPath);
             return path.contains("/test/") || path.contains("/tests/") || path.contains("/__tests__/")
                     || path.contains("/src/integrationTest/") || path.contains(".spec.") || path.contains(".test.")
-                    || path.endsWith("_test.py") || path.substring(path.lastIndexOf('/') + 1).startsWith("test_");
+                    || path.endsWith("_test.py") || path.endsWith("_test.go")
+                    || path.substring(path.lastIndexOf('/') + 1).startsWith("test_");
         }
 
         public boolean hasFile(String appRelativePath) {

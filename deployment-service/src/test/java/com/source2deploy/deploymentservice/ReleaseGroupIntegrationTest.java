@@ -942,4 +942,342 @@ class ReleaseGroupIntegrationTest {
         results.receive(success(jobs(id).getLast(), DIGEST));
         assertEquals(0, infrastructure(id));
     }
+
+    @Test
+    void partialPolicyReleasesEligibleSubsetBlocksBuildAndStartupDependentsAndSupportsRetry() throws Exception {
+        UUID id = draft();
+        String partialApproval = """
+                {"manifestVersion":1,"selectedServices":["app-1","app-2","app-3","app-4"],
+                 "failurePolicy":"PARTIAL","maxParallelBuilds":4,"rollout":true,
+                 "overrides":{
+                   "app-1":{"readyAfter":["app-2"]},
+                   "app-3":{"imageInputs":{"S2D_IMAGE_BASE":"app-2"}},
+                   "app-4":{"visibility":"PUBLIC"}
+                 }}
+                """;
+        command("/" + id + "/approve", "approve-partial", partialApproval).andExpect(status().isAccepted());
+        assertEquals(3, scheduler(4).dispatch()); // app-1, app-2, app-4 dispatched; app-3 waits on app-2
+
+        var dispatched = jobs(id);
+        var app1 = dispatched.stream().filter(j -> "app-1".equals(j.group().serviceKey())).findFirst().orElseThrow();
+        var app2 = dispatched.stream().filter(j -> "app-2".equals(j.group().serviceKey())).findFirst().orElseThrow();
+        var app4 = dispatched.stream().filter(j -> "app-4".equals(j.group().serviceKey())).findFirst().orElseThrow();
+
+        // app-2 fails, app-1 (readyAfter app-2) and app-4 (independent) succeed
+        results.receive(DomainEvent.of("BuildFailedEvent", app2.deploymentId(), id,
+                new BuildFailedEvent(app2.buildJobId(), app2.deploymentId(), app2.stageExecutionId(), project,
+                        "DOCKER_BUILD_FAILED", null, null, Instant.now(), app2.group())));
+        results.receive(success(app1, DIGEST));
+        results.receive(success(app4, DIGEST));
+
+        read(id, owner).andExpect(jsonPath("$.data.status").value("PARTIALLY_FAILED"))
+                .andExpect(jsonPath("$.data.errorCode").value("PARTIAL_SERVICE_BUILD_FAILED"))
+                .andExpect(jsonPath("$.data.statusCounts.BUILD_SUCCEEDED").value(2))
+                .andExpect(jsonPath("$.data.statusCounts.FAILED").value(1))
+                .andExpect(jsonPath("$.data.statusCounts.BLOCKED").value(1))
+                .andExpect(jsonPath("$.data.blockingServices.length()").value(2));
+
+        // Exactly 1 infrastructure command emitted containing ONLY independent app-4 (excluding failed app-2, build-blocked app-3, and readyAfter-blocked app-1)
+        assertEquals(1, infrastructure(id));
+        String infraPayload = db.queryForObject("""
+                select payload from deployment_outbox_events
+                where topic='group.infrastructure.events' and partition_key=?
+                """, String.class, id.toString());
+        JsonNode infraCmd = json.readTree(infraPayload).path("payload");
+        UUID commandId = UUID.fromString(infraCmd.path("commandId").asText());
+        assertEquals(1, infraCmd.path("images").size());
+        assertTrue(infraCmd.path("images").has("app-4"));
+        assertFalse(infraCmd.path("images").has("app-1"));
+        assertFalse(infraCmd.path("images").has("app-2"));
+        assertFalse(infraCmd.path("images").has("app-3"));
+        assertEquals(1, infraCmd.path("workloads").size());
+        assertTrue(infraCmd.path("workloads").has("app-4"));
+
+        // Rollout STARTING for app-4 is recorded; retry is blocked while rollout is active, cancel is allowed
+        String app4Image = infraCmd.at("/images/app-4").asText();
+        var starting = new GroupRolloutEvent(commandId, id, project, "dev", 1, 1, GroupRolloutEvent.Phase.STARTING,
+                List.of("app-4"), "app-4", Map.of("app-4",
+                new GroupRolloutEvent.Service(app4Image, GroupRolloutEvent.Status.STARTING,
+                        GroupRolloutEvent.Health.CHECKING, Instant.now().plusSeconds(60))), null);
+        rollout.receive(DomainEvent.of("GroupRolloutEvent", id, id, starting));
+        read(id, owner).andExpect(jsonPath("$.data.rollout.phase").value("STARTING"));
+
+        command("/" + id + "/services/app-2/retry", "retry-while-active", "").andExpect(status().isConflict());
+        command("/" + id + "/cancel", "cancel-partial-rollout", "").andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.data.controlRequestId").isNotEmpty());
+
+        // Rollout finishes HEALTHY and runtime sample for app-4 is accepted
+        var healthy = new GroupRolloutEvent(commandId, id, project, "dev", 1, 2, GroupRolloutEvent.Phase.HEALTHY,
+                List.of("app-4"), null, Map.of("app-4",
+                new GroupRolloutEvent.Service(app4Image, GroupRolloutEvent.Status.READY,
+                        GroupRolloutEvent.Health.HEALTHY, null)), null);
+        rollout.receive(DomainEvent.of("GroupRolloutEvent", id, id, healthy));
+        var sample = new GroupRuntimeSample(commandId, id, project, "dev", 1,
+                Instant.now().minusSeconds(15), Instant.now(), Map.of("app-4",
+                new GroupRuntimeSample.Service(app4Image, GroupRuntimeSample.State.RUNNING,
+                        GroupRuntimeSample.Health.HEALTHY, 5.0, 2048L, 0,
+                        new GroupRuntimeSample.Counts(2, 0, 20), new GroupRuntimeSample.Counts(1, 0, 5), List.of(), false)));
+        runtimeEvents.sample(DomainEvent.of("GroupRuntimeSample", id, id, json.convertValue(sample, Map.class)));
+        runtime(id, owner, "").andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.samples.length()").value(1))
+                .andExpect(jsonPath("$.data.digestHistory[0].phase").value("HEALTHY"))
+                .andExpect(jsonPath("$.data.digestHistory[0].images.app-4").value(app4Image));
+
+        // Once rollout is terminal, failed app-2 can be retried, unblocking app-3 and reaching BUILD_SUCCEEDED
+        command("/" + id + "/services/app-2/retry", "retry-app2", "").andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.data.status").value("APPROVED"));
+        assertEquals(1, scheduler(4).dispatch());
+        var retryApp2 = jobs(id).stream()
+                .filter(j -> "app-2".equals(j.group().serviceKey()) && !j.buildJobId().equals(app2.buildJobId()))
+                .findFirst().orElseThrow();
+        results.receive(success(retryApp2, DIGEST));
+        assertEquals(1, scheduler(4).dispatch()); // app-3 unblocked now
+        var app3 = jobs(id).stream().filter(j -> "app-3".equals(j.group().serviceKey())).findFirst().orElseThrow();
+        results.receive(success(app3, DIGEST));
+
+        read(id, owner).andExpect(jsonPath("$.data.status").value("BUILD_SUCCEEDED"))
+                .andExpect(jsonPath("$.data.statusCounts.BUILD_SUCCEEDED").value(4));
+        assertEquals(1, infrastructure(id)); // single transition guard preserved
+    }
+
+    @Test
+    void partialPolicyWithZeroEligibleServicesFailsGroupWithoutInfrastructure() throws Exception {
+        UUID id = draft();
+        String partialAllBlocked = """
+                {"manifestVersion":1,"selectedServices":["app-1","app-2"],
+                 "failurePolicy":"PARTIAL","maxParallelBuilds":2,"rollout":true,
+                 "overrides":{"app-1":{"readyAfter":["app-2"]}}}
+                """;
+        command("/" + id + "/approve", "approve-zero-eligible", partialAllBlocked).andExpect(status().isAccepted());
+        assertEquals(2, scheduler(2).dispatch());
+        var dispatched = jobs(id);
+        var app1 = dispatched.stream().filter(j -> "app-1".equals(j.group().serviceKey())).findFirst().orElseThrow();
+        var app2 = dispatched.stream().filter(j -> "app-2".equals(j.group().serviceKey())).findFirst().orElseThrow();
+
+        results.receive(DomainEvent.of("BuildFailedEvent", app2.deploymentId(), id,
+                new BuildFailedEvent(app2.buildJobId(), app2.deploymentId(), app2.stageExecutionId(), project,
+                        "DOCKER_BUILD_FAILED", null, null, Instant.now(), app2.group())));
+        results.receive(success(app1, DIGEST));
+
+        // app-1 requires app-2 at startup, so 0 services are eligible for release -> BUILD_FAILED, 0 infra commands
+        read(id, owner).andExpect(jsonPath("$.data.status").value("BUILD_FAILED"))
+                .andExpect(jsonPath("$.data.errorCode").value("SERVICE_BUILD_FAILED"));
+        assertEquals(0, infrastructure(id));
+    }
+
+    @Test
+    void polyrepoPinsMultipleSnapshotsPerCommitBuildsEachFromOwnRepoAndEnforcesPerRepoGrants() throws Exception {
+        String repoApi = "https://github.com/example/poly-api.git";
+        String repoWorker = "https://github.com/example/poly-worker.git";
+        String commitA = "a".repeat(40);
+        String commitB = "b".repeat(40);
+        String checksumA = "1".repeat(64);
+        String checksumB = "2".repeat(64);
+
+        String polyCreate = """
+                {"projectId":"%s","environment":"dev","sources":[
+                  {"sourceKey":"api","repositoryUrl":"%s","branch":"main","commitHash":"%s"},
+                  {"sourceKey":"worker","repositoryUrl":"%s","branch":"release","commitHash":"%s"}
+                ]}
+                """.formatted(project, repoApi, commitA, repoWorker, commitB);
+
+        // Missing grant on repoWorker must block group creation (403)
+        db.update("insert into release_project_grants values (?, 'dev', ?, ?)", project, owner, repoApi);
+        command("", "poly-missing-grant", polyCreate).andExpect(status().isForbidden());
+
+        // Granting repoWorker allows creation and enqueues 2 independent SourceFetchRequestedEvent commands
+        db.update("insert into release_project_grants values (?, 'dev', ?, ?)", project, owner, repoWorker);
+        var created = data(command("", "poly-create", polyCreate).andExpect(status().isAccepted()));
+        UUID groupId = UUID.fromString(created.path("id").asText());
+        assertEquals("FETCHING_SOURCE", created.path("status").asText());
+
+        var sources = releases.sources(groupId);
+        assertEquals(2, sources.size());
+        var srcApi = sources.stream().filter(s -> "api".equals(s.sourceKey())).findFirst().orElseThrow();
+        var srcWorker = sources.stream().filter(s -> "worker".equals(s.sourceKey())).findFirst().orElseThrow();
+        assertNotEquals(srcApi.fetchCommandId(), srcWorker.fetchCommandId());
+
+        // Deliver SourceFetchedEvent for each repo with distinct commit, snapshot, checksum, and expiry
+        var expiryApi = Instant.now().plusSeconds(3600);
+        var expiryWorker = Instant.now().plusSeconds(1800);
+        events.source(DomainEvent.of("SourceFetchedEvent", srcApi.fetchDeploymentId(), srcApi.fetchDeploymentId(),
+                new SourceFetchedEvent(srcApi.fetchCommandId(), srcApi.fetchDeploymentId(), srcApi.stageId(), project,
+                        repoApi, "main", commitA, "S3", "s3://snapshots/poly-api.tar.gz", checksumA, 1024L,
+                        Instant.now(), expiryApi)));
+        events.source(DomainEvent.of("SourceFetchedEvent", srcWorker.fetchDeploymentId(), srcWorker.fetchDeploymentId(),
+                new SourceFetchedEvent(srcWorker.fetchCommandId(), srcWorker.fetchDeploymentId(), srcWorker.stageId(), project,
+                        repoWorker, "release", commitB, "S3", "s3://snapshots/poly-worker.tar.gz", checksumB, 2048L,
+                        Instant.now(), expiryWorker)));
+
+        read(groupId, owner).andExpect(jsonPath("$.data.status").value("ANALYZING"));
+
+        // Deliver ManifestProposedEvent for api first -> group waits in ANALYZING until worker finishes
+        var analysisApi = outboxPayload(srcApi.fetchDeploymentId(), "ManifestAnalysisRequestedEvent", ManifestAnalysisRequestedEvent.class);
+        var analysisWorker = outboxPayload(srcWorker.fetchDeploymentId(), "ManifestAnalysisRequestedEvent", ManifestAnalysisRequestedEvent.class);
+
+        var apiSvc = new ServiceDefinition("app", ServiceDefinition.Kind.APPLICATION,
+                BuildPlanDto.existingDockerfile(srcApi.fetchCommandId(), ".", ".", "Dockerfile", 8080),
+                List.of(), List.of(), List.of(), ServiceDefinition.Visibility.INTERNAL, null, Map.of());
+        events.manifest(DomainEvent.of("ManifestProposedEvent", srcApi.fetchDeploymentId(), groupId,
+                new ManifestProposedEvent(analysisApi.analysis(),
+                        new DeploymentManifest(1, 1, analysisApi.source(), List.of(apiSvc)),
+                        List.of(), Instant.now(), Map.of("app", HASH))));
+        read(groupId, owner).andExpect(jsonPath("$.data.status").value("ANALYZING"));
+
+        // Deliver ManifestProposedEvent for worker -> unified multi-snapshot manifest transitions to AWAITING_APPROVAL
+        var workerSvc = new ServiceDefinition("app", ServiceDefinition.Kind.WORKER,
+                BuildPlanDto.existingDockerfile(srcWorker.fetchCommandId(), ".", ".", "Dockerfile", 8081),
+                List.of(), List.of(), List.of(), ServiceDefinition.Visibility.INTERNAL, null, Map.of());
+        events.manifest(DomainEvent.of("ManifestProposedEvent", srcWorker.fetchDeploymentId(), groupId,
+                new ManifestProposedEvent(analysisWorker.analysis(),
+                        new DeploymentManifest(1, 1, analysisWorker.source(), List.of(workerSvc)),
+                        List.of(), Instant.now(), Map.of("app", "v1:" + "b".repeat(64)))));
+
+        read(groupId, owner)
+                .andExpect(jsonPath("$.data.status").value("AWAITING_APPROVAL"))
+                .andExpect(jsonPath("$.data.proposal.draft.services.length()").value(2))
+                .andExpect(jsonPath("$.data.proposal.draft.sources.api.commitHash").value(commitA))
+                .andExpect(jsonPath("$.data.proposal.draft.sources.worker.commitHash").value(commitB));
+
+        // Revoking access to ONE repository immediately denies reading/approving the polyrepo group
+        db.update("delete from release_project_grants where project_id=? and repository_url=?", project, repoWorker);
+        read(groupId, owner).andExpect(status().isForbidden());
+        db.update("insert into release_project_grants values (?, 'dev', ?, ?)", project, owner, repoWorker);
+
+        // Approve both services with rollout=true and readyAfter across repositories
+        String approvePoly = """
+                {"manifestVersion":1,"selectedServices":["api","worker"],"failurePolicy":"ALL_OR_NOTHING",
+                 "maxParallelBuilds":2,"rollout":true,
+                 "overrides":{"api":{"visibility":"PUBLIC","readyAfter":["worker"]}}}
+                """;
+        command("/" + groupId + "/approve", "poly-approve", approvePoly).andExpect(status().isAccepted());
+
+        // Multi-commit trust pin dispatches both jobs, each bound to its own repository and snapshot
+        var multiPinScheduler = new ReleaseBuildScheduler(releases, builds, commands, transactions,
+                java.time.Clock.systemUTC(), project + "@" + commitA + "," + project + "@" + commitB, 4, 15);
+        assertEquals(2, multiPinScheduler.dispatch());
+
+        var dispatched = jobs(groupId);
+        var jobApi = dispatched.stream().filter(j -> "api".equals(j.group().serviceKey())).findFirst().orElseThrow();
+        var jobWorker = dispatched.stream().filter(j -> "worker".equals(j.group().serviceKey())).findFirst().orElseThrow();
+        assertEquals(repoApi, jobApi.repositoryUrl());
+        assertEquals(commitA, jobApi.commitHash());
+        assertEquals(srcApi.fetchCommandId(), jobApi.sourceSnapshotId());
+        assertEquals(checksumA, jobApi.archiveChecksum());
+        assertEquals(repoWorker, jobWorker.repositoryUrl());
+        assertEquals(commitB, jobWorker.commitHash());
+        assertEquals(srcWorker.fetchCommandId(), jobWorker.sourceSnapshotId());
+        assertEquals(checksumB, jobWorker.archiveChecksum());
+
+        // Complete both builds and verify GroupInfrastructureRequestedEvent carries per-service repository origin
+        results.receive(success(jobApi, DIGEST));
+        results.receive(success(jobWorker, "sha256:" + "9".repeat(64)));
+
+        read(groupId, owner).andExpect(jsonPath("$.data.status").value("BUILD_SUCCEEDED"));
+        assertEquals(1, infrastructure(groupId));
+        var infraPayload = outbox(groupId, "GroupInfrastructureRequestedEvent", JsonNode.class);
+        assertEquals(commitA, infraPayload.at("/workloads/api/origin/source/commitHash").asText());
+        assertEquals(srcApi.fetchCommandId().toString(), infraPayload.at("/workloads/api/origin/source/sourceSnapshotId").asText());
+        assertEquals(commitB, infraPayload.at("/workloads/worker/origin/source/commitHash").asText());
+        assertEquals(srcWorker.fetchCommandId().toString(), infraPayload.at("/workloads/worker/origin/source/sourceSnapshotId").asText());
+    }
+
+    @Test
+    void polyrepoFailsWholeGroupAtomicallyWhenOneRepositoryFailsWithoutMixingSnapshots() throws Exception {
+        String repoApi = "https://github.com/example/fail-api.git";
+        String repoWorker = "https://github.com/example/fail-worker.git";
+        db.update("insert into release_project_grants values (?, 'dev', ?, ?), (?, 'dev', ?, ?)",
+                project, owner, repoApi, project, owner, repoWorker);
+        String polyCreate = """
+                {"projectId":"%s","environment":"dev","sources":[
+                  {"sourceKey":"api","repositoryUrl":"%s","branch":"main"},
+                  {"sourceKey":"worker","repositoryUrl":"%s","branch":"main"}
+                ]}
+                """.formatted(project, repoApi, repoWorker);
+        UUID groupId = UUID.fromString(data(command("", "poly-fail-create", polyCreate).andExpect(status().isAccepted()))
+                .path("id").asText());
+
+        var sources = releases.sources(groupId);
+        var srcApi = sources.stream().filter(s -> "api".equals(s.sourceKey())).findFirst().orElseThrow();
+        var srcWorker = sources.stream().filter(s -> "worker".equals(s.sourceKey())).findFirst().orElseThrow();
+
+        // api fetches and proposes cleanly
+        events.source(DomainEvent.of("SourceFetchedEvent", srcApi.fetchDeploymentId(), srcApi.fetchDeploymentId(),
+                new SourceFetchedEvent(srcApi.fetchCommandId(), srcApi.fetchDeploymentId(), srcApi.stageId(), project,
+                        repoApi, "main", "c".repeat(40), "S3", "s3://snapshots/ok-api.tar.gz", "3".repeat(64), 512L,
+                        Instant.now(), Instant.now().plusSeconds(3600))));
+        var analysisApi = outboxPayload(srcApi.fetchDeploymentId(), "ManifestAnalysisRequestedEvent", ManifestAnalysisRequestedEvent.class);
+        var apiSvc = new ServiceDefinition("api", ServiceDefinition.Kind.APPLICATION,
+                BuildPlanDto.existingDockerfile(srcApi.fetchCommandId(), ".", ".", "Dockerfile", 8080),
+                List.of(), List.of(), List.of(), ServiceDefinition.Visibility.INTERNAL, null, Map.of());
+        events.manifest(DomainEvent.of("ManifestProposedEvent", srcApi.fetchDeploymentId(), groupId,
+                new ManifestProposedEvent(analysisApi.analysis(),
+                        new DeploymentManifest(1, 1, analysisApi.source(), List.of(apiSvc)),
+                        List.of(), Instant.now(), Map.of())));
+
+        // worker fails source fetch -> entire group fails atomically, no manifest created
+        events.source(DomainEvent.of("SourceFetchFailedEvent", srcWorker.fetchDeploymentId(), srcWorker.fetchDeploymentId(),
+                new com.source2deploy.event.source.SourceFetchFailedEvent(
+                        srcWorker.fetchCommandId(), srcWorker.fetchDeploymentId(), srcWorker.stageId(), project,
+                        "GIT_FETCH_FAILED", "Repository unreachable", Instant.now())));
+
+        read(groupId, owner).andExpect(jsonPath("$.data.status").value("FAILED"))
+                .andExpect(jsonPath("$.data.errorCode").value("GIT_FETCH_FAILED"))
+                .andExpect(jsonPath("$.data.proposal").isEmpty());
+        assertEquals(0, db.queryForObject("select count(*) from release_manifests where release_group_id=?",
+                Integer.class, groupId));
+
+        // Late successful fetch for worker must be ignored and never revive or mix snapshots
+        events.source(DomainEvent.of("SourceFetchedEvent", srcWorker.fetchDeploymentId(), srcWorker.fetchDeploymentId(),
+                new SourceFetchedEvent(srcWorker.fetchCommandId(), srcWorker.fetchDeploymentId(), srcWorker.stageId(), project,
+                        repoWorker, "main", "d".repeat(40), "S3", "s3://snapshots/late-worker.tar.gz", "4".repeat(64), 512L,
+                        Instant.now(), Instant.now().plusSeconds(3600))));
+        read(groupId, owner).andExpect(jsonPath("$.data.status").value("FAILED"));
+        assertEquals(0, db.queryForObject("select count(*) from release_manifests where release_group_id=?",
+                Integer.class, groupId));
+    }
+
+    @Test
+    void polyrepoRejectsDuplicateServiceKeysAcrossRepositories() throws Exception {
+        String repoOne = "https://github.com/example/dup-one.git";
+        String repoTwo = "https://github.com/example/dup-two.git";
+        db.update("insert into release_project_grants values (?, 'dev', ?, ?), (?, 'dev', ?, ?)",
+                project, owner, repoOne, project, owner, repoTwo);
+        String polyCreate = """
+                {"projectId":"%s","environment":"dev","sources":[
+                  {"sourceKey":"one","repositoryUrl":"%s","branch":"main"},
+                  {"sourceKey":"two","repositoryUrl":"%s","branch":"main"}
+                ]}
+                """.formatted(project, repoOne, repoTwo);
+        UUID groupId = UUID.fromString(data(command("", "poly-dup-create", polyCreate).andExpect(status().isAccepted()))
+                .path("id").asText());
+
+        for (var src : releases.sources(groupId)) {
+            events.source(DomainEvent.of("SourceFetchedEvent", src.fetchDeploymentId(), src.fetchDeploymentId(),
+                    new SourceFetchedEvent(src.fetchCommandId(), src.fetchDeploymentId(), src.stageId(), project,
+                            src.repositoryUrl(), "main", "e".repeat(40), "S3", "s3://snapshots/" + src.sourceKey() + ".tar.gz",
+                            "5".repeat(64), 512L, Instant.now(), Instant.now().plusSeconds(3600))));
+            var req = outboxPayload(src.fetchDeploymentId(), "ManifestAnalysisRequestedEvent", ManifestAnalysisRequestedEvent.class);
+            var svc = new ServiceDefinition("orders", ServiceDefinition.Kind.APPLICATION,
+                    BuildPlanDto.existingDockerfile(src.fetchCommandId(), ".", ".", "Dockerfile", 8080),
+                    List.of(), List.of(), List.of(), ServiceDefinition.Visibility.INTERNAL, null, Map.of());
+            events.manifest(DomainEvent.of("ManifestProposedEvent", src.fetchDeploymentId(), groupId,
+                    new ManifestProposedEvent(req.analysis(),
+                            new DeploymentManifest(1, 1, req.source(), List.of(svc)),
+                            List.of(), Instant.now(), Map.of())));
+        }
+
+        read(groupId, owner).andExpect(jsonPath("$.data.status").value("FAILED"))
+                .andExpect(jsonPath("$.data.errorCode").value("DUPLICATE_SERVICE_KEY"));
+        assertEquals(0, db.queryForObject("select count(*) from release_manifests where release_group_id=?",
+                Integer.class, groupId));
+    }
+
+    private <T> T outboxPayload(UUID deploymentId, String eventType, Class<T> type) throws Exception {
+        String raw = db.queryForObject("""
+                select payload from deployment_outbox_events
+                where deployment_id=? and event_type=? order by created_at desc limit 1
+                """, String.class, deploymentId, eventType);
+        return json.treeToValue(json.readTree(raw).required("payload"), type);
+    }
 }

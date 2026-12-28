@@ -31,6 +31,7 @@ public class ProjectAnalysisEngine {
             "pom.xml", "build.gradle", "build.gradle.kts",
             "package.json",
             "pyproject.toml", "requirements.txt", "Pipfile", "setup.py",
+            "go.mod", "go.work",
             "Dockerfile"
     );
 
@@ -41,7 +42,13 @@ public class ProjectAnalysisEngine {
     public ProjectAnalysisEngine() {
         this(
                 new RepositoryScanner(),
-                List.of(new JavaProjectDetector(), new NodeProjectDetector(), new PythonProjectDetector()),
+                List.of(
+                        new JavaProjectDetector(),
+                        new NodeProjectDetector(),
+                        new PythonProjectDetector(),
+                        new DotNetProjectDetector(),
+                        new GoProjectDetector()
+                ),
                 new DockerfileInspector()
         );
     }
@@ -78,7 +85,7 @@ public class ProjectAnalysisEngine {
         if (!roots.containsAll(settings.keySet()))
             throw new PlanningException("INVALID_APP_ROOT", "Unknown root in confirmed settings");
         var views = index.viewsFor(roots);
-        var resolver = new BuildLayoutResolver(index, compose, new MavenReactor(views), dockerfileInspector, settings);
+        var resolver = new BuildLayoutResolver(index, compose, new MavenReactor(views), views, dockerfileInspector, settings);
         return new Discovery(views.stream().map(view -> inspectRoot(view, resolver)).toList());
     }
 
@@ -287,12 +294,29 @@ public class ProjectAnalysisEngine {
                 } else {
                     roots.add(parentDir);
                 }
+            } else if (fileName.endsWith(".csproj") || fileName.endsWith(".fsproj")
+                    || fileName.endsWith(".vbproj") || fileName.endsWith(".sln")) {
+                roots.add(parentDir);
+            } else if (fileName.endsWith(".go") && !fileName.endsWith("_test.go")
+                    && GoProjectDetector.isCmdSubdir(parentDir)
+                    && hasAncestorGoMod(index, parentDir)) {
+                roots.add(parentDir);
             }
         }
         if (roots.isEmpty()) {
             roots.add(".");
         }
         return roots;
+    }
+
+    private static boolean hasAncestorGoMod(RepositoryIndex index, String dir) {
+        String current = dir;
+        while (!".".equals(current)) {
+            current = SnapshotPaths.parent(current);
+            String candidate = ".".equals(current) ? "go.mod" : current + "/go.mod";
+            if (index.containsFile(candidate)) return true;
+        }
+        return false;
     }
 
     private record RootEvaluation(

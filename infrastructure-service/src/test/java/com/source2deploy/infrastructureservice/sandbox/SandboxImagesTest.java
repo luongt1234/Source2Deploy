@@ -111,4 +111,30 @@ class SandboxImagesTest {
             rejected("IMAGE_REJECTED",cmd);
         }
     }
+
+    @Test
+    void polyrepoAcceptsDistinctSnapshotsInSameProjectAndRejectsMismatchedSameSnapshot() throws Exception {
+        String workerImage = fixture.registry + "/" + fixture.project + "/worker@sha256:" + "c".repeat(64);
+        var workerSource = new com.source2deploy.event.manifest.ManifestSource(
+                fixture.project, UUID.randomUUID(), "d".repeat(40), "e".repeat(64), 200);
+        var workerOrigin = fixture.sign("worker", workerImage, fixture.release, workerSource);
+
+        var polyCmd = new GroupInfrastructureRequestedEvent(UUID.randomUUID(), fixture.release, 1, fixture.project,
+                "test", Map.of("api", image, "worker", workerImage),
+                Map.of(
+                        "api", new Workload(8080, Visibility.INTERNAL, null, Map.of(), origin),
+                        "worker", new Workload(8081, Visibility.INTERNAL, null, Map.of(), workerOrigin)));
+        guard.verify(polyCmd);
+
+        // Same sourceSnapshotId with a conflicting commitHash must still be rejected
+        var conflictingSource = new com.source2deploy.event.manifest.ManifestSource(
+                fixture.project, fixture.snapshot, "f".repeat(40), "b".repeat(64), 100);
+        var conflictingOrigin = fixture.sign("worker", workerImage, fixture.release, conflictingSource);
+        var conflictCmd = new GroupInfrastructureRequestedEvent(UUID.randomUUID(), fixture.release, 1, fixture.project,
+                "test", Map.of("api", image, "worker", workerImage),
+                Map.of(
+                        "api", new Workload(8080, Visibility.INTERNAL, null, Map.of(), origin),
+                        "worker", new Workload(8081, Visibility.INTERNAL, null, Map.of(), conflictingOrigin)));
+        rejected("IMAGE_REJECTED", conflictCmd);
+    }
 }

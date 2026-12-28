@@ -52,13 +52,31 @@ public class ReleaseGroupService {
     }
 
     public Receipt create(String subject, String key, Create input) {
-        store.requireGrant(input.projectId(), input.environment(), subject, input.repositoryUrl());
+        if (input.polyrepo()) {
+            for (var src : input.sources()) {
+                store.requireGrant(input.projectId(), input.environment(), subject, src.repositoryUrl());
+            }
+        } else {
+            store.requireGrant(input.projectId(), input.environment(), subject, input.repositoryUrl());
+        }
         return store.once(subject, key, List.of("create", input), () -> {
             UUID group = UUID.randomUUID();
             UUID coordinator = UUID.randomUUID();
             UUID stage = UUID.randomUUID();
-            UUID command = UUID.randomUUID();
             var now = clock.instant();
+            if (input.polyrepo()) {
+                var groupSources = store.createPolyrepo(group, coordinator, stage, subject, input, now.plus(timeout));
+                for (var src : groupSources) {
+                    var fetch = new SourceFetchRequestedEvent(src.fetchCommandId(), src.fetchDeploymentId(),
+                            src.stageId(), input.projectId(), src.repositoryUrl(), src.branch(),
+                            src.requestedCommitHash(), now);
+                    outbox.enqueue(src.fetchCommandId(), src.fetchDeploymentId(), src.stageId(),
+                            KafkaTopics.SOURCE_EVENTS, src.fetchDeploymentId().toString(),
+                            "SourceFetchRequestedEvent", fetch);
+                }
+                return new Receipt(group, FETCHING_SOURCE, null);
+            }
+            UUID command = UUID.randomUUID();
             store.create(group, coordinator, stage, command, subject, input, now.plus(timeout));
             var fetch = new SourceFetchRequestedEvent(command, coordinator, stage, input.projectId(),
                     input.repositoryUrl(), input.branch(), input.commitHash(), now);
@@ -71,7 +89,14 @@ public class ReleaseGroupService {
     private ReleaseGroup authorized(UUID id, String subject, boolean lock) {
         var group = store.byId(id, lock);
         if (!group.owner().equals(subject)) throw new ReleaseException(FORBIDDEN, "RELEASE_FORBIDDEN");
-        store.requireGrant(group.projectId(), group.environment(), subject, group.repositoryUrl());
+        var polySources = store.sources(id);
+        if (polySources.isEmpty()) {
+            store.requireGrant(group.projectId(), group.environment(), subject, group.repositoryUrl());
+        } else {
+            for (var src : polySources) {
+                store.requireGrant(group.projectId(), group.environment(), subject, src.repositoryUrl());
+            }
+        }
         return group;
     }
 
@@ -118,10 +143,13 @@ public class ReleaseGroupService {
         return store.once(subject, key, List.of("cancel", id), () -> {
             if (g.status() == CANCELLED || g.status() == CANCEL_REQUESTED)
                 return new Receipt(id, g.status(), g.manifestVersion());
-            if (g.status()==BUILD_SUCCEEDED)
+            if (g.status()==BUILD_SUCCEEDED || g.status()==PARTIALLY_FAILED)
                 return control(g,subject,GroupRolloutControl.Operation.CANCEL,null);
             if (g.status()==COMPLETED) throw new ReleaseException(CONFLICT, "RELEASE_COMPLETED");
             outbox.cancelPendingForDeployment(g.coordinatorId());
+            for (var src : store.sources(id)) {
+                outbox.cancelPendingForDeployment(src.fetchDeploymentId());
+            }
             var running = store.cancelChildren(id);
             for (var attempt : running) {
                 var ref = new BuildGroupRef(id, attempt.key(), g.manifestVersion(), g.fetchCommandId());
@@ -144,7 +172,7 @@ public class ReleaseGroupService {
 
     private Receipt control(ReleaseGroup group, String subject, GroupRolloutControl.Operation op, Long revision) {
         var current = store.rollout(group.id());
-        if (group.status()!=BUILD_SUCCEEDED || current==null)
+        if ((group.status()!=BUILD_SUCCEEDED && group.status()!=PARTIALLY_FAILED) || current==null)
             throw new ReleaseException(CONFLICT,"ROLLOUT_NOT_ACTIVE");
         if (op==GroupRolloutControl.Operation.CANCEL) {
             if (current.phase()!=Phase.STARTING && current.phase()!=Phase.SWITCHING)
@@ -165,7 +193,13 @@ public class ReleaseGroupService {
         var g = authorized(id, subject, true);
         return store.once(subject, key, List.of("retry", id, service), () -> {
             var approval = store.approval(g);
-            if ((g.status() != FAILED && g.status() != BUILD_FAILED) || approval == null || !approval.selectedServices().contains(service))
+            if ((g.status() != FAILED && g.status() != BUILD_FAILED && g.status() != PARTIALLY_FAILED)
+                    || approval == null || !approval.selectedServices().contains(service))
+                throw new ReleaseException(CONFLICT, "RETRY_NOT_ALLOWED");
+            var activeRollout = store.rollout(id);
+            if (activeRollout != null && (activeRollout.phase() == Phase.STARTING
+                    || activeRollout.phase() == Phase.SWITCHING
+                    || activeRollout.phase() == Phase.ROLLING_BACK))
                 throw new ReleaseException(CONFLICT, "RETRY_NOT_ALLOWED");
             requireLiveSource(g);
             if (!store.retry(g, service)) throw new ReleaseException(CONFLICT, "RETRY_NOT_ALLOWED");

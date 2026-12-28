@@ -41,15 +41,14 @@ public class ReleaseBuildStore {
                 """, Integer.class);
     }
 
-    public List<UUID> candidates(String trusted) {
+    public List<UUID> candidates() {
         return db.queryForList("""
-                select g.id from release_groups g join deployments c on c.id=g.coordinator_id
+                select g.id from release_groups g
                 where g.status in ('APPROVED','BUILDING')
-                  and c.project_id::text || '@' || lower(c.commit_hash)=lower(?)
                   and exists (select 1 from deployments d where d.release_group_id=g.id
                               and d.service_key is not null and d.status='PENDING')
                 order by g.updated_at,g.id for update of g skip locked
-                """, UUID.class, trusted);
+                """, UUID.class);
     }
 
     public void reserve(BuildRequestedEvent command) {
@@ -110,26 +109,33 @@ public class ReleaseBuildStore {
                 """, applied ? "APPLIED" : "IGNORED", eventId);
     }
 
+    private record AttemptCheck(Instant deadline, UUID snapshotId, String commitHash) {}
+
     private boolean finish(Result result, Instant now) {
         var ref = result.ref();
         var group = releases.lockGroup(ref.releaseGroupId()).orElse(null);
         if (group == null || (group.status() != BUILDING && group.status() != CANCEL_REQUESTED)
-                || !group.projectId().equals(result.project()) || group.manifestVersion() != ref.manifestVersion()
-                || !group.fetchCommandId().equals(ref.sourceSnapshotId())) return false;
+                || !group.projectId().equals(result.project()) || group.manifestVersion() != ref.manifestVersion())
+            return false;
 
-        var deadlines = db.queryForList("""
-                select a.deadline_at from release_build_attempts a join deployments d on d.id=a.deployment_id
+        var checks = db.query("""
+                select a.deadline_at, d.source_snapshot_id, d.commit_hash
+                from release_build_attempts a join deployments d on d.id=a.deployment_id
                 where d.release_group_id=? and d.id=? and d.service_key=? and d.build_job_id=a.job_id
                   and a.job_id=? and a.stage_execution_id=? and a.manifest_version=?
                   and a.status in ('DISPATCHED','BUILDING') and d.status in ('BUILDING','CANCEL_REQUESTED')
-                """, Timestamp.class, group.id(), result.deployment(), ref.serviceKey(), result.job(),
+                """, (r, i) -> new AttemptCheck(r.getTimestamp(1).toInstant(),
+                        r.getObject(2, UUID.class), r.getString(3)),
+                group.id(), result.deployment(), ref.serviceKey(), result.job(),
                 result.stage(), ref.manifestVersion());
-        if (deadlines.isEmpty()) return false;
+        if (checks.isEmpty()) return false;
+        var check = checks.getFirst();
+        if (!ref.sourceSnapshotId().equals(check.snapshotId())) return false;
 
         String error = result.error();
-        if (error == null && !BuildGroupRef.tag(group.commitHash(), result.job()).equals(result.tag()))
+        if (error == null && !BuildGroupRef.tag(check.commitHash(), result.job()).equals(result.tag()))
             error = "INVALID_IMAGE_RESULT";
-        if (!now.isBefore(deadlines.getFirst().toInstant())) error = "BUILD_TIMEOUT";
+        if (!now.isBefore(check.deadline())) error = "BUILD_TIMEOUT";
         if (group.status() == CANCEL_REQUESTED) error = "BUILD_CANCELLED";
         boolean success = error == null;
         String status = group.status() == CANCEL_REQUESTED ? "CANCELLED" : success ? "BUILD_SUCCEEDED" : "FAILED";
@@ -160,9 +166,18 @@ public class ReleaseBuildStore {
             if (status == CANCEL_REQUESTED) status = CANCELLED;
             else if (!children.isEmpty() && children.stream().allMatch(c -> c.status().equals("BUILD_SUCCEEDED")))
                 status = BUILD_SUCCEEDED;
+            else if (approval != null && approval.failurePolicy() == ApprovedRelease.FailurePolicy.PARTIAL
+                    && !ReleaseBuildEvents.eligibleForRelease(approval, children).isEmpty())
+                status = PARTIALLY_FAILED;
             else status = BUILD_FAILED;
-            releases.transition(group, status, status == BUILD_FAILED ? "SERVICE_BUILD_FAILED" : null);
-            if (status == BUILD_SUCCEEDED) events.infrastructure(group, approval, children);
+            String errorCode = switch (status) {
+                case BUILD_FAILED -> "SERVICE_BUILD_FAILED";
+                case PARTIALLY_FAILED -> "PARTIAL_SERVICE_BUILD_FAILED";
+                default -> null;
+            };
+            releases.transition(group, status, errorCode);
+            if (status == BUILD_SUCCEEDED || status == PARTIALLY_FAILED)
+                events.infrastructure(group, approval, children);
         }
         if (result != null) events.progress(group.id(), status, children, result.job(), result.stage());
     }

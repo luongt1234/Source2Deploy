@@ -63,10 +63,9 @@ public class ReleaseBuildScheduler {
             int free = capacity - builds.activeCount();
             if (free <= 0) return 0;
             int sent = 0;
-            for (UUID id : builds.candidates(trusted)) {
+            for (UUID id : builds.candidates()) {
                 if (sent >= free) break;
                 var group = releases.byId(id, true);
-                if (!BuildGroupRef.trusted(trusted, group.projectId(), group.commitHash())) continue;
                 if (!now.isBefore(group.snapshotExpiresAt())) {
                     builds.expirePending(group);
                     continue;
@@ -82,6 +81,8 @@ public class ReleaseBuildScheduler {
         if (approval == null || !approval.manifest().source().equals(group.source())
                 || approval.manifest().manifestVersion() != group.manifestVersion()) return 0;
         var children = releases.children(group.id());
+        var childSources = releases.childSources(group.id()).stream()
+                .collect(Collectors.toMap(ReleaseStore.ChildSource::serviceKey, Function.identity()));
         int active = (int) children.stream().filter(child -> "BUILDING".equals(child.status())).count();
         int available = Math.min(free, approval.maxParallelBuilds() - active);
         if (available <= 0) return 0;
@@ -93,18 +94,20 @@ public class ReleaseBuildScheduler {
         for (var child : children) {
             if (sent == available) break;
             if (!child.status().equals("PENDING") || !approval.selectedServices().contains(child.serviceKey())) continue;
+            var src = childSources.get(child.serviceKey());
+            if (src == null || !BuildGroupRef.trusted(trusted, group.projectId(), src.commitHash())) continue;
             var service = plans.get(child.serviceKey());
             if (!images.keySet().containsAll(service.buildDependsOn())) continue;
             var inputs = service.imageInputs().entrySet().stream()
                     .collect(Collectors.toMap(entry -> entry.getKey(), entry -> images.get(entry.getValue())));
             var plan = service.buildPlan();
-            var ref = new BuildGroupRef(group.id(), child.serviceKey(), group.manifestVersion(), group.fetchCommandId());
+            var ref = new BuildGroupRef(group.id(), child.serviceKey(), group.manifestVersion(), src.sourceSnapshotId());
             Instant deadline = now.plus(timeout);
             if (deadline.isAfter(group.snapshotExpiresAt())) deadline = group.snapshotExpiresAt();
             var command = new BuildRequestedEvent(UUID.randomUUID(), child.deploymentId(), UUID.randomUUID(),
-                    group.projectId(), group.fetchCommandId(), group.repositoryUrl(), group.branch(), group.commitHash(),
-                    group.storagePath(), plan.dockerfilePath(), buildTool(plan), plan, now, group.checksum(),
-                    group.size(), deadline, group.owner(), ref, inputs);
+                    group.projectId(), src.sourceSnapshotId(), src.repositoryUrl(), src.branch(), src.commitHash(),
+                    src.storagePath(), plan.dockerfilePath(), buildTool(plan), plan, now, src.checksum(),
+                    src.size(), deadline, group.owner(), ref, inputs);
             builds.reserve(command);
             outbox.enqueue(command.buildJobId(), child.deploymentId(), command.stageExecutionId(),
                     KafkaTopics.GROUP_BUILD_EVENTS, child.deploymentId().toString(), "BuildRequestedEvent", command);

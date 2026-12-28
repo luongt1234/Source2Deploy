@@ -24,7 +24,7 @@ public record ReleaseBuildProgressEvent(UUID releaseGroupId, UUID deploymentId, 
         blockingServices = List.copyOf(blockingServices);
         blockingServices.forEach(ServiceDefinition::validateKey);
         if (attempt < 1 || !STATES.contains(status) || !STATES.containsAll(statusCounts.keySet())
-                || !Set.of("BUILDING", "BUILD_SUCCEEDED", "BUILD_FAILED", "CANCEL_REQUESTED", "CANCELLED")
+                || !Set.of("BUILDING", "BUILD_SUCCEEDED", "BUILD_FAILED", "PARTIALLY_FAILED", "CANCEL_REQUESTED", "CANCELLED")
                         .contains(groupStatus) || statusCounts.values().stream().anyMatch(count -> count < 0))
             throw new IllegalArgumentException("Invalid release progress");
     }

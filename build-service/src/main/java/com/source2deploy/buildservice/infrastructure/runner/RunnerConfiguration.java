@@ -20,6 +20,8 @@ public class RunnerConfiguration {
     @Value("${BUILD_EVIDENCE_DIR:}") private String evidence = "";
     @Value("${BUILD_SIGNING_DIR:}") private String signing = "";
     @Value("${BUILD_TRIVY_CACHE:}") private String cache = "";
+    @Value("${BUILD_REGISTRY_CREDENTIALS_DIR:}") private String credentialsDir = "";
+    @Value("${BUILD_HARBOR_VERIFY_IMMUTABILITY:true}") private boolean verifyHarborImmutability = true;
 
     @Bean
     S3Client buildStorage(
@@ -65,6 +67,15 @@ public class RunnerConfiguration {
                         "ECR requires a named builder and a regional ECR HTTPS endpoint");
             }
             registry = new OciRegistry(mapper, endpoint, new EcrToken(region));
+        } else if ("harbor".equals(mode)) {
+            boolean loopback = java.util.Set.of("localhost", "127.0.0.1", "[::1]").contains(endpoint.getHost());
+            if (!"https".equals(endpoint.getScheme()) && !("http".equals(endpoint.getScheme()) && loopback)) {
+                throw new IllegalArgumentException("Harbor requires HTTPS outside loopback");
+            }
+            if (credentialsDir.isBlank() || !java.nio.file.Path.of(credentialsDir).isAbsolute()) {
+                throw new IllegalArgumentException("Harbor requires an absolute BUILD_REGISTRY_CREDENTIALS_DIR");
+            }
+            registry = new OciRegistry(mapper, endpoint, null);
         } else if (("local".equals(mode) || "isolated".equals(mode))
                 && ("http".equals(endpoint.getScheme()) || "https".equals(endpoint.getScheme()))) {
             registry = new OciRegistry(mapper, endpoint, null);
@@ -76,7 +87,15 @@ public class RunnerConfiguration {
             publisher = new SignedPublisher(mapper, java.nio.file.Path.of(signing), java.nio.file.Path.of(evidence), cache);
         }
         return new ContainerRunner(
-                mode, new SnapshotReader(storage, bucket), registry, builder, prefix, publisher);
+                mode,
+                new SnapshotReader(storage, bucket),
+                registry,
+                builder,
+                prefix,
+                publisher,
+                credentialsDir.isBlank() ? null : java.nio.file.Path.of(credentialsDir).normalize(),
+                verifyHarborImmutability,
+                endpoint);
     }
 
     static final class EcrToken implements java.util.function.Supplier<String> {

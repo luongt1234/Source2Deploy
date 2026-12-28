@@ -27,6 +27,7 @@ import java.time.Instant;
 @ConditionalOnProperty(name = "release.sandbox.enabled", havingValue = "true")
 class SandboxImages {
     private final HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5))
+            .version(HttpClient.Version.HTTP_1_1)
             .followRedirects(HttpClient.Redirect.NEVER).build();
     private final ObjectMapper json;
     private final JdbcTemplate db;
@@ -52,14 +53,14 @@ class SandboxImages {
     void verify(GroupInfrastructureRequestedEvent cmd) {
         if (!evidence.isAbsolute() || !trust.isAbsolute() || evidence.startsWith(trust) || trust.startsWith(evidence))
             throw rejected();
-        ManifestSource source = null;
+        var seenSnapshots = new java.util.HashMap<java.util.UUID, ManifestSource>();
         for (var entry : cmd.workloads().entrySet()) {
             var origin = entry.getValue().origin();
             if (origin == null || origin.buildJobId() == null || origin.source() == null
-                    || !cmd.projectId().equals(origin.source().projectId())
-                    || source != null && !source.equals(origin.source())) throw rejected();
-            source = origin.source();
-            var group = new BuildGroupRef(cmd.releaseGroupId(), entry.getKey(), cmd.manifestVersion(), source.sourceSnapshotId());
+                    || !cmd.projectId().equals(origin.source().projectId())) throw rejected();
+            var existing = seenSnapshots.putIfAbsent(origin.source().sourceSnapshotId(), origin.source());
+            if (existing != null && !existing.equals(origin.source())) throw rejected();
+            var group = new BuildGroupRef(cmd.releaseGroupId(), entry.getKey(), cmd.manifestVersion(), origin.source().sourceSnapshotId());
             if (!group.equals(origin.group())) throw rejected();
             verifyImage(cmd, entry.getKey(), origin);
         }
