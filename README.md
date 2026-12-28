@@ -256,6 +256,7 @@ Source2Deploy/
 │   ├── analyzer-service/
 │   ├── build-service/
 │   ├── features/                         # Planned standalone product feature notes
+│   ├── tech-debt/                        # Tracked platform technical debt notes
 │   └── microservices-support/            # Steps 0–10.5 multi-service design, runbooks & verification results
 │
 └── README.md
@@ -295,6 +296,7 @@ For in-depth details, see:
 - [Deployment Flow & Kafka Reference (Vietnamese)](docs/deployment-flow.md)
 - [Multi-Service Release Groups & Sandbox Rollout (Vietnamese)](docs/microservices-support/README.md)
 - [Planned Feature: Self-Hosted Deploy Bundle Export (Vietnamese)](docs/features/deploy-bundle-export.md)
+- [Technical Debt Backlog (Vietnamese)](docs/tech-debt/README.md)
 - [Build Service Modes & Integration Tests (Vietnamese)](docs/build-service/README.md)
 - [i18n (`vi`/`en`) & Response Code Standard](docs/i18n-and-response-standard.md)
 - [Shared Service Base](shared/service-base/README.md)
