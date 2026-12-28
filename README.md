@@ -255,7 +255,8 @@ Source2Deploy/
 │   ├── deployment-service/
 │   ├── analyzer-service/
 │   ├── build-service/
-│   └── microservices-support/            # Steps 0–10.1 multi-service design, runbooks & verification results
+│   ├── features/                         # Planned standalone product feature notes
+│   └── microservices-support/            # Steps 0–10.5 multi-service design, runbooks & verification results
 │
 └── README.md
 ```
@@ -293,6 +294,7 @@ For in-depth details, see:
 - [Architecture Documentation](docs/architecture.md)
 - [Deployment Flow & Kafka Reference (Vietnamese)](docs/deployment-flow.md)
 - [Multi-Service Release Groups & Sandbox Rollout (Vietnamese)](docs/microservices-support/README.md)
+- [Planned Feature: Self-Hosted Deploy Bundle Export (Vietnamese)](docs/features/deploy-bundle-export.md)
 - [Build Service Modes & Integration Tests (Vietnamese)](docs/build-service/README.md)
 - [i18n (`vi`/`en`) & Response Code Standard](docs/i18n-and-response-standard.md)
 - [Shared Service Base](shared/service-base/README.md)
@@ -318,7 +320,7 @@ The project is planned as a 16-week part-time MVP.
 
 Potential future capabilities include:
 
-- Support for .NET, Node.js and Python applications.
+- **Self-hosted Deploy Bundle Export** ([feature note](docs/features/deploy-bundle-export.md)): Export a downloadable `.zip`/`.tar.gz` bundle containing `docker-compose.yml`, `.env.example`, and `start`/`stop` scripts (`.sh` & `.ps1`) so users can run their project server locally or on any VPS with one command.
 - Kubernetes deployment.
 - Google Cloud Run integration.
 - Multi-cloud deployment support.
