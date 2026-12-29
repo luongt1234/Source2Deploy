@@ -1,35 +1,35 @@
-# Authorization Code with PKCE and OIDC
+# Luồng Authorization Code với PKCE và OIDC
 
-Use an OIDC client library. For each login, generate independent random state, nonce and a 43–128 character PKCE verifier. Supply the verifier's base64url-encoded SHA-256 digest as the challenge with `code_challenge_method=S256`. On success and error callbacks, compare the returned `iss` with the configured issuer and verify the transaction's state before exchanging the code. Validate the ID token's signature, expiration, issuer, client audience and nonce. When consuming UserInfo, compare its `sub` with the ID token's `sub`. [RFC 9207](https://www.rfc-editor.org/rfc/rfc9207.html#section-2.4) and [OpenID Connect Core](https://openid.net/specs/openid-connect-core-1_0.html#CodeFlowAuth).
+Hãy sử dụng một thư viện OIDC client chuẩn. Với mỗi lần đăng nhập, sinh độc lập các giá trị ngẫu nhiên `state`, `nonce` và chuỗi `PKCE verifier` dài 43–128 ký tự; truyền bản băm SHA-256 mã hóa base64url của `verifier` làm `code_challenge` với `code_challenge_method=S256`. Khi nhận callback (cả thành công lẫn lỗi), so sánh `iss` trả về với issuer đã cấu hình và xác minh `state` của phiên trước khi đổi `code`. Kiểm tra đầy đủ chữ ký, thời hạn, `iss`, `aud` của client và `nonce` trên ID token. Khi gọi `/userinfo`, đối chiếu `sub` trả về khớp với `sub` trong ID token. Tham khảo [RFC 9207](https://www.rfc-editor.org/rfc/rfc9207.html#section-2.4) và [OpenID Connect Core](https://openid.net/specs/openid-connect-core-1_0.html#CodeFlowAuth).
 
 ```mermaid
 sequenceDiagram
-    participant U as User
-    participant C as OIDC client
+    participant U as Người dùng
+    participant C as OIDC Client
     participant A as Auth Service
-    C->>A: Browser redirect to /oauth2/authorize with state, nonce and S256 challenge
-    A->>U: Login form and client consent when required
-    U->>A: Credentials and consent
-    A-->>C: Exact registered callback with code, state and iss
-    C->>A: POST /oauth2/token with code, redirect URI and verifier
-    A-->>C: Access JWT and OIDC ID token
-    C->>A: GET /userinfo with the access JWT
-    A-->>C: Authorized standard identity claims
+    C->>A: Chuyển hướng trình duyệt tới /oauth2/authorize kèm state, nonce và S256 challenge
+    A->>U: Hiển thị form đăng nhập và màn hình consent (nếu cần)
+    U->>A: Thông tin đăng nhập và xác nhận ủy quyền
+    A-->>C: Gọi đúng callback đã đăng ký kèm code, state và iss
+    C->>A: POST /oauth2/token kèm code, redirect_uri và verifier
+    A-->>C: Access JWT và OIDC ID token
+    C->>A: GET /userinfo kèm access JWT
+    A-->>C: Các identity claim chuẩn được cấp phép
 ```
 
-Use `openid` to request OIDC. Add `profile` for `preferred_username`, `email` for email claims and the exact API scopes required by the client. Public browser and mobile clients use `client_id` and PKCE. Confidential web backends additionally authenticate with `client_secret_post` (form body) or `client_secret_basic` (HTTP Basic) over TLS and may receive rotating refresh tokens. Use one method per request. Spring Authorization Server handles code issuance, token exchange, OIDC discovery, consent and introspection.
+Yêu cầu scope `openid` để bật OIDC. Bổ sung `profile` để nhận `preferred_username`, `email` để nhận các claim email và đúng các API scope mà client cần. Các public client (trình duyệt, ứng dụng di động) dùng `client_id` và PKCE. Các confidential web backend xác thực bổ sung bằng `client_secret_post` (form body) hoặc `client_secret_basic` (HTTP Basic) trên TLS và có thể nhận refresh token xoay vòng (mỗi request chỉ dùng một phương thức). Spring Authorization Server đảm nhiệm việc cấp `code`, đổi token, OIDC discovery, consent và introspection.
 
-| Request | OAuth authorization with PKCE | OIDC authentication with PKCE |
+| Yêu cầu | OAuth Authorization với PKCE | OIDC Authentication với PKCE |
 | --- | --- | --- |
-| `redirect_uri` at authorization | Optional with exactly one registered callback. Required with multiple callbacks. | Required. |
-| `redirect_uri` at token exchange | May be omitted. A supplied value must match the callback for that grant. | Required and must match the original request. |
-| Silent login | OIDC feature | `prompt=none` returns a code only when the existing session and consent allow it. Otherwise the callback carries `login_required` or `consent_required`. |
+| `redirect_uri` khi authorize | Tùy chọn nếu chỉ đăng ký đúng 1 callback; bắt buộc nếu có nhiều callback. | Bắt buộc. |
+| `redirect_uri` khi đổi token | Có thể bỏ qua; nếu truyền thì phải khớp callback của grant đó. | Bắt buộc và phải khớp chính xác request ban đầu. |
+| Đăng nhập im lặng (silent login) | Tính năng của OIDC | `prompt=none` chỉ trả về `code` khi phiên hiện tại và consent đã thỏa mãn; ngược lại callback trả lỗi `login_required` hoặc `consent_required`. |
 
-The deployment supports query-mode callbacks and bearer access tokens. Explicit reauthentication, account selection, forced consent, `max_age` and authorization-time `id_token_hint` requests return errors. ID tokens omit the optional `auth_time` claim. Clients that require proof of a recent login need additional provider support. The OAuth compatibility target for this review is [draft-ietf-oauth-v2-1-17](https://datatracker.ietf.org/doc/html/draft-ietf-oauth-v2-1-17#section-10.2).
+Hệ thống hỗ trợ callback dạng query và bearer access token. Các tham số ép xác thực lại, chọn tài khoản, ép hiện consent, `max_age` và `id_token_hint` ở bước authorize sẽ trả lỗi. ID token không bao gồm claim tùy chọn `auth_time`; client cần bằng chứng đăng nhập gần đây sẽ cần hỗ trợ bổ sung ở provider. Chuẩn tương thích OAuth mục tiêu là [draft-ietf-oauth-v2-1-17](https://datatracker.ietf.org/doc/html/draft-ietf-oauth-v2-1-17#section-10.2).
 
-## Client provisioning
+## Khai báo OAuth Client
 
-Set `auth.clients` in an external Spring YAML file or construct the list with environment properties such as `AUTH_CLIENTS_0_ID`. Restart the Auth Service to provision or update client records. Changing a client configuration clears that client's stored grants and consent. Per-client keys follow this format.
+Cấu hình `auth.clients` trong file Spring YAML bên ngoài hoặc dùng biến môi trường dạng `AUTH_CLIENTS_0_ID`, sau đó khởi động lại Auth Service để cấp phát hoặc cập nhật bản ghi client. Khi thay đổi cấu hình một client, hệ thống sẽ xóa các grant và consent đã lưu của client đó. Định dạng khai báo như sau:
 
 ```yaml
 auth:
@@ -46,6 +46,6 @@ auth:
       consent: true
 ```
 
-Generate a high-entropy secret for a confidential client. Supply its `{bcrypt}`-prefixed BCrypt hash, cost 12–16, to the Auth Service from a secret store. Deliver the raw secret to the confidential backend via its own secret store. For mobile apps, use an app-claimed HTTPS redirect. Development also supports exact HTTP localhost and loopback redirects.
+Hãy sinh secret có entropy cao cho confidential client. Truyền chuỗi băm BCrypt có tiền tố `{bcrypt}` (cost 12–16) cho Auth Service từ secret store, và cấp giá trị secret gốc cho confidential backend qua secret store riêng của nó. Với ứng dụng di động, dùng HTTPS redirect gắn với app (app-claimed HTTPS redirect); môi trường phát triển hỗ trợ thêm HTTP `localhost` và loopback khớp chính xác.
 
-Remove retired clients from provisioning configuration before removing their records by `client_id` in `oauth2_registered_client`. Foreign keys delete associated OAuth grants and consent. Existing locally validated access JWTs retain their remaining lifetime. Coordinate policy changes across replicas and use the same client configuration on each instance.
+Khi ngừng sử dụng một client, gỡ client đó khỏi cấu hình cấp phát trước khi xóa bản ghi theo `client_id` trong bảng `oauth2_registered_client`. Khóa ngoại sẽ tự động xóa các OAuth grant và consent liên quan; các access JWT đã phát hành trước đó vẫn còn hiệu lực cho đến hết thời hạn. Cần đồng bộ cấu hình client giống nhau giữa tất cả các replica của Auth Service.

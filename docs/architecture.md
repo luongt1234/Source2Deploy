@@ -1,97 +1,102 @@
-# Source2Deploy Architecture Guide
+# Hướng dẫn Kiến trúc Source2Deploy
 
-This document describes the architectural principles, microservice boundaries, domain-driven design, and event-driven communication patterns established for the **Source2Deploy** platform.
+Tài liệu này mô tả các nguyên tắc kiến trúc, ranh giới giữa các microservice, thiết kế hướng miền (Domain-Driven Design - DDD) và mô hình giao tiếp hướng sự kiện (Event-Driven Architecture) được áp dụng cho nền tảng **Source2Deploy**.
 
-For the proposed support for deploying multiple user services from one repository, see the [gap analysis](microservices-support/README.md) and [implementation and test plan](microservices-support/implementation-plan.md).
+Đối với thiết kế hỗ trợ triển khai nhiều service người dùng từ một hoặc nhiều repository, xem [tổng quan & phân tích khoảng trống](microservices-support/README.md) và [kế hoạch triển khai & kiểm thử](microservices-support/implementation-plan.md).
 
 ---
 
-## 1. System Overview & Monorepo Structure
+## 1. Tổng quan hệ thống & cấu trúc Monorepo
 
-Source2Deploy is an automated cloud deployment platform built with **Java 21**, **Spring Boot 3.3.5**, and **Spring Cloud**. The codebase follows an industry-standard monorepo layout managed by a centralized root Maven parent POM:
+Source2Deploy là nền tảng tự động hóa triển khai ứng dụng được xây dựng trên **Java 21**, **Spring Boot 3.3.5** và **Spring Cloud**. Toàn bộ mã nguồn được tổ chức theo mô hình monorepo, quản lý tập trung qua Maven parent POM gốc:
 
 ```text
 Source2Deploy/
-├── pom.xml                               # Root Maven Parent & Dependency Management
-├── docker-compose.yml                    # Local orchestration (Postgres, Auth DB, Kafka, Redis, MinIO, Services)
-├── .env.example                          # Environment configuration template
+├── pom.xml                               # Maven parent gốc & quản lý phụ thuộc
+├── docker-compose.yml                    # Hạ tầng local (Postgres, Auth DB, Kafka, Redis, MinIO, các service)
+├── .env.example                          # Mẫu cấu hình biến môi trường
 │
 ├── shared/
-│   ├── event-contracts/                  # DomainEvent envelope, KafkaTopics & versioned BuildPlanDto
-│   ├── resource-security/                # OAuth2.1 JWT validation, GatewayHop & API permissions
+│   ├── event-contracts/                  # DomainEvent envelope, KafkaTopics & BuildPlanDto có phiên bản
+│   ├── resource-security/                # Xác thực OAuth2.1 JWT, GatewayHop & phân quyền API
 │   └── service-base/                     # ApiResponse, MessageCode, i18n (vi/en), BaseJpaEntity, @CurrentUser
 │
-├── gateway-service/                      # Spring Cloud Gateway (Port 8080)
-├── project-service/                      # Project & GitHub Repository Management (Port 8081)
-├── deployment-service/                   # Deployment Orchestration & Workflow (Port 8082)
-├── analyzer-service/                     # Source Code Analysis & BuildPlan Generation (Port 8083)
-├── build-service/                        # Docker Image Build, Publishing & Logs (Port 8084)
-├── infrastructure-service/               # Terraform & AWS Cloud Provisioning (Port 8086)
-├── deploy-service/                       # ECS Fargate Deployment & Health Checks (Port 8087)
-├── monitoring-service/                   # Deployment Logs & System Observability (Port 8088)
-├── auth-service/                         # OAuth2.1 / OIDC Authorization Server (Port 8089)
-├── source-service/                       # Git Fetch, MinIO Snapshots & Webhooks (Port 8090)
+├── gateway-service/                      # Spring Cloud Gateway (cổng 8080)
+├── project-service/                      # Quản lý dự án & kho GitHub (cổng 8081)
+├── deployment-service/                   # Điều phối triển khai & máy trạng thái (cổng 8082)
+├── analyzer-service/                     # Phân tích mã nguồn & tạo BuildPlan (cổng 8083)
+├── build-service/                        # Build Docker image, xuất bản registry & log (cổng 8084)
+├── infrastructure-service/               # Cấp phát Docker sandbox & hướng tới Terraform/AWS (cổng 8086)
+├── deploy-service/                       # Rollout, kiểm tra sức khỏe & rollback (cổng 8087)
+├── monitoring-service/                   # Log triển khai & giám sát hệ thống (cổng 8088)
+├── auth-service/                         # OAuth2.1 / OIDC Authorization Server (cổng 8089)
+├── source-service/                       # Lấy mã nguồn Git, lưu snapshot MinIO & webhook (cổng 8090)
 │
 ├── infrastructure/
 │   └── docker/
-│       └── init-db.sql                   # Multi-database initializer for PostgreSQL (8 business DBs)
+│       └── init-db.sql                   # Script khởi tạo 8 database nghiệp vụ trên PostgreSQL
 └── docs/
-    ├── architecture.md                   # Architecture & DDD documentation
-    ├── i18n-and-response-standard.md     # vi/en localization & MessageCode standard
-    ├── auth-service/                     # OAuth2.1 / RBAC / API docs
-    ├── source-service/                   # Source service implementation plan
-    ├── deployment-service/               # Deployment state machine implementation plan
-    └── analyzer-service/                 # Analyzer multi-detector implementation plan
+    ├── architecture.md                   # Tài liệu kiến trúc & DDD
+    ├── deployment-flow.md                # Luồng triển khai & danh mục sự kiện Kafka
+    ├── i18n-and-response-standard.md     # Chuẩn đa ngôn ngữ vi/en & MessageCode
+    ├── auth-service/                     # Tài liệu OAuth2.1 / RBAC / API
+    ├── source-service/                   # Kế hoạch triển khai source-service
+    ├── deployment-service/               # Kế hoạch máy trạng thái deployment-service
+    ├── analyzer-service/                 # Kế hoạch bộ phân tích đa stack analyzer-service
+    ├── build-service/                    # Chế độ build & kiểm thử build-service
+    ├── features/                         # Ghi chú tính năng mới dự kiến
+    ├── tech-debt/                        # Danh mục nợ kỹ thuật của nền tảng
+    └── microservices-support/            # Thiết kế & kiểm chứng hỗ trợ microservices
 ```
 
 ---
 
-## 2. Clean Architecture & Layering Rules
+## 2. Clean Architecture & Quy tắc phân tầng
 
-Every business microservice strictly enforces Clean Architecture and the Dependency Inversion Principle. Dependencies only point inward:
+Mỗi microservice nghiệp vụ tuân thủ nghiêm ngặt Clean Architecture và nguyên lý đảo ngược phụ thuộc (Dependency Inversion). Mọi phụ thuộc chỉ được hướng vào bên trong:
 
 ```text
-Presentation Layer (HTTP / REST)
+Tầng Presentation (HTTP / REST)
        ↓
-Infrastructure Layer (JPA Adapters, Kafka Adapters, Security)
+Tầng Infrastructure (JPA Adapters, Kafka Adapters, Security)
        ↓
-Application Layer (Use Cases, Ports, Commands, DTOs)
+Tầng Application (Use Cases, Ports, Commands, DTOs)
        ↓
-Domain Layer (Pure Java Entities, Value Objects, Repository Interfaces)
+Tầng Domain (Pure Java Entities, Value Objects, Repository Interfaces)
 ```
 
-### Layer Responsibilities:
+### Trách nhiệm của từng tầng
 
-1. **Domain Layer (`domain/`)**:
-   - **Pure Java**: Zero dependencies on Spring Framework, Jakarta Persistence (JPA), or messaging libraries.
-   - **Entities & Aggregates**: Encapsulate core business rules, validations, and invariants (e.g., `Deployment`, `Project`, `AnalysisJob`).
-   - **Repository Interfaces**: Defined as pure domain interfaces (e.g., `ProjectRepository`), completely decoupled from SQL or JPA.
+1. **Tầng Domain (`domain/`)**:
+   - **Thuần Java (Pure Java)**: Không phụ thuộc Spring Framework, Jakarta Persistence (JPA) hay thư viện messaging.
+   - **Entities & Aggregates**: Chứa quy tắc nghiệp vụ cốt lõi, điều kiện hợp lệ và bất biến (ví dụ: `Deployment`, `Project`, `AnalysisJob`).
+   - **Repository Interfaces**: Định nghĩa các interface kho lưu trữ thuần domain (ví dụ: `ProjectRepository`), tách rời hoàn toàn khỏi SQL hay JPA.
 
-2. **Application Layer (`application/`)**:
-   - **Use Cases & Application Services**: Coordinate domain objects to execute specific user operations (e.g., `CreateProjectUseCase`, `DeployApplicationService`).
-   - **Input & Output Ports**: Define contract interfaces for incoming commands and outgoing operations (such as event publishing).
-   - **Data Transfer Objects (DTOs)**: Immutable records for cross-layer data transport without leaking domain or entity internals.
+2. **Tầng Application (`application/`)**:
+   - **Use Cases & Application Services**: Điều phối các đối tượng domain để thực thi nghiệp vụ cụ thể (ví dụ: `CreateProjectUseCase`, `DeployApplicationService`).
+   - **Input & Output Ports**: Định nghĩa các hợp đồng cho lệnh đầu vào và thao tác đầu ra (như phát sự kiện).
+   - **Data Transfer Objects (DTOs)**: Các record bất biến truyền dữ liệu giữa các tầng mà không làm lộ chi tiết nội bộ của domain hay entity.
 
-3. **Infrastructure Layer (`infrastructure/`)**:
-   - **Persistence Adapters**: Implement domain repository interfaces using Spring Data JPA (`ProjectPersistenceAdapter`).
-   - **Messaging Producers/Consumers**: Kafka producers and consumers for event-driven coordination.
-   - **Configuration**: Spring beans wiring dependencies using constructor injection.
-   - **Database Migrations**: Versioned Flyway scripts (`V1__init_*.sql`, `V2__*.sql`, ...) ensuring reproducible schemas with `ddl-auto: validate`.
+3. **Tầng Infrastructure (`infrastructure/`)**:
+   - **Persistence Adapters**: Triển khai các repository interface của domain bằng Spring Data JPA (ví dụ: `ProjectPersistenceAdapter`).
+   - **Messaging Producers/Consumers**: Producer và consumer Kafka cho giao tiếp hướng sự kiện.
+   - **Configuration**: Cấu hình Spring bean liên kết phụ thuộc qua constructor injection.
+   - **Database Migrations**: Các script Flyway đánh phiên bản (`V1__init_*.sql`, `V2__*.sql`, ...) đảm bảo schema tái lập nhất quán với `ddl-auto: validate`.
 
-4. **Presentation Layer (`presentation/`)**:
-   - **Controllers**: Thin REST endpoints (`@RestController`) that validate incoming DTOs (`@Valid`) and delegate to use cases, returning standardized `ApiResponse<T>` with `MessageCode` (never hardcoded text).
-   - **Global Exception Handling & Localization (i18n)**: Centralized `BaseGlobalExceptionHandler` + `ServiceBaseI18nAutoConfiguration` from `shared/service-base` translating `MessageCode` and `{validation.key}` into `en` / `vi` based on `Accept-Language`. See [i18n-and-response-standard.md](i18n-and-response-standard.md).
-   - **OpenAPI / Swagger**: Auto-generated interactive API documentation at `/swagger-ui.html`.
+4. **Tầng Presentation (`presentation/`)**:
+   - **Controllers**: Endpoint REST mỏng (`@RestController`), chỉ kiểm tra hợp lệ DTO đầu vào (`@Valid`), ủy quyền cho use case và trả về chuẩn `ApiResponse<T>` kèm `MessageCode` (không hardcode thông báo dạng chuỗi tĩnh).
+   - **Xử lý ngoại lệ & đa ngôn ngữ (i18n)**: Tập trung tại `BaseGlobalExceptionHandler` + `ServiceBaseI18nAutoConfiguration` trong `shared/service-base`, tự dịch `MessageCode` và `{validation.key}` sang `en` / `vi` theo header `Accept-Language`. Xem [i18n-and-response-standard.md](i18n-and-response-standard.md).
+   - **OpenAPI / Swagger**: Tự động sinh tài liệu API tương tác tại `/swagger-ui.html`.
 
 ---
 
-## 3. Kafka Event-Driven Architecture (EDA)
+## 3. Kiến trúc hướng sự kiện với Kafka (EDA)
 
-Services communicate asynchronously through Apache Kafka topics following an event-choreography pattern.
+Các service giao tiếp bất đồng bộ qua các Kafka topic theo mô hình event-driven.
 
-### Standard Event Envelope (`DomainEvent<T>`)
+### Phong bì sự kiện chuẩn (`DomainEvent<T>`)
 
-All Kafka messages use a standardized, immutable envelope:
+Mọi bản tin Kafka đều dùng chung một envelope bất biến:
 
 ```java
 public record DomainEvent<T>(
@@ -105,10 +110,10 @@ public record DomainEvent<T>(
 ) {}
 ```
 
-### End-to-End Choreography Flow
+### Luồng tương tác đầu cuối (luồng ứng dụng đơn)
 
 ```text
-[Developer / API Gateway]
+[Lập trình viên / API Gateway]
             │
             ▼
     [deployment-service]  ──(SourceFetchRequestedEvent)───────► [source-service]
@@ -134,56 +139,56 @@ public record DomainEvent<T>(
             └──(DeploymentCompletedEvent / DeploymentFailedEvent)──► [monitoring-service] (Audit)
 ```
 
-### Centralized Kafka Topics
+### Danh mục Kafka Topic tập trung
 
-- `deployment.events`: Lifecycle state transitions (`DeploymentStartedEvent`, `DeploymentCompletedEvent`, `DeploymentFailedEvent`).
-- `source.events`: Source code fetch requests & snapshot results (`SourceFetchRequestedEvent`, `SourceFetchedEvent`, `SourceFetchFailedEvent`).
-- `analysis.events`: Code analysis requests & findings (`AnalysisRequestedEvent`, `AnalysisCompletedEvent`, `AnalysisFailedEvent`).
-- `build.events`: Container image build progress (`BuildRequestedEvent`, `BuildCompletedEvent`, `BuildFailedEvent`).
-- `registry.events`: Image push status (`ImagePushRequestedEvent`, `ImagePushedEvent`).
-- `infrastructure.events`: Terraform state & AWS resources (`InfrastructureRequestedEvent`, `InfrastructureReadyEvent`, `InfrastructureFailedEvent`).
-- `deploy.events`: ECS deployments and release outcomes (`ApplicationDeployRequestedEvent`, `ReleaseCompletedEvent`, `ReleaseFailedEvent`).
-- `monitoring.logs`: Centralized build/deployment log streaming topic.
-- Corresponding `.DLT` (Dead Letter Topics) for resilient error handling and reprocessing.
+- `deployment.events`: Chuyển trạng thái vòng đời deployment (`DeploymentStartedEvent`, `DeploymentCompletedEvent`, `DeploymentFailedEvent`).
+- `source.events`: Yêu cầu lấy mã nguồn và kết quả snapshot (`SourceFetchRequestedEvent`, `SourceFetchedEvent`, `SourceFetchFailedEvent`).
+- `analysis.events`: Yêu cầu phân tích mã nguồn và kết quả (`AnalysisRequestedEvent`, `AnalysisCompletedEvent`, `AnalysisFailedEvent`).
+- `build.events`: Tiến độ và kết quả build container image (`BuildRequestedEvent`, `BuildCompletedEvent`, `BuildFailedEvent`).
+- `registry.events`: Trạng thái đẩy image (`ImagePushRequestedEvent`, `ImagePushedEvent`).
+- `infrastructure.events`: Cấp phát tài nguyên hạ tầng (`InfrastructureRequestedEvent`, `InfrastructureReadyEvent`, `InfrastructureFailedEvent`).
+- `deploy.events`: Triển khai và kết quả phát hành (`ApplicationDeployRequestedEvent`, `ReleaseCompletedEvent`, `ReleaseFailedEvent`).
+- `monitoring.logs`: Topic gom log build/triển khai.
+- Các topic `.DLT` (Dead Letter Topic) tương ứng để xử lý lỗi bền bỉ và phát lại khi cần.
 
 ---
 
-## 4. Database-per-Service Architecture
+## 4. Kiến trúc mỗi Service một Database (Database-per-Service)
 
-To eliminate distributed coupling and avoid shared-state deadlocks, each microservice owns an isolated PostgreSQL database:
+Để tránh phụ thuộc chặt và deadlock trên dữ liệu dùng chung, mỗi microservice sở hữu một PostgreSQL database riêng biệt:
 
-| Service | Database | Description |
+| Service | Database | Mô tả |
 |---|---|---|
-| `auth-service` | `auth_db` | Users, roles, permissions, OAuth2.1 clients & tokens |
-| `project-service` | `project_db` | Projects, GitHub connections, branches |
-| `source-service` | `source_db` | Source repositories, snapshots, fetch steps, webhooks & outbox |
-| `deployment-service` | `deployment_db` | Deployments, execution stages, inbox/outbox, idempotency keys & env refs |
-| `analyzer-service` | `analyzer_db` | Analysis jobs, language/framework detection results & build configs |
-| `build-service` | `build_db` | Build jobs, tags, digests and container image metadata |
-| `infrastructure-service` | `infrastructure_db` | Terraform state references, cluster & ALB ARNs |
-| `deploy-service` | `deploy_db` | Application releases, live URLs, rollback states |
-| `monitoring-service` | `monitoring_db` | Centralized deployment progress and audit logs |
+| `auth-service` | `auth_db` | Người dùng, vai trò, quyền hạn, OAuth2.1 client và token |
+| `project-service` | `project_db` | Dự án, danh sách repository GitHub, nhánh và phân quyền theo repo |
+| `source-service` | `source_db` | Kho mã nguồn, snapshot, bước tải source, webhook và outbox |
+| `deployment-service` | `deployment_db` | Deployment, release groups, manifest, execution stages, inbox/outbox, idempotency key và tham chiếu cấu hình |
+| `analyzer-service` | `analyzer_db` | Job phân tích, kết quả nhận diện ngôn ngữ/framework và cấu hình build |
+| `build-service` | `build_db` | Job build, tag, digest và metadata của container image |
+| `infrastructure-service` | `infrastructure_db` | Trạng thái hạ tầng sandbox/Terraform, cluster, mạng, database và giữ image |
+| `deploy-service` | `deploy_db` | Bản phát hành ứng dụng, URL vận hành, trạng thái rollout và rollback |
+| `monitoring-service` | `monitoring_db` | Log tiến độ deployment, log audit và cảnh báo rollout |
 
-**Local Setup**:
-During local development, the main PostgreSQL 16 container initializes the 8 business databases automatically via `infrastructure/docker/init-db.sql`, while `auth-service` runs its own dedicated `auth-postgres` container (`auth_db`). Source snapshots are stored in MinIO (bucket `source2deploy-artifacts`).
+**Thiết lập cục bộ**:
+Ở môi trường phát triển local, container PostgreSQL 16 chính tự động khởi tạo 8 database nghiệp vụ thông qua `infrastructure/docker/init-db.sql`, trong khi `auth-service` chạy container `auth-postgres` riêng (`auth_db`). Các snapshot mã nguồn được lưu trên MinIO (bucket `source2deploy-artifacts`).
 
 ---
 
-## 5. Shared Libraries, Security & Observability
+## 5. Thư viện dùng chung, Bảo mật & Quan sát hệ thống
 
-- **Shared Service Base (`shared/service-base`)**: Provides common `ApiResponse<T>`, `PageResponse<T>`, `ErrorResponse`, `PageQuery`, `BaseDomainException` hierarchy + `BaseGlobalExceptionHandler`, `BaseJpaEntity` / `BaseAuditableEntity`, `TransactionPort`, `CorrelationIdFilter`, `UserPrincipal` + `@CurrentUser`, and default OpenAPI auto-configuration (see `shared/service-base/README.md`).
-- **API Gateway & Resource Security (`shared/resource-security`)**: Spring Cloud Gateway acts as the secure entry point handling CORS, route filtering, and OAuth2.1 JWT token authentication; backend services validate Gateway hop keys (`X-S2D-Gateway-Key`) and API permissions.
-- **Traceability (`X-Correlation-ID`)**: Every incoming HTTP request is assigned a unique Correlation ID at the gateway. This ID is passed to downstream HTTP headers and serialized within the `DomainEvent` envelope across Kafka topics.
-- **Health Checks & Actuator**: Spring Boot Actuator is exposed on all services at `/actuator/health` with Kubernetes/Docker liveness and readiness probe compatibility.
-- **Virtual Threads**: Java 21 Virtual Threads (`spring.threads.virtual.enabled: true`) are enabled across all services for high-throughput, non-blocking thread scheduling.
+- **Thư viện dùng chung (`shared/service-base`)**: Cung cấp `ApiResponse<T>`, `PageResponse<T>`, `ErrorResponse`, `PageQuery`, hệ thống ngoại lệ `BaseDomainException` + `BaseGlobalExceptionHandler`, `BaseJpaEntity` / `BaseAuditableEntity`, `TransactionPort`, `CorrelationIdFilter`, `UserPrincipal` + `@CurrentUser` và cấu hình OpenAPI mặc định (xem [shared/service-base/README.md](../shared/service-base/README.md)).
+- **API Gateway & Bảo mật tài nguyên (`shared/resource-security`)**: Spring Cloud Gateway là cổng vào duy nhất xử lý CORS, lọc route và xác thực OAuth2.1 JWT; các service phía sau kiểm tra Gateway hop key (`X-S2D-Gateway-Key`) và quyền API.
+- **Truy vết (`X-Correlation-ID`)**: Mỗi HTTP request đi vào Gateway được gán một Correlation ID duy nhất, chuyển tiếp qua HTTP header xuống downstream và mang theo trong `DomainEvent` trên Kafka.
+- **Kiểm tra sức khỏe & Actuator**: Spring Boot Actuator mở endpoint `/actuator/health` trên mọi service, tương thích với liveness/readiness probe của Docker và Kubernetes.
+- **Virtual Threads**: Java 21 Virtual Threads (`spring.threads.virtual.enabled: true`) được bật trên toàn bộ service để tối ưu xử lý đồng thời.
 
-### Migrating existing image metadata
+### Di chuyển dữ liệu metadata image từ `registry_db` cũ
 
-The build database now owns `container_images`. For an existing installation, stop the old registry writer, apply build Flyway migration V2, and copy the image rows before directing traffic to the new build worker. Run these commands using PostgreSQL connection settings for the respective databases. Keep the export in a private directory.
+Hiện tại `build_db` đã sở hữu bảng `container_images`. Với hệ thống cài đặt từ phiên bản cũ, cần dừng bộ ghi `registry-service` cũ, áp dụng migration Flyway V2 của `build-service`, sau đó sao chép dữ liệu bảng `container_images` trước khi chuyển lưu lượng sang `build-service` mới. Chạy các lệnh dưới đây với cấu hình kết nối PostgreSQL tương ứng và giữ file xuất trong thư mục riêng tư:
 
 ```sh
 pg_dump --dbname=registry_db --data-only --table=public.container_images --column-inserts --on-conflict-do-nothing --file=container-images.sql
 psql --dbname=build_db --single-transaction --set=ON_ERROR_STOP=1 --file=container-images.sql
 ```
 
-This preserves image IDs for existing API clients. Historical build jobs can have a null image digest. New simulated builds return a digest prefixed with `simulated:`. The build worker also consumes legacy push requests using the original registry consumer group.
+Cách này giữ nguyên ID image cho các client API cũ. Các job build lịch sử có thể có `image_digest = null`; các build `simulated` mới trả về digest có tiền tố `simulated:`. Build worker cũng tiếp tục tiêu thụ các yêu cầu push cũ bằng consumer group gốc của registry.

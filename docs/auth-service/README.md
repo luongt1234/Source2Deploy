@@ -1,8 +1,8 @@
-# Source2Deploy Auth Service
+# Auth Service (Source2Deploy)
 
-The Auth Service owns accounts, login, email verification, password reset, OAuth clients, consent and token issuance. It uses Java 21, Spring Boot 3.5.16 and Spring Authorization Server 1.5.8. The Gateway uses the platform's Spring Boot 3.3.5 stack and validates signed access JWTs using Spring Security Resource Server.
+`auth-service` quản lý tài khoản, đăng nhập, xác minh email, đặt lại mật khẩu, OAuth client, xác nhận ủy quyền (consent) và phát hành token. Service sử dụng Java 21, Spring Boot 3.5.16 và Spring Authorization Server 1.5.8. API Gateway chạy trên nền Spring Boot 3.3.5 của hệ thống và xác thực chữ ký access JWT bằng Spring Security Resource Server.
 
-## Local development
+## Phát triển cục bộ
 
 ```sh
 docker compose up --build --wait auth-service
@@ -10,46 +10,46 @@ curl -fsS http://localhost:8089/actuator/health
 curl -fsS http://localhost:8089/.well-known/openid-configuration
 ```
 
-Compose runs an isolated PostgreSQL 16 instance for auth and applies Flyway migrations at startup. Its database and development signing key live in separate named volumes. The auth port binds to loopback. Run `docker compose up --build --wait` for the complete stack. The Gateway exposes the application APIs on port 8080. Backend HTTP ports are internal to Compose and the business services exchange events over Kafka. The public development client is `source2deploy-web` with the callback `http://localhost:5173/callback`. Run an OIDC client at that origin, or set its exact callback in `AUTH_DEV_REDIRECT_URIS`.
+Docker Compose chạy một instance PostgreSQL 16 riêng cho `auth-service` và tự động áp dụng các migration Flyway khi khởi động. Cơ sở dữ liệu và khóa ký (signing key) phát triển nằm trên các named volume tách biệt. Cổng của `auth-service` chỉ bind vào loopback. Chạy `docker compose up --build --wait` để dựng toàn bộ hệ thống. API Gateway mở các API ứng dụng ở cổng 8080; cổng HTTP của các backend service là nội bộ trong mạng Compose và các service nghiệp vụ trao đổi sự kiện qua Kafka. Public client mặc định cho môi trường dev là `source2deploy-web` với callback `http://localhost:5173/callback`. Chạy OIDC client tại origin đó hoặc khai báo chính xác callback trong `AUTH_DEV_REDIRECT_URIS`.
 
-For a host Java run, provide a PostgreSQL instance with an empty `auth_db`, set `AUTH_DB_URL`, `AUTH_DB_USERNAME` and `AUTH_DB_PASSWORD`, and run from the repository root.
+Nếu chạy trực tiếp bằng Java trên máy host, hãy chuẩn bị một instance PostgreSQL có sẵn database trống `auth_db`, thiết lập `AUTH_DB_URL`, `AUTH_DB_USERNAME`, `AUTH_DB_PASSWORD` và chạy từ thư mục gốc repository:
 
 ```sh
 mvn -pl auth-service -am package -DskipTests
 java -jar auth-service/target/auth-service-1.0.0-SNAPSHOT.jar --spring.profiles.active=dev
 ```
 
-## Configuration
+## Cấu hình
 
-| Setting | Purpose and defaults |
+| Biến cấu hình | Mục đích và giá trị mặc định |
 | --- | --- |
-| `SERVER_PORT` | Auth HTTP listen port, default 8089. |
-| `AUTH_PORT` | Compose host port. Match the external URL in `AUTH_ISSUER`. |
-| `AUTH_DB_URL`, `AUTH_DB_USERNAME`, `AUTH_DB_PASSWORD` | PostgreSQL connection. Compose supplies local values. |
-| `AUTH_ISSUER` | Public issuer origin with no trailing slash. Dev defaults to `http://localhost:8089`. |
-| `AUTH_AUDIENCE` | Expected API audience, default `source2deploy-api`. |
-| `AUTH_SIGNING_KEY`, `AUTH_PREVIOUS_KEYS` | Private RSA JWK file and optional public JWKS file. |
-| `AUTH_JWKS_URI`, `AUTH_SERVICE_URL` | Consumer key URL and Gateway user-API upstream. Compose uses internal container DNS. |
-| `AUTH_ACCESS_LIFETIME`, `AUTH_REFRESH_LIFETIME`, `AUTH_CODE_LIFETIME` | Defaults 5 minutes, 8 hours and 2 minutes. |
-| `AUTH_CORS_ORIGINS`, `GATEWAY_CORS_ORIGINS` | Comma-separated frontend origins for the respective audience-facing host. |
-| `AUTH_DEV_CLIENT_ID`, `AUTH_DEV_REDIRECT_URIS`, `AUTH_DEV_POST_LOGOUT_URIS`, `AUTH_DEV_CLIENT_CONSENT` | Development client settings. |
-| `AUTH_RECOVERY_ENABLED`, `AUTH_MAIL_FROM`, `SPRING_MAIL_HOST` | Enable recovery and provide the sender and SMTP server. Use Spring Boot SMTP settings for authentication, port and TLS. |
-| `AUTH_LIMITS_LOGIN_IP`, `AUTH_LIMITS_LOGIN_PAIR`, `AUTH_LIMITS_LOGIN_ACCOUNT`, `AUTH_LIMITS_REGISTRATION`, `AUTH_LIMITS_TOKEN` | Per-minute request budgets, default 60, 8, 25, 10 and 180 respectively. |
+| `SERVER_PORT` | Cổng lắng nghe HTTP của Auth Service, mặc định `8089`. |
+| `AUTH_PORT` | Cổng publish trên host của Compose. Cần khớp với URL công khai trong `AUTH_ISSUER`. |
+| `AUTH_DB_URL`, `AUTH_DB_USERNAME`, `AUTH_DB_PASSWORD` | Thông tin kết nối PostgreSQL. Compose tự cung cấp giá trị local. |
+| `AUTH_ISSUER` | Origin công khai của issuer (không có dấu `/` ở cuối). Dev mặc định là `http://localhost:8089`. |
+| `AUTH_AUDIENCE` | Giá trị `aud` kỳ vọng cho API, mặc định `source2deploy-api`. |
+| `AUTH_SIGNING_KEY`, `AUTH_PREVIOUS_KEYS` | Đường dẫn file private RSA JWK và file public JWKS tùy chọn (phục vụ xoay vòng khóa). |
+| `AUTH_JWKS_URI`, `AUTH_SERVICE_URL` | URL lấy public key và upstream user-API cho Gateway. Compose dùng DNS container nội bộ. |
+| `AUTH_ACCESS_LIFETIME`, `AUTH_REFRESH_LIFETIME`, `AUTH_CODE_LIFETIME` | Thời hạn token/code: mặc định lần lượt 5 phút, 8 giờ và 2 phút. |
+| `AUTH_CORS_ORIGINS`, `GATEWAY_CORS_ORIGINS` | Danh sách frontend origin (ngăn cách bởi dấu phẩy) được phép gọi tới Auth / Gateway. |
+| `AUTH_DEV_CLIENT_ID`, `AUTH_DEV_REDIRECT_URIS`, `AUTH_DEV_POST_LOGOUT_URIS`, `AUTH_DEV_CLIENT_CONSENT` | Cấu hình OAuth client mặc định ở môi trường phát triển. |
+| `AUTH_RECOVERY_ENABLED`, `AUTH_MAIL_FROM`, `SPRING_MAIL_HOST` | Bật tính năng khôi phục tài khoản cùng địa chỉ người gửi và máy chủ SMTP. Dùng cấu hình SMTP chuẩn của Spring Boot cho xác thực, cổng và TLS. |
+| `AUTH_LIMITS_LOGIN_IP`, `AUTH_LIMITS_LOGIN_PAIR`, `AUTH_LIMITS_LOGIN_ACCOUNT`, `AUTH_LIMITS_REGISTRATION`, `AUTH_LIMITS_TOKEN` | Giới hạn số request mỗi phút, mặc định lần lượt là `60`, `8`, `25`, `10` và `180`. |
 
-## Internal Gateway credentials
+## Khóa xác thực nội bộ của Gateway
 
-Compose generates a separate 256-bit key for each backend and the Auth Service account API. Each backend mounts only its own key. The Gateway mounts all keys read-only. The key volumes persist across restarts.
+Compose tự sinh một khóa 256-bit riêng cho từng backend service và cho account API của `auth-service`. Mỗi backend chỉ mount đúng khóa của riêng nó; Gateway mount tất cả các khóa ở chế độ chỉ đọc (read-only). Các volume khóa được giữ bền vững qua các lần khởi động lại.
 
-For a deployment outside Compose, create a 64-character lowercase hexadecimal key per destination in a secret manager. Mount each backend key as `GATEWAY_KEY_FILE`. Mount the same keys read-only in the Gateway under `GATEWAY_KEY_DIRECTORY/<route-id>/key`. The account API uses route ID `auth-user-api`. The build and monitoring WebSocket routes reuse their service keys. Restart the Gateway and affected services together after updating their mounted keys. Use private networking and TLS for these credential-bearing connections in production.
+Khi triển khai ngoài Compose, hãy tạo một khóa hex chữ thường dài 64 ký tự cho mỗi dịch vụ đích trong secret manager. Mount khóa của từng backend qua `GATEWAY_KEY_FILE`, và mount cùng các khóa đó ở chế độ chỉ đọc trên Gateway tại `GATEWAY_KEY_DIRECTORY/<route-id>/key`. Account API dùng route ID `auth-user-api`; các route WebSocket của build và monitoring dùng lại khóa của service tương ứng. Sau khi cập nhật khóa đã mount, cần khởi động lại đồng thời Gateway và các service liên quan. Ở môi trường production, bắt buộc sử dụng mạng riêng và TLS cho các kết nối mang khóa này.
 
-Set `GATEWAY_ORIGIN` on the backends to the exact public Gateway origin, such as `https://api.example.com`. This is the only allowed browser origin on backend APIs. The internal credential controls access for HTTP callers. Configure frontend origins in `GATEWAY_CORS_ORIGINS` for the public APIs and `AUTH_CORS_ORIGINS` for the issuer's public endpoints.
+Thiết lập `GATEWAY_ORIGIN` trên các backend bằng đúng origin công khai của Gateway (ví dụ `https://api.example.com`). Đây là browser origin duy nhất được phép ở backend API; truy cập HTTP trực tiếp bị kiểm soát bởi khóa nội bộ. Cấu hình origin của frontend tại `GATEWAY_CORS_ORIGINS` cho các API công khai và `AUTH_CORS_ORIGINS` cho các endpoint công khai của issuer.
 
-## Tests
+## Kiểm thử
 
 ```sh
 mvn test
 ```
 
-Use a running Docker engine. The auth test configuration uses Docker API 1.44 to support recent Docker engines. For an older daemon, set the API version supported by that daemon using `-Dapi.version`. The Auth Service integration suite starts its own PostgreSQL container and exercises the actual Spring Security and Authorization Server filter chains.
+Cần có Docker Engine đang chạy. Cấu hình kiểm thử của `auth-service` sử dụng Docker API `1.44` để tương thích với các phiên bản Docker Engine mới; với daemon cũ hơn, truyền phiên bản hỗ trợ qua `-Dapi.version`. Bộ kiểm thử tích hợp của Auth Service tự khởi chạy container PostgreSQL riêng và kiểm tra toàn bộ filter chain thật của Spring Security và Spring Authorization Server.
 
-See [architecture](architecture.md), [OAuth flow](oauth-flow.md), [JWT authentication](jwt-authentication.md), [RBAC](rbac.md), [security](security.md) and [API](api.md).
+Xem thêm: [kiến trúc](architecture.md), [luồng OAuth2.1 & OIDC](oauth-flow.md), [xác thực JWT](jwt-authentication.md), [phân quyền RBAC](rbac.md), [vận hành bảo mật](security.md) và [danh mục API](api.md).

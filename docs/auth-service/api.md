@@ -1,36 +1,36 @@
-# Auth Service API
+# API của Auth Service
 
-## Account requests
+## Các endpoint quản lý tài khoản
 
-JSON request bodies require `Content-Type: application/json`.
+Mọi request body JSON đều yêu cầu header `Content-Type: application/json`.
 
-| Method and path | Authorization | Request and success response |
+| Phương thức và đường dẫn | Quyền truy cập | Dữ liệu đầu vào và phản hồi thành công |
 | --- | --- | --- |
-| `POST /api/v1/auth/register` | Public | `username`, `email`, `password` → 201 with account profile. |
-| `GET /api/v1/users/me` | Bearer, `identity:read` | 200 with `id`, `username`, `email`, `emailVerified` and `createdAt`. |
-| `GET /api/v1/users/me/permissions` | Bearer, `identity:read` | 200 with `roles` and `permissions` arrays. |
-| `POST /api/v1/auth/request-verification` | Public, recovery enabled | `email` → 202. |
-| `POST /api/v1/auth/verify-email` | Public, recovery enabled | `token` → 204. |
-| `POST /api/v1/auth/forgot-password` | Public, recovery enabled | `email` → 202. |
-| `POST /api/v1/auth/reset-password` | Public, recovery enabled | `token`, `password` → 204. |
+| `POST /api/v1/auth/register` | Công khai | `username`, `email`, `password` → `201` kèm thông tin tài khoản. |
+| `GET /api/v1/users/me` | Bearer, `identity:read` | `200` gồm `id`, `username`, `email`, `emailVerified` và `createdAt`. |
+| `GET /api/v1/users/me/permissions` | Bearer, `identity:read` | `200` gồm mảng `roles` và `permissions`. |
+| `POST /api/v1/auth/request-verification` | Công khai (khi bật recovery) | `email` → `202`. |
+| `POST /api/v1/auth/verify-email` | Công khai (khi bật recovery) | `token` → `204`. |
+| `POST /api/v1/auth/forgot-password` | Công khai (khi bật recovery) | `email` → `202`. |
+| `POST /api/v1/auth/reset-password` | Công khai (khi bật recovery) | `token`, `password` → `204`. |
 
-Malformed account requests return 400. Duplicate registration returns a generic 409. Throttled requests return 429 with a `Retry-After` header. Use the Auth Service origin for registration, browser navigation and protocol endpoints. Send current-user requests to the Gateway.
+Request sai định dạng trả về `400`. Đăng ký trùng tài khoản trả về `409` dạng tổng quát (không tiết lộ thông tin). Request vượt ngưỡng giới hạn tần suất trả về `429` kèm header `Retry-After`. Hãy gọi trực tiếp tới origin của Auth Service cho đăng ký, điều hướng trình duyệt và các endpoint giao thức OAuth/OIDC; gửi các request lấy thông tin người dùng hiện tại (`/api/v1/users/me*`) qua API Gateway.
 
-## Spring protocol endpoints
+## Các endpoint giao thức Spring Authorization Server
 
-The token, revocation and introspection endpoints accept form-encoded POST bodies. Send confidential credentials using either the form body or HTTP Basic over TLS. Keep endpoint URLs free of query parameters.
+Các endpoint `token`, `revoke` và `introspect` nhận POST body dạng `application/x-www-form-urlencoded`. Với confidential client, gửi thông tin xác thực qua form body hoặc HTTP Basic trên kết nối TLS. Không truyền tham số nhạy cảm trên query string của URL.
 
-| Method and path | Purpose |
+| Phương thức và đường dẫn | Mục đích |
 | --- | --- |
-| `GET /login`, `POST /login` | Browser form and CSRF-protected submission. |
-| `POST /logout` | Local browser session logout with CSRF token. |
-| `GET /oauth2/authorize` | Start Authorization Code with PKCE. Consent uses the same endpoint. |
-| `POST /oauth2/token` | Form-encoded code exchange or confidential refresh. |
-| `POST /oauth2/revoke` | Revoke a token using confidential client credentials. |
-| `POST /oauth2/introspect` | A confidential client can inspect its own access and refresh tokens. Tokens outside that boundary return `{"active":false}`. |
-| `GET /.well-known/openid-configuration` | OpenID Provider discovery. |
-| `GET /.well-known/oauth-authorization-server` | OAuth server metadata. |
-| `GET /oauth2/jwks` | Public signing keys. |
-| `GET /userinfo`, `POST /userinfo` | OIDC claims scoped to the access token. |
-| `GET /connect/logout`, `POST /connect/logout` | OIDC RP-Initiated Logout. |
-| `GET /actuator/health` | Service health. |
+| `GET /login`, `POST /login` | Biểu mẫu đăng nhập trình duyệt và gửi form có bảo vệ CSRF. |
+| `POST /logout` | Đăng xuất phiên trình duyệt cục bộ (yêu cầu CSRF token). |
+| `GET /oauth2/authorize` | Bắt đầu luồng Authorization Code với PKCE (màn hình consent dùng cùng endpoint). |
+| `POST /oauth2/token` | Đổi authorization code lấy token hoặc làm mới token cho confidential client (form-encoded). |
+| `POST /oauth2/revoke` | Thu hồi token bằng thông tin xác thực của confidential client. |
+| `POST /oauth2/introspect` | Cho phép confidential client kiểm tra trạng thái access/refresh token thuộc phạm vi của chính mình; token ngoài phạm vi trả về `{"active":false}`. |
+| `GET /.well-known/openid-configuration` | Tài liệu discovery của OpenID Provider. |
+| `GET /.well-known/oauth-authorization-server` | Metadata của OAuth Authorization Server. |
+| `GET /oauth2/jwks` | Tập public signing key dùng để xác minh chữ ký JWT. |
+| `GET /userinfo`, `POST /userinfo` | Trả về các OIDC claim tương ứng với phạm vi của access token. |
+| `GET /connect/logout`, `POST /connect/logout` | Đăng xuất theo chuẩn OIDC RP-Initiated Logout. |
+| `GET /actuator/health` | Kiểm tra tình trạng hoạt động của service. |

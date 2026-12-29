@@ -1,346 +1,332 @@
 # Source2Deploy
 
-**Automated Source Code Analysis, Containerization & Cloud Deployment Platform**
+**Nền tảng Phân tích Mã nguồn, Đóng gói Container & Triển khai Đám mây Tự động**
 
-Source2Deploy is a cloud deployment automation platform that allows developers to deploy applications directly from their GitHub repositories without manually configuring Docker, container registries, or cloud infrastructure.
+Source2Deploy là nền tảng tự động hóa triển khai ứng dụng, cho phép lập trình viên triển khai trực tiếp từ kho mã nguồn GitHub mà không cần cấu hình thủ công Docker, container registry hay hạ tầng đám mây.
 
-The platform analyzes source code, generates Docker build configurations, builds container images, provisions cloud infrastructure using Terraform, and deploys applications to AWS ECS Fargate.
+Nền tảng thực hiện phân tích mã nguồn, sinh hoặc xác minh cấu hình Docker build, build container image, cấp phát hạ tầng (Docker sandbox / Terraform) và triển khai ứng dụng (sandbox rollout / AWS ECS Fargate).
 
-The goal is to simplify the entire deployment lifecycle into a single workflow.
+Mục tiêu của hệ thống là đơn giản hóa toàn bộ vòng đời triển khai thành một quy trình thống nhất.
 
 ---
 
-## 1. Project Overview
+## 1. Tổng quan dự án
 
-Traditionally, deploying an application requires developers to perform multiple manual tasks:
+Theo cách truyền thống, để triển khai một ứng dụng, lập trình viên phải thực hiện nhiều thao tác thủ công:
 
-- Analyze the application structure and dependencies.
-- Write and maintain Dockerfiles.
-- Build and manage Docker images.
-- Configure container registries.
-- Provision cloud infrastructure.
-- Configure load balancers and auto-scaling.
-- Deploy applications and monitor their health.
+- Phân tích cấu trúc ứng dụng và các thành phần phụ thuộc.
+- Viết và duy trì các file Dockerfile.
+- Build và quản lý Docker image.
+- Cấu hình container registry.
+- Cấp phát hạ tầng đám mây.
+- Cấu hình cân bằng tải (load balancer) và tự động mở rộng (auto-scaling).
+- Triển khai ứng dụng và giám sát sức khỏe hệ thống.
 
-Source2Deploy aims to automate these processes.
-
-Developers simply connect a GitHub repository, configure deployment options, and trigger deployment.
+Source2Deploy hướng tới việc tự động hóa các bước này. Lập trình viên chỉ cần kết nối kho GitHub, cấu hình tùy chọn triển khai và kích hoạt phát hành.
 
 ```text
 GitHub Repository
        |
        v
-Source Code Analysis
+Phân tích mã nguồn (Analyzer)
        |
        v
-Dockerfile Generation
+Sinh / Xác minh Dockerfile
        |
        v
-Docker Image Build
+Build Docker Image
        |
        v
-Push Image to AWS ECR
+Đẩy Image lên Registry (Zot / Harbor / AWS ECR)
        |
        v
-Infrastructure Provisioning
+Cấp phát hạ tầng (Docker Sandbox / Terraform)
        |
        v
-AWS ECS Fargate Deployment
+Triển khai & Rollout (Sandbox / AWS ECS Fargate)
        |
        v
-Application Running
+Ứng dụng vận hành & Giám sát
 ```
 
-## 2. Main Features
+## 2. Tính năng chính
 
-### Source Code Analysis
-- Connect to GitHub repositories.
-- Detect programming languages and frameworks.
-- Identify runtime versions and build tools.
-- Detect application ports and entry points.
-- Generate Docker build configurations.
+### Phân tích mã nguồn
+- Kết nối kho mã nguồn GitHub.
+- Nhận diện ngôn ngữ lập trình và framework (Java, Node.js, Python, .NET, Go, Dockerfile).
+- Xác định phiên bản runtime và công cụ build.
+- Phát hiện cổng ứng dụng, entry point, phân loại ứng dụng/worker/thư viện trong monorepo.
+- Tạo kế hoạch build (`BuildPlan`) và đề xuất manifest.
 
-### Automated Containerization
-- Automatically generate Dockerfiles.
-- Build Docker images.
-- Capture and manage build logs.
-- Tag images based on deployment versions.
+### Đóng gói container tự động
+- Tự động sinh hoặc xác minh Dockerfile sẵn có.
+- Build Docker image độc lập bằng worker (`simulated`, `local`, `isolated` rootless BuildKit, `harbor`, `ecr`).
+- Quét lỗ hổng Trivy, tạo SBOM và ký chứng thực Ed25519 ở chế độ `isolated`.
+- Ghi nhận lịch sử build và gắn tag/digest theo phiên bản phát hành.
 
-### Container Registry Management
-- Integrate with AWS Elastic Container Registry (ECR).
-- Create and manage image repositories.
-- Push Docker images to ECR.
-- Track image versions and digests.
+### Quản lý Container Registry
+- Hỗ trợ registry cục bộ (Zot), Harbor (robot account + Bearer token + kiểm tra immutability) và AWS ECR.
+- Tách repository theo project và service.
+- Xác minh và lưu digest bất biến (`@sha256:...`).
 
-### Infrastructure as Code
-- Provision AWS infrastructure using Terraform.
-- Create and manage ECS clusters and services.
-- Configure Application Load Balancers (ALB).
-- Configure Auto Scaling.
-- Manage Terraform state and infrastructure lifecycle.
+### Hạ tầng dưới dạng mã (Infrastructure as Code) & Sandbox
+- Cấp phát hạ tầng Docker sandbox cô lập (mạng riêng, DNS nội bộ, HAProxy, Vault KV v2, migration PostgreSQL, chính sách giữ image).
+- Hướng tới cấp phát hạ tầng AWS bằng Terraform (ECS, ALB, Auto Scaling, S3 state).
 
-### Automated Deployment
-- Deploy applications to AWS ECS Fargate.
-- Configure task definitions and ECS services.
-- Monitor deployment progress.
-- Perform application health checks.
-- Support deployment rollback.
+### Triển khai tự động
+- Điều phối rollout nhiều service theo thứ tự `readyAfter` và kiểm tra readiness.
+- Hỗ trợ nâng cấp phiên bản, chuyển lưu lượng, rollback có xác minh, hủy rollout và phát hành một phần (`PARTIAL`).
+- Hỗ trợ luồng ứng dụng đơn hướng tới AWS ECS Fargate.
 
-### Monitoring
-- Track deployment status.
-- Collect build and deployment logs.
-- Monitor ECS task health.
-- Display deployment information through a dashboard.
+### Giám sát
+- Theo dõi trạng thái triển khai và tiến độ từng service trong nhóm phát hành.
+- Thu thập log, số liệu runtime (CPU, RAM, restart, độ trễ, tỷ lệ lỗi) và phát cảnh báo qua Kafka.
 
-## 3. System Architecture
+## 3. Kiến trúc hệ thống
 
-Source2Deploy follows a microservices architecture using Spring Boot.
+Source2Deploy được xây dựng theo kiến trúc microservices với **Java 21** và **Spring Boot**.
 
-Each service is responsible for a specific part of the deployment lifecycle. Services communicate asynchronously through Apache Kafka to coordinate deployment tasks.
+Mỗi microservice đảm nhiệm một công đoạn độc lập trong vòng đời triển khai và giao tiếp bất đồng bộ qua **Apache Kafka**.
 
-### Architecture Overview
+### Sơ đồ tổng quan
 
 ```text
-                  Developer
-                      |
-                      v
-                React Frontend
-                      |
-                      v
-                 API Gateway
-                      |
-          +-----------+-----------+
-          |                       |
-          v                       v
-    Project Service       Deployment Service
-                                  |
-                                  v
-                            Apache Kafka
-                                  |
-          +-------------+---------------+-------------+
-          |             |               |             |
-       Analyzer       Build      Infrastructure     Deploy
-          |             |               |             |
-      Source code    Image build     Terraform      AWS ECS
-       analysis      and publish     provisioning   Fargate
-                                                        |
-                                                        v
-                                                  Application
+                  Lập trình viên
+                        |
+                        v
+                 React Frontend
+                        |
+                        v
+                   API Gateway
+                        |
+          +-------------+-------------+
+          |                           |
+          v                           v
+    Project Service          Deployment Service
+                                      |
+                                      v
+                                Apache Kafka
+                                      |
+          +-------------+-------------+-------------+
+          |             |             |             |
+       Analyzer       Build    Infrastructure     Deploy
+          |             |             |             |
+      Phân tích    Build & đẩy   Cấp phát       Triển khai &
+      mã nguồn     image         hạ tầng        rollout
+                                                    |
+                                                    v
+                                                 Ứng dụng
 ```
 
-### Microservices Responsibilities
+### Trách nhiệm của từng Microservice
 
-| Service | Port | Responsibility |
+| Service | Cổng | Trách nhiệm |
 |---|---|---|
-| API Gateway | `8080` | Request routing, CORS, OAuth2.1 JWT validation & Gateway hop headers |
-| Project Service | `8081` | Project and GitHub repository management |
-| Deployment Service | `8082` | Single-app & multi-service (`release-groups`) orchestration, scheduler, incremental build reuse, inbox/outbox & runtime reports |
-| Analyzer Service | `8083` | Signal-based source code analysis, monorepo component classification, build context/dependency resolution & `BuildPlan` generation |
-| Build Service | `8084` | Container builds (`simulated`, `local`, `isolated` rootless BuildKit, `ecr`), Trivy/SBOM/Ed25519 signing, registry publishing & metadata |
-| Infrastructure Service | `8086` | Docker sandbox provisioning (network, DNS, HAProxy, Vault KV v2 secrets, PostgreSQL migrations, image policy holds) & simulated AWS single-app path |
-| Deploy Service | `8087` | Sandbox rollout orchestration (readiness gates, upgrades, verified rollback, cancel/retry controls) & simulated ECS single-app path |
-| Monitoring Service | `8088` | Deployment & release-group progress logs, runtime metrics/alerts aggregation |
-| Auth Service | `8089` | OAuth2.1 / OIDC Authorization Server, users, roles & permissions |
-| Source Service | `8090` | Git clone/snapshot archival to MinIO/S3, GitHub webhooks & outbox |
+| API Gateway | `8080` | Định tuyến request, CORS, xác thực OAuth2.1 JWT và thêm Gateway hop header |
+| Project Service | `8081` | Quản lý dự án, danh mục nhiều repository và phân quyền theo từng repo |
+| Deployment Service | `8082` | Điều phối luồng ứng dụng đơn & nhiều service (`release-groups`), lập lịch build, tái sử dụng build theo thay đổi, inbox/outbox và báo cáo runtime |
+| Analyzer Service | `8083` | Phân tích mã nguồn dựa trên tín hiệu, phân loại thành phần monorepo, giải quyết build context/phụ thuộc và tạo `BuildPlan` |
+| Build Service | `8084` | Build container (`simulated`, `local`, `isolated` rootless BuildKit, `harbor`, `ecr`), ký chứng thực Trivy/SBOM/Ed25519 và xuất bản registry |
+| Infrastructure Service | `8086` | Cấp phát Docker sandbox (mạng, DNS, HAProxy, Vault KV v2, migration PostgreSQL, giữ image) và luồng mô phỏng AWS cho ứng dụng đơn |
+| Deploy Service | `8087` | Điều phối rollout sandbox (readiness gate, nâng cấp, rollback có xác minh, hủy/thử lại) và luồng mô phỏng ECS cho ứng dụng đơn |
+| Monitoring Service | `8088` | Thu thập log tiến độ deployment/release-group, tổng hợp chỉ số runtime và cảnh báo |
+| Auth Service | `8089` | Authorization Server chuẩn OAuth2.1 / OIDC, quản lý tài khoản, vai trò và quyền hạn |
+| Source Service | `8090` | Clone Git, đóng gói snapshot lên MinIO/S3, xử lý GitHub webhook và outbox |
 
-## 4. Deployment Workflow
+## 4. Luồng triển khai
 
-Source2Deploy supports two workflows:
+Source2Deploy hỗ trợ hai luồng làm việc:
 
-- **Single-application flow (`/api/v1/deployments`)**: See the [service flow diagrams and Kafka event reference (Vietnamese)](docs/deployment-flow.md) for the current implementation and simulated AWS steps.
-- **Multi-service release-group flow (`/api/v1/release-groups`)**: Analyzes a single snapshot into a proposed manifest, lets the user approve a subset of services, builds images in parallel (with optional incremental reuse), provisions isolated Docker sandbox infrastructure/databases/secrets, and orchestrates rollout, upgrades, rollback, and runtime monitoring. See the [microservices support overview](docs/microservices-support/README.md) and [step-by-step implementation plan](docs/microservices-support/implementation-plan.md).
+- **Luồng ứng dụng đơn (`/api/v1/deployments`)**: Xem [sơ đồ luồng xử lý và danh mục sự kiện Kafka](docs/deployment-flow.md) để nắm chi tiết cách hoạt động hiện tại và các bước mô phỏng AWS.
+- **Luồng nhóm nhiều service (`/api/v1/release-groups`)**: Phân tích một hoặc nhiều snapshot (monorepo/polyrepo) thành manifest đề xuất, cho phép người dùng chọn tập service và duyệt, build song song (có thể tái sử dụng image khi không đổi), cấp phát hạ tầng/database/secret trên Docker sandbox và điều phối rollout, nâng cấp, rollback, giám sát runtime. Xem [tổng quan hỗ trợ microservices](docs/microservices-support/README.md) và [kế hoạch triển khai từng bước](docs/microservices-support/implementation-plan.md).
 
-A typical deployment follows these stages:
+Một quy trình triển khai điển hình gồm các bước sau:
 
-**Step 1 – Project Registration**
+**Bước 1 – Đăng ký dự án**
 
-The developer connects a GitHub repository and selects a branch.
+Lập trình viên kết nối kho GitHub và chọn nhánh cần triển khai.
 
-**Step 2 – Source Code Analysis**
+**Bước 2 – Phân tích mã nguồn**
 
-Analyzer Service examines the repository and identifies the programming language, framework, runtime version, build tool and application port.
+`analyzer-service` kiểm tra snapshot mã nguồn để nhận diện ngôn ngữ lập trình, framework, phiên bản runtime, công cụ build, cổng ứng dụng và phụ thuộc.
 
-**Step 3 – Dockerfile Generation**
+**Bước 3 – Sinh hoặc xác minh Dockerfile**
 
-Based on the analysis results, the system generates or validates an appropriate Dockerfile.
+Dựa trên kết quả phân tích, hệ thống xác minh Dockerfile sẵn có hoặc tạo công thức build phù hợp.
 
-**Step 4 – Docker Image Build**
+**Bước 4 – Build Docker Image**
 
-Build Service builds the application into a Docker image using an isolated build worker.
+`build-service` build ứng dụng thành container image trên build worker cô lập.
 
-**Step 5 – Image Registry**
+**Bước 5 – Xuất bản lên Image Registry**
 
-Build Service verifies the registry manifest digest before reporting a real build as successful. The default profile simulates publishing. See the [build modes, API and integration tests](docs/build-service/README.md) for local BuildKit and Amazon ECR configuration.
+`build-service` xác minh digest trên registry trước khi báo build thật thành công. Cấu hình mặc định chạy ở chế độ `simulated`. Xem [các chế độ build, API và kiểm thử tích hợp](docs/build-service/README.md) để cấu hình BuildKit cục bộ, Harbor hoặc Amazon ECR.
 
-**Step 6 – Infrastructure Provisioning**
+**Bước 6 – Cấp phát hạ tầng**
 
-Infrastructure Service executes Terraform to provision the required AWS resources.
+`infrastructure-service` chuẩn bị tài nguyên chạy ứng dụng (Docker sandbox hoặc Terraform cho AWS).
 
-**Step 7 – Application Deployment**
+**Bước 7 – Triển khai ứng dụng**
 
-Deploy Service creates or updates ECS Task Definitions and ECS Services.
+`deploy-service` thực hiện rollout container theo thứ tự phụ thuộc hoặc cập nhật ECS Task Definition / Service.
 
-**Step 8 – Health Check**
+**Bước 8 – Kiểm tra sức khỏe (Health Check)**
 
-The system checks application health and deployment stability before marking the deployment as successful.
+Hệ thống kiểm tra trạng thái sẵn sàng và độ ổn định của ứng dụng trước khi xác nhận phát hành thành công.
 
-## 5. Technology Stack
+## 5. Công nghệ sử dụng
 
-| Category | Technology |
+| Nhóm | Công nghệ |
 |---|---|
-| Backend | Java, Spring Boot |
-| Frontend | React, TypeScript |
+| Backend | Java 21, Spring Boot |
+| Frontend (dự kiến) | React, TypeScript |
 | API Gateway | Spring Cloud Gateway |
-| Communication | Apache Kafka |
-| Database | PostgreSQL |
-| Cache | Redis |
-| Source Control | GitHub API |
-| Containerization | Docker |
-| Container Registry | AWS ECR |
-| Container Orchestration | AWS ECS Fargate |
-| Infrastructure as Code | Terraform |
-| Cloud Platform | Amazon Web Services |
-| Monitoring | AWS CloudWatch |
+| Giao tiếp bất đồng bộ | Apache Kafka |
+| Cơ sở dữ liệu | PostgreSQL |
+| Bộ nhớ đệm | Redis |
+| Quản lý mã nguồn | GitHub API / Git |
+| Đóng gói container | Docker / BuildKit |
+| Container Registry | Zot, Harbor, AWS ECR |
+| Điều phối container | Docker Sandbox, AWS ECS Fargate (mục tiêu) |
+| Hạ tầng dạng mã | Terraform (mục tiêu) |
+| Nền tảng đám mây | Amazon Web Services (mục tiêu) |
+| Quản lý bí mật & Giám sát | HashiCorp Vault, Actuator, AWS CloudWatch (mục tiêu) |
 
-## 6. Infrastructure Architecture
+## 6. Kiến trúc hạ tầng mục tiêu trên AWS
 
-Source2Deploy uses AWS services to host and operate deployed applications.
+Source2Deploy hướng tới sử dụng các dịch vụ AWS để vận hành ứng dụng người dùng ở môi trường production:
 
-The target deployment architecture includes:
+- **Amazon ECR:** Lưu trữ Docker image.
+- **Amazon ECS:** Quản lý các ứng dụng chạy bằng container.
+- **AWS Fargate:** Chạy container không cần quản trị máy chủ EC2.
+- **Application Load Balancer (ALB):** Phân phối lưu lượng truy cập.
+- **Auto Scaling:** Tự động điều chỉnh số lượng task đang chạy.
+- **Amazon S3:** Lưu trữ Terraform state và artifact triển khai.
+- **AWS CloudWatch:** Thu thập log và chỉ số giám sát.
+- **Terraform:** Tự động hóa cấp phát hạ tầng.
 
-- **Amazon ECR:** Stores Docker images.
-- **Amazon ECS:** Manages containerized applications.
-- **AWS Fargate:** Runs containers without managing EC2 instances.
-- **Application Load Balancer:** Distributes incoming traffic.
-- **Auto Scaling:** Automatically adjusts the number of running tasks.
-- **Amazon S3:** Stores Terraform state and deployment artifacts.
-- **AWS CloudWatch:** Collects logs and metrics.
-- **Terraform:** Automates infrastructure provisioning.
-
-## 7. Project Structure
+## 7. Cấu trúc dự án
 
 ```text
 Source2Deploy/
 │
-├── pom.xml                               # Root Maven parent & dependency management
-├── docker-compose.yml                    # Local stack (Postgres, Kafka, Redis, MinIO, Services)
-├── .env.example                          # Environment variables template
+├── pom.xml                               # Maven parent gốc & quản lý phiên bản phụ thuộc
+├── docker-compose.yml                    # Stack local (Postgres, Kafka, Redis, MinIO, các service)
+├── .env.example                          # Mẫu biến môi trường
 │
 ├── gateway-service/                      # Spring Cloud Gateway (8080)
 ├── auth-service/                         # OAuth2.1 / OIDC Auth Server (8089)
-├── project-service/                      # Project Management (8081)
-├── deployment-service/                   # Deployment Orchestration (8082)
-├── analyzer-service/                     # Source Code Analysis (8083)
-├── build-service/                        # Container Build & Registry (8084)
-├── infrastructure-service/               # Infrastructure Provisioning (8086)
-├── deploy-service/                       # Release & Deployment (8087)
-├── monitoring-service/                   # Logs & Observability (8088)
-├── source-service/                       # Git Fetch, Snapshots & Webhooks (8090)
+├── project-service/                      # Quản lý dự án & kho mã nguồn (8081)
+├── deployment-service/                   # Điều phối triển khai & release-groups (8082)
+├── analyzer-service/                     # Phân tích mã nguồn (8083)
+├── build-service/                        # Build container & xuất bản registry (8084)
+├── infrastructure-service/               # Cấp phát hạ tầng (8086)
+├── deploy-service/                       # Rollout & triển khai (8087)
+├── monitoring-service/                   # Log & giám sát (8088)
+├── source-service/                       # Lấy mã nguồn Git, snapshot & webhook (8090)
 │
 ├── shared/
 │   ├── event-contracts/                  # DomainEvent envelope, KafkaTopics & BuildPlanDto
-│   ├── resource-security/                # JWT validation, GatewayHop & ApiPermissions
+│   ├── resource-security/                # Xác thực JWT, GatewayHop & ApiPermissions
 │   └── service-base/                     # ApiResponse, MessageCode, i18n (vi/en), BaseJpaEntity, @CurrentUser
 │
 ├── infrastructure/
 │   └── docker/
-│       └── init-db.sql                   # Initializes the 8 business databases in PostgreSQL
+│       └── init-db.sql                   # Khởi tạo 8 database nghiệp vụ trong PostgreSQL
 │
 ├── docs/
-│   ├── architecture.md
-│   ├── deployment-flow.md
-│   ├── i18n-and-response-standard.md
-│   ├── auth-service/
-│   ├── source-service/
-│   ├── deployment-service/
-│   ├── analyzer-service/
-│   ├── build-service/
-│   ├── features/                         # Planned standalone product feature notes
-│   ├── tech-debt/                        # Tracked platform technical debt notes
-│   └── microservices-support/            # Steps 0–10.5 multi-service design, runbooks & verification results
+│   ├── architecture.md                   # Kiến trúc hệ thống & quy tắc DDD
+│   ├── deployment-flow.md                # Luồng triển khai & danh mục sự kiện Kafka
+│   ├── i18n-and-response-standard.md     # Chuẩn đa ngôn ngữ (vi/en) & mã phản hồi
+│   ├── auth-service/                     # Tài liệu Auth Service (OAuth2.1, JWT, RBAC, bảo mật)
+│   ├── source-service/                   # Kế hoạch triển khai source-service
+│   ├── deployment-service/               # Kế hoạch máy trạng thái deployment-service
+│   ├── analyzer-service/                 # Kế hoạch bộ phân tích analyzer-service
+│   ├── build-service/                    # Chế độ build & kiểm thử build-service
+│   ├── features/                         # Ghi chú các tính năng mới dự kiến
+│   ├── tech-debt/                        # Danh mục nợ kỹ thuật của nền tảng
+│   └── microservices-support/            # Thiết kế, hướng dẫn & kết quả kiểm chứng Bước 0–10.5
 │
 └── README.md
 ```
 
-## 8. Getting Started & Local Development
+## 8. Cài đặt & Phát triển cục bộ
 
-### Prerequisites
+### Yêu cầu môi trường
 - **Java 21 (JDK 21 LTS)**
 - **Apache Maven 3.9+**
 - **Docker & Docker Compose**
 
-### Build the Monorepo
-Compile the reactor and run unit and PostgreSQL integration tests.
+### Build toàn bộ Monorepo
+Biên dịch reactor và chạy kiểm thử đơn vị cùng kiểm thử tích hợp PostgreSQL:
 ```bash
 mvn clean test
 ```
 
-### Run Infrastructure & Microservices Locally
-1. Copy the environment template:
+### Chạy hạ tầng và các Microservice ở môi trường local
+1. Sao chép file mẫu biến môi trường:
    ```bash
    cp .env.example .env
    ```
-2. Start the core infrastructure (PostgreSQL multi-databases, Auth PostgreSQL, Kafka broker, Redis, MinIO) and all backend microservices:
+2. Khởi chạy hạ tầng lõi (PostgreSQL đa database, Auth PostgreSQL, Kafka broker, Redis, MinIO) và toàn bộ backend microservices:
    ```bash
    docker compose up -d
    ```
-3. Verify that the services and health checks are up:
+3. Kiểm tra trạng thái hoạt động của các service:
    - **API Gateway**: `http://localhost:8080/actuator/health`
    - **Auth Service**: `http://localhost:8089/actuator/health`
    - **Source Service**: `http://localhost:8090/actuator/health`
-   - **MinIO Console**: `http://localhost:9001` (S3 API at `http://localhost:9000`, default bucket `source2deploy-artifacts`)
-   - **Backend APIs** are routed through the Gateway. Service-to-service events use Kafka.
+   - **MinIO Console**: `http://localhost:9001` (S3 API tại `http://localhost:9000`, bucket mặc định `source2deploy-artifacts`)
+   - Mọi **API nghiệp vụ** đi qua API Gateway; giao tiếp sự kiện giữa các service đi qua Kafka.
 
-For in-depth details, see:
-- [Architecture Documentation](docs/architecture.md)
-- [Deployment Flow & Kafka Reference (Vietnamese)](docs/deployment-flow.md)
-- [Multi-Service Release Groups & Sandbox Rollout (Vietnamese)](docs/microservices-support/README.md)
-- [Planned Feature: Self-Hosted Deploy Bundle Export (Vietnamese)](docs/features/deploy-bundle-export.md)
-- [Technical Debt Backlog (Vietnamese)](docs/tech-debt/README.md)
-- [Build Service Modes & Integration Tests (Vietnamese)](docs/build-service/README.md)
-- [i18n (`vi`/`en`) & Response Code Standard](docs/i18n-and-response-standard.md)
-- [Shared Service Base](shared/service-base/README.md)
-- [Auth Service Documentation](docs/auth-service/README.md)
+### Tài liệu chuyên sâu
+- [Tài liệu kiến trúc hệ thống](docs/architecture.md)
+- [Luồng triển khai & tham chiếu sự kiện Kafka](docs/deployment-flow.md)
+- [Nhóm phát hành nhiều service & Sandbox Rollout](docs/microservices-support/README.md)
+- [Tính năng đề xuất: Xuất gói dự án tự chạy server](docs/features/deploy-bundle-export.md)
+- [Danh mục nợ kỹ thuật nền tảng](docs/tech-debt/README.md)
+- [Các chế độ Build Service & kiểm thử tích hợp](docs/build-service/README.md)
+- [Chuẩn đa ngôn ngữ (`vi`/`en`) & mã phản hồi API](docs/i18n-and-response-standard.md)
+- [Thư viện dùng chung `shared/service-base`](shared/service-base/README.md)
+- [Tài liệu Auth Service](docs/auth-service/README.md)
 
 ---
 
-## 9. Development Roadmap
+## 9. Lộ trình phát triển (MVP)
 
-The project is planned as a 16-week part-time MVP.
+Dự án được hoạch định theo lộ trình MVP bán thời gian 16 tuần:
 
-| Phase | Description |
+| Giai đoạn | Mô tả |
 |---|---|
-| Phase 1 | Project foundation and GitHub integration |
-| Phase 2 | Source code analyzer |
-| Phase 3 | Docker image building and AWS ECR integration |
-| Phase 4 | AWS ECS Fargate deployment |
-| Phase 5 | Terraform infrastructure provisioning |
-| Phase 6 | Application Load Balancer and Auto Scaling |
-| Phase 7 | Monitoring, testing and documentation |
+| Giai đoạn 1 | Nền tảng dự án và tích hợp GitHub |
+| Giai đoạn 2 | Bộ phân tích mã nguồn (`analyzer-service`) |
+| Giai đoạn 3 | Build Docker image và tích hợp container registry (Zot / Harbor / AWS ECR) |
+| Giai đoạn 4 | Triển khai ứng dụng (Docker sandbox / AWS ECS Fargate) |
+| Giai đoạn 5 | Cấp phát hạ tầng với Terraform |
+| Giai đoạn 6 | Cân bằng tải (ALB) và tự động mở rộng (Auto Scaling) |
+| Giai đoạn 7 | Giám sát, kiểm thử và hoàn thiện tài liệu |
 
-## 10. Future Improvements
+## 10. Hướng mở rộng trong tương lai
 
-Potential future capabilities include:
+Các khả năng dự kiến phát triển tiếp theo:
 
-- **Self-hosted Deploy Bundle Export** ([feature note](docs/features/deploy-bundle-export.md)): Export a downloadable `.zip`/`.tar.gz` bundle containing `docker-compose.yml`, `.env.example`, and `start`/`stop` scripts (`.sh` & `.ps1`) so users can run their project server locally or on any VPS with one command.
-- Kubernetes deployment.
-- Google Cloud Run integration.
-- Multi-cloud deployment support.
-- Custom domain and HTTPS configuration.
-- Deployment rollback and version management.
-- Advanced monitoring and resource cost estimation.
-- GitHub Actions and webhook integration.
+- **Xuất gói triển khai tự chạy (Deploy Bundle Export)** ([tài liệu tính năng](docs/features/deploy-bundle-export.md)): Cho phép tải về gói `.zip`/`.tar.gz` gồm `docker-compose.yml`, `.env.example` và script `start`/`stop` (`.sh` & `.ps1`) để người dùng tự chạy server trên máy cá nhân hoặc VPS bằng một lệnh.
+- Triển khai trên Kubernetes.
+- Tích hợp Google Cloud Run và hỗ trợ đa đám mây (multi-cloud).
+- Cấu hình tên miền riêng và HTTPS/TLS tự động.
+- Giám sát nâng cao và ước tính chi phí tài nguyên.
+- Tích hợp sâu GitHub Actions và webhook tự kích hoạt phát hành.
 
-## 11. Project Goals
+## 11. Mục tiêu sản phẩm
 
-Source2Deploy aims to provide a unified deployment experience where developers can move from source code to a running cloud application with minimal manual infrastructure configuration.
+Source2Deploy hướng tới trải nghiệm triển khai thống nhất, giúp lập trình viên đưa ứng dụng từ mã nguồn lên môi trường vận hành với ít cấu hình hạ tầng thủ công nhất.
 
-**One Repository. One Configuration. One Click to Deploy.**
+**Một kho mã nguồn. Một cấu hình. Một cú nhấp để triển khai.**
 
 ---
 
-*Note: Source2Deploy is currently under development. The architecture and features described above represent the intended system design and development roadmap, not a claim that every feature has already been implemented.*
+*Lưu ý: Source2Deploy hiện vẫn đang trong quá trình phát triển. Kiến trúc và danh sách tính năng nêu trên phản ánh định hướng thiết kế tổng thể của hệ thống, không đồng nghĩa mọi thành phần cloud (như Terraform/AWS ECS production) đều đã hoàn thiện đầy đủ.*
 
-## Authentication
+## Xác thực & Phân quyền
 
-Source2Deploy uses OpenID Connect Authorization Code with PKCE for login and bearer JWTs for protected service APIs. See the [Auth Service documentation](docs/auth-service/README.md) for local setup, client provisioning and API access.
+Source2Deploy sử dụng chuẩn **OpenID Connect Authorization Code với PKCE** để đăng nhập và **Bearer JWT** cho các API được bảo vệ. Xem [tài liệu Auth Service](docs/auth-service/README.md) để biết cách thiết lập cục bộ, đăng ký OAuth client và truy cập API.
