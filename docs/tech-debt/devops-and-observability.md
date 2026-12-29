@@ -42,7 +42,16 @@
 
 ---
 
-## 4. Tiêu chí nghiệm thu khi khắc phục
+## 4. Đồng bộ trạng thái các tài liệu kế hoạch cũ theo từng service
+
+- **Thực trạng**:
+  - [docs/source-service/implementation-plan.md](../source-service/implementation-plan.md) và [docs/deployment-service/implementation-plan.md](../deployment-service/implementation-plan.md) vẫn còn nhiều checkbox `- [ ]` cũ chưa được cập nhật dù phần lớn hạng mục đã hoàn thiện trong mã nguồn.
+- **Hướng xử lý**:
+  - Rà soát, đánh dấu hoàn thành các mục đã kiểm chứng trong 2 file kế hoạch cũ và chuyển các hạng mục thực sự chưa làm sang [docs/tech-debt/](README.md) để chỉ có một nguồn theo dõi duy nhất.
+
+---
+
+## 5. Tiêu chí nghiệm thu khi khắc phục
 
 - Mọi PR tự động chạy CI `mvn verify` và chặn merge nếu có test lỗi hoặc vulnerability nghiêm trọng.
 - Một request từ Gateway sinh ra đúng một `traceId` xuất hiện xuyên suốt trong log của `deployment-service`, `source-service`, `analyzer-service`, `build-service`, `infrastructure-service` và `deploy-service`.

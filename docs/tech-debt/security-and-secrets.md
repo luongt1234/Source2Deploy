@@ -1,7 +1,7 @@
-# Nợ kỹ thuật: Bảo mật bí mật, private Git credentials & cô lập multi-tenant
+# Nợ kỹ thuật: Bảo mật bí mật, IAM theo từng service, private Git & cô lập multi-tenant
 
-**Trạng thái** · Đã ghi nhận ngày 28/12/2026 (chưa xử lý).  
-**Module liên quan** · `deployment-service`, `source-service`, `build-service`, `infrastructure-service`.
+**Trạng thái** · Cập nhật ngày 29/12/2026 (chưa xử lý).  
+**Module liên quan** · `deployment-service`, `source-service`, `analyzer-service`, `build-service`, `infrastructure-service`, `deploy-service`, `monitoring-service`.
 
 ---
 
@@ -38,8 +38,28 @@
 
 ---
 
-## 4. Tiêu chí nghiệm thu khi khắc phục
+## 4. Quản lý IAM Role & Policy riêng theo từng service (Least Privilege)
+
+- **Thực trạng**:
+  - Hiện chưa có tầng quản lý IAM / policy tập trung tách biệt theo từng service; khi chạy tích hợp cloud/storage/registry rất dễ rơi vào tình trạng dùng chung một cặp credential hoặc một IAM role quyền rộng cho toàn bộ các service.
+- **Rủi ro**: Nếu một service bị xâm nhập hoặc lỗi cấu hình (ví dụ `analyzer-service` hay một container ứng dụng người dùng), kẻ tấn công có thể dùng chung quyền đó để xóa snapshot, đẩy image giả mạo, đọc secret của project khác hoặc thay đổi hạ tầng.
+- **Hướng xử lý (Áp dụng cho cả hai lớp)**:
+  1. **IAM Role / Policy riêng cho từng microservice nội bộ của Source2Deploy** (AWS IAM Role / IRSA, Vault AppRole + Policy, hoặc Kubernetes ServiceAccount):
+     - `source-service`: chỉ ghi/xóa snapshot trong prefix snapshot của S3/MinIO và đọc Git credential trong Vault (`secret/data/git/*`).
+     - `analyzer-service`: chỉ **đọc** snapshot (`s3:GetObject` read-only), không có quyền ghi/xóa S3, không truy cập Registry hay secret runtime.
+     - `build-service`: chỉ đọc snapshot, đẩy image đúng prefix ECR/Registry (`ecr:PutImage`, `ecr:BatchCheckLayerAvailability`, ...) và ghi proof/SBOM; không có quyền cấp phát ECS/ALB hay đọc secret runtime của app.
+     - `infrastructure-service`: cấp phát tài nguyên hạ tầng và Terraform state/lock trong phạm vi project/env được phép, giới hạn bằng **IAM Permissions Boundary** (không tự nâng đặc quyền `iam:*` vượt biên).
+     - `deploy-service`: chỉ cập nhật ECS Service / Task Definition hoặc điều phối rollout theo digest đã xác minh; không có quyền đẩy image hay tạo DB/IAM tùy ý.
+     - `monitoring-service`: chỉ đọc/ghi log và metric theo phạm vi quy định.
+  2. **IAM Role / Policy riêng cho từng service người dùng được triển khai (`release-groups` / `deployments`)**:
+     - Mỗi `serviceKey` được cấp **Task Execution Role** riêng (chỉ pull đúng repo image của service đó và đọc đúng danh sách `configRefs` đã duyệt) và **Task Role** riêng (chỉ cấp quyền gọi dịch vụ cloud khi người dùng khai báo tường minh), luôn kèm **Permissions Boundary** để cách ly tuyệt đối giữa các project/service.
+     - Quản lý policy dưới dạng mã (Terraform/IaC) kết hợp nguyên tắc cấp credential ngắn hạn (STS / OIDC federation / Vault dynamic token) thay vì static key dài hạn.
+
+---
+
+## 5. Tiêu chí nghiệm thu khi khắc phục
 
 - Không còn cột giá trị bí mật plaintext nào được ghi mới vào `deployment_env_vars`.
 - Clone thành công private Git repository qua credential từ Vault và xác nhận không có token xuất hiện trong bảng DB, Kafka event hay log.
 - Build untrusted Dockerfile độc hại (thử đọc host filesystem hoặc gọi mạng ngoài) bị chặn ở mức runtime isolation.
+- Mỗi service nội bộ của Source2Deploy và mỗi service người dùng triển khai có IAM Role/Policy riêng; kiểm thử xác nhận `analyzer-service` không thể ghi/xóa S3 hay đọc secret runtime, và service A không đọc được secret hoặc tài nguyên của service/project B.

@@ -235,6 +235,7 @@ Source2Deploy/
 │       └── init-db.sql                   # Khởi tạo 8 database nghiệp vụ trong PostgreSQL
 │
 ├── docs/
+│   ├── software-overview.md              # Tổng quan phần mềm, danh mục tính năng & sơ đồ luồng hoạt động
 │   ├── architecture.md                   # Kiến trúc hệ thống & quy tắc DDD
 │   ├── deployment-flow.md                # Luồng triển khai & danh mục sự kiện Kafka
 │   ├── i18n-and-response-standard.md     # Chuẩn đa ngôn ngữ (vi/en) & mã phản hồi
@@ -280,6 +281,7 @@ mvn clean test
    - Mọi **API nghiệp vụ** đi qua API Gateway; giao tiếp sự kiện giữa các service đi qua Kafka.
 
 ### Tài liệu chuyên sâu
+- [Tổng quan phần mềm & sơ đồ luồng hoạt động](docs/software-overview.md)
 - [Tài liệu kiến trúc hệ thống](docs/architecture.md)
 - [Luồng triển khai & tham chiếu sự kiện Kafka](docs/deployment-flow.md)
 - [Nhóm phát hành nhiều service & Sandbox Rollout](docs/microservices-support/README.md)
