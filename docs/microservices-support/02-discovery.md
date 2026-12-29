@@ -30,7 +30,7 @@ Chỉ dùng `snapshotId` của workspace đã quét. `select` dùng dữ liệu 
 
 ## Quy tắc chính
 
-[ComponentClassifier](../../analyzer-service/src/main/java/com/source2deploy/analyzerservice/domain/detector/ComponentClassifier.java) tổng hợp các tín hiệu độc lập từ detector Java, Node.js, Python và Dockerfile. Quá trình phân tích chỉ đọc file, không chạy Maven, script hay lệnh trong Dockerfile.
+[ComponentClassifier](../../analyzer-service/src/main/java/com/source2deploy/analyzerservice/domain/detector/ComponentClassifier.java) tổng hợp các tín hiệu độc lập từ detector Java, Node.js, Python, Dockerfile và (từ [bước 10.2](10.2-dotnet-go-discovery.md)) `.NET` cùng `Go`. Quá trình phân tích chỉ đọc file, không chạy Maven, script hay lệnh trong Dockerfile.
 
 | Loại | Bằng chứng tiêu biểu |
 | --- | --- |

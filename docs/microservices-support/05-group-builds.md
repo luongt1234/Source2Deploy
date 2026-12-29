@@ -2,18 +2,18 @@
 
 [Kế hoạch](implementation-plan.md#step-5)
 
-Sau khi [duyệt manifest](04-release-groups.md), mỗi service đã chọn có một deployment con. Trong chế độ thử local, scheduler cấp job cho từng deployment con đang chờ, worker tạo image và registry xác nhận digest. Nhóm dừng tại `BUILD_SUCCEEDED`, `BUILD_FAILED` hoặc `CANCELLED`. Mặc định chỉ build. Có thể chọn [mốc so sánh](10-incremental-builds.md) khi duyệt để dùng lại image không đổi. Xem [điều kiện gửi yêu cầu hạ tầng chung](06-group-results.md).
+Sau khi [duyệt manifest](04-release-groups.md), mỗi service đã chọn có một deployment con. Trong chế độ build thật (`local`, `isolated` hoặc `harbor`), scheduler cấp job cho từng deployment con đang chờ, worker tạo image và registry xác nhận digest. Nhóm dừng tại `BUILD_SUCCEEDED`, `BUILD_FAILED`, `PARTIALLY_FAILED` (với chính sách [phát hành một phần](10.5-partial-releases.md)) hoặc `CANCELLED`. Mặc định chỉ build. Có thể chọn [mốc so sánh](10-incremental-builds.md) khi duyệt để dùng lại image không đổi. Xem [điều kiện gửi yêu cầu hạ tầng chung](06-group-results.md).
 
 ## Bật trên fixture đã kiểm soát
 
-Mặc định `RELEASE_BUILD_TRUSTED_SOURCE` rỗng. Nhóm đã duyệt sẽ chờ ở `APPROVED`. Để chạy thử, dùng cùng giá trị `<project UUID>@<commit Git đầy đủ>` trên deployment-service và build-service, với commit đã được rà soát. Có thể lấy ID project và commit từ `data.proposal.draft.source` trước khi duyệt. Cấp quyền project và môi trường theo [hướng dẫn bước 4](04-release-groups.md).
+Mặc định `RELEASE_BUILD_TRUSTED_SOURCE` rỗng. Nhóm đã duyệt sẽ chờ ở `APPROVED`. Để chạy thử, dùng cùng giá trị `<project UUID>@<commit Git đầy đủ>` (hoặc danh sách nhiều cặp ngăn cách bởi dấu phẩy cho [polyrepo](10.3-polyrepo.md)) trên deployment-service và build-service, với commit đã được rà soát. Có thể lấy ID project và commit từ `data.proposal.draft.source` (hoặc `data.proposal.draft.sources`) trước khi duyệt. Cấp quyền project và môi trường theo [hướng dẫn bước 4](04-release-groups.md).
 
 | Biến | Service | Ý nghĩa |
 | --- | --- | --- |
-| `RELEASE_BUILD_TRUSTED_SOURCE` | Cả hai | Chỉ cho phép một cặp project và commit. Worker đối chiếu lại khi nhận job |
+| `RELEASE_BUILD_TRUSTED_SOURCE` | Cả hai | Cho phép một cặp `<projectId>@<commit>` hoặc danh sách nhiều cặp ngăn cách bởi dấu phẩy (polyrepo). Worker đối chiếu lại khi nhận job |
 | `RELEASE_BUILD_CAPACITY` | deployment | Trần tổng số lần build nhóm đang giữ chỗ trong cùng database. Mặc định 1 |
 | `BUILD_WORKER_CONCURRENCY` | build | Số job chạy đồng thời trên một tiến trình, dùng chung cho cả luồng đơn và nhóm. Mặc định 1, khoảng 1–32 |
-| `BUILD_MODE` | build | Dùng `local` cho nhóm. Worker từ chối dùng kết quả mô phỏng hoặc ECR cho nhóm |
+| `BUILD_MODE` | build | Dùng `local`, `isolated` ([bước 7.1](07.1-build-hardening.md) / [8.3](08.3-image-policy.md)) hoặc `harbor` ([bước 10.4](10.4-harbor-registry.md)) cho nhóm. Worker từ chối `simulated` và `ecr` cho nhóm |
 | `BUILD_REGISTRY` | Cả hai | Cùng gốc HTTP hoặc HTTPS của registry local. Cần khớp cả host và port |
 | `BUILD_REPOSITORY_PREFIX` | Cả hai | Cùng tiền tố repository, mặc định `source2deploy` |
 | `BUILD_BUILDER` | build | Builder Buildx có khả năng xuất OCI. Xem [hướng dẫn build-service](../build-service/README.md) |

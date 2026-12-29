@@ -1,8 +1,8 @@
-# Kế hoạch triển khai nhiều service từ một repository
+# Kế hoạch triển khai nhiều service (Monorepo & Polyrepo)
 
-[Phân tích vấn đề và sơ đồ](README.md) · [Luồng một ứng dụng hiện tại](../deployment-flow.md) · Nhánh `feat/microservices-support` · Mốc `6e4b4f8`
+[Phân tích vấn đề và sơ đồ](README.md) · [Luồng một ứng dụng hiện tại](../deployment-flow.md) · Đã merge vào `master` (mốc khởi đầu `6e4b4f8`)
 
-**Trạng thái** · Đã hoàn thành các bước 0–7.1 trên môi trường local, 8–9.4 trên sandbox Docker và toàn bộ các mở rộng 10.1–10.5.
+**Trạng thái** · Đã hoàn thành các bước 0–7.1 trên môi trường local, 8–9.4 trên sandbox Docker và toàn bộ các mở rộng 10.1–10.5. Các tồn đọng sản xuất ngoài phạm vi kế hoạch này được theo dõi tại [danh mục nợ kỹ thuật](../tech-debt/README.md).
 
 **Cách làm mỗi bước** · Viết test tái hiện trước, chạy để thấy đúng nguyên nhân thất bại, triển khai phần nhỏ nhất, chạy lại test mới và hồi quy module. Khi thay contract, chạy cả bên gửi lẫn bên nhận. Ghi commit, lệnh, kết quả, số test bỏ qua và phần còn mô phỏng vào PR. Chỉ đánh dấu xong khi có bằng chứng cho tiêu chí đạt.
 
@@ -210,14 +210,16 @@ Dùng JDK 21, Maven 3.9 và Docker có Buildx cho kiểm thử tích hợp. Nế
 # Bước 0 và hồi quy nhanh
 mvn -B -ntp -pl analyzer-service,deployment-service,build-service -am test "-Dtest=ProjectAnalysisEngineTest,DeploymentWorkflowServiceTest,RecipeTest" "-Dsurefire.failIfNoSpecifiedTests=false"
 
-# Sau thay đổi từng nhóm module
+# Sau thay đổi từng nhóm module (gồm cả các mở rộng Bước 10.1–10.5)
 mvn -B -ntp -pl shared/event-contracts,analyzer-service -am test
-mvn -B -ntp -pl deployment-service,build-service,monitoring-service -am test
+mvn -B -ntp -pl project-service,deployment-service,build-service,monitoring-service -am test
 mvn -B -ntp -pl infrastructure-service,deploy-service -am test
 
-# Toàn reactor, sau đó chạy bài tích hợp với JAR vừa đóng gói
+# Toàn reactor (14 module), sau đó chạy các bài tích hợp nặng (*IT) với JAR vừa đóng gói
 mvn -B -ntp verify
 mvn -B -ntp -pl build-service -am test "-Dtest=BuildPipelineIT" "-Dsurefire.failIfNoSpecifiedTests=false" "-Ds2d.workflow=true"
+mvn -B -ntp -pl deployment-service -am test "-Dtest=BuildImageLookupIT" "-Dsurefire.failIfNoSpecifiedTests=false"
+mvn -B -ntp -pl infrastructure-service -am test "-Dtest=EndToEndReleaseIT" "-Dsurefire.failIfNoSpecifiedTests=false" "-Ds2d.e2e=true"
 ```
 
 Kiểm tra báo cáo `target/surefire-reports` của từng module và log tại `build-service/target/workflow-logs`. Xác nhận từng suite dự kiến thực sự chạy, đặc biệt khi dùng bộ lọc `-Dtest`. Xem [điều kiện chạy tích hợp hiện tại](../build-service/README.md) để phân biệt phần dùng Testcontainers, Git giả lập và rollout mô phỏng.

@@ -58,9 +58,9 @@ Dữ liệu minh họa dưới đây dùng một service. [ManifestContractTest]
 }
 ```
 
-- `schemaVersion` chọn cấu trúc giải mã. `manifestVersion` là số phiên bản nội dung dương trong nhóm. [BuildPlanDto v1](../../shared/event-contracts/src/main/java/com/source2deploy/event/analysis/BuildPlanDto.java) giữ phiên bản riêng. Mọi plan trong một manifest dùng chung snapshot. Dữ liệu ví dụ dùng ID giả.
-- `serviceKey` dùng chữ thường và số, có thể ngăn bằng dấu chấm, gạch ngang hoặc gạch dưới. `kind` nhận `APPLICATION`, `WORKER`, `GATEWAY`. Cổng lấy từ `buildPlan.targetPort`. `readiness` có thể để null. `sourceModules`, `buildDependsOn`, `readyAfter` luôn là các mảng riêng.
-- `configRefs` chỉ nhận tham chiếu dạng `s2d-secret://<UUID>/<key>` có tên trùng khóa. Kiểm tra hình thức chưa chứng minh người dùng có quyền đọc secret. Với mẫu tự sinh, `buildArgs` chỉ nhận phiên bản Java, Node, Python dạng số hoặc trình quản lý gói npm, yarn, pnpm. Không đưa giá trị bí mật vào command, evidence hoặc cảnh báo.
+- `schemaVersion` chọn cấu trúc giải mã. `manifestVersion` là số phiên bản nội dung dương trong nhóm. [BuildPlanDto v1](../../shared/event-contracts/src/main/java/com/source2deploy/event/analysis/BuildPlanDto.java) giữ phiên bản riêng. Ở nhóm monorepo, mọi plan trong một manifest dùng chung `source`. Từ [bước 10.3](10.3-polyrepo.md), `DeploymentManifest` bổ sung trường tùy chọn `sources` (`Map<sourceKey, ManifestSource>`) cho phép nhóm polyrepo chốt nhiều snapshot cùng `projectId` vào một manifest thống nhất. Dữ liệu ví dụ dùng ID giả.
+- `serviceKey` dùng chữ thường và số, có thể ngăn bằng dấu chấm, gạch ngang hoặc gạch dưới. `kind` nhận `APPLICATION`, `WORKER`, `GATEWAY`. Cổng lấy từ `buildPlan.targetPort`. `readiness` có thể để null. `sourceModules`, `buildDependsOn`, `readyAfter` luôn là các mảng riêng. `failurePolicy` hỗ trợ `ALL_OR_NOTHING` và từ [bước 10.5](10.5-partial-releases.md) hỗ trợ thêm `PARTIAL`.
+- `configRefs` chỉ nhận tham chiếu dạng `s2d-secret://<UUID>/<key>` có tên trùng khóa. Kiểm tra hình thức chưa chứng minh người dùng có quyền đọc secret. Với mẫu tự sinh, `buildArgs` chỉ nhận phiên bản Java, Node, Python, `.NET` (`DOTNET_VERSION`), `Go` (`GO_VERSION`) dạng số hoặc trình quản lý gói npm, yarn, pnpm. Không đưa giá trị bí mật vào command, evidence hoặc cảnh báo.
 
 ## Quan hệ trong bản nháp
 
