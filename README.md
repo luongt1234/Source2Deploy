@@ -286,6 +286,7 @@ mvn clean test
 - [Luồng triển khai & tham chiếu sự kiện Kafka](docs/deployment-flow.md)
 - [Nhóm phát hành nhiều service & Sandbox Rollout](docs/microservices-support/README.md)
 - [Tính năng đề xuất: Xuất gói dự án tự chạy server](docs/features/deploy-bundle-export.md)
+- [Tính năng đề xuất: Khởi tạo Backing Services & Auto Config Binding](docs/features/backing-services-provisioning.md)
 - [Danh mục nợ kỹ thuật nền tảng](docs/tech-debt/README.md)
 - [Các chế độ Build Service & kiểm thử tích hợp](docs/build-service/README.md)
 - [Chuẩn đa ngôn ngữ (`vi`/`en`) & mã phản hồi API](docs/i18n-and-response-standard.md)
@@ -313,6 +314,7 @@ Dự án được hoạch định theo lộ trình MVP bán thời gian 16 tuầ
 Các khả năng dự kiến phát triển tiếp theo:
 
 - **Xuất gói triển khai tự chạy (Deploy Bundle Export)** ([tài liệu tính năng](docs/features/deploy-bundle-export.md)): Cho phép tải về gói `.zip`/`.tar.gz` gồm `docker-compose.yml`, `.env.example` và script `start`/`stop` (`.sh` & `.ps1`) để người dùng tự chạy server trên máy cá nhân hoặc VPS bằng một lệnh.
+- **Khởi tạo Backing Services & Auto Config Binding** ([tài liệu tính năng](docs/features/backing-services-provisioning.md)): Cho phép chọn khởi tạo DB/Redis/Kafka/MinIO (loại, phiên bản từ Catalog, nơi chạy) ngay trước khi deploy và tự động ánh xạ vào file cấu hình (`appsettings.json`, `application.yml`, env) qua Vault bằng Late Binding.
 - Triển khai trên Kubernetes.
 - Tích hợp Google Cloud Run và hỗ trợ đa đám mây (multi-cloud).
 - Cấu hình tên miền riêng và HTTPS/TLS tự động.
