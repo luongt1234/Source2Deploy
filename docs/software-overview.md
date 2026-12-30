@@ -38,7 +38,7 @@ Source2Deploy hiện là một hệ thống **backend gồm 10 microservice Spri
 
 ### E. Thư viện dùng chung & thành phần chưa có
 - **3 thư viện dùng chung (`shared/`)**: `event-contracts` (hợp đồng sự kiện & manifest), `resource-security` (xác thực JWT, Gateway hop & quy tắc phân quyền API), `service-base` (`ApiResponse`, `MessageCode`, đa ngôn ngữ `vi`/`en`, exception handler, `CorrelationIdFilter`, `BaseJpaEntity`).
-- **Chưa xây dựng**: **Frontend Web UI (React + TypeScript)**, triển khai **Cloud thật (Terraform / AWS ECS / Kubernetes)**, tính năng mới [Xuất gói triển khai tự chạy](features/deploy-bundle-export.md) và 8 hạng mục trong [Danh mục nợ kỹ thuật](tech-debt/README.md).
+- **Chưa xây dựng**: **Frontend Web UI (React + TypeScript)**, triển khai **Cloud thật (Terraform / AWS ECS / Kubernetes)**, các tính năng mới ([Xuất gói triển khai tự chạy](features/deploy-bundle-export.md), [Khởi tạo Backing Services & Auto Config Binding](features/backing-services-provisioning.md)) và 8 hạng mục trong [Danh mục nợ kỹ thuật](tech-debt/README.md).
 
 ---
 
@@ -282,4 +282,5 @@ flowchart LR
 - [Tổng quan & kết quả kiểm chứng hỗ trợ Microservices (Bước 0–10.5)](microservices-support/README.md)
 - [Các chế độ Build Service & kiểm thử tích hợp](build-service/README.md)
 - [Tính năng mới dự kiến: Xuất gói triển khai tự chạy](features/deploy-bundle-export.md)
+- [Tính năng mới dự kiến: Khởi tạo Backing Services & Auto Config Binding](features/backing-services-provisioning.md)
 - [Danh mục 8 nhóm nợ kỹ thuật nền tảng](tech-debt/README.md)

@@ -1,6 +1,6 @@
 # Nợ kỹ thuật: Kiến trúc, đồng bộ phân quyền & hợp nhất luồng triển khai
 
-**Trạng thái** · Đã ghi nhận ngày 28/12/2026 (chưa xử lý).  
+**Trạng thái** · Cập nhật ngày 30/12/2026 (chưa xử lý).  
 **Module liên quan** · `project-service`, `deployment-service`, `infrastructure-service`, `deploy-service`, `source-service`.
 
 ---
@@ -41,8 +41,21 @@
 
 ---
 
-## 4. Tiêu chí nghiệm thu khi khắc phục
+## 4. Giới hạn mỗi project chỉ có 1 lượt triển khai đang chạy tại một thời điểm (chống spam)
+
+- **Thực trạng**:
+  - `deployment-service` hiện mới chỉ chống trùng lặp cho cùng một yêu cầu qua `Idempotency-Key`, chưa có ràng buộc giới hạn số lượt `deployment` hoặc `release_group` đang hoạt động đồng thời trên cùng một `project_id`.
+- **Rủi ro**: Người dùng, script hoặc webhook có thể gửi liên tiếp nhiều yêu cầu với `Idempotency-Key` khác nhau cho cùng một project, gây spam tài nguyên (`source-service`, MinIO, `analyzer-service`, BuildKit worker) và dễ xung đột rollout.
+- **Hướng xử lý** *(xem Issue [#34](https://github.com/luongt1234/Source2Deploy/issues/34))*:
+  - Tạo **PostgreSQL Partial Unique Index** cho các trạng thái chưa kết thúc trên cả bảng `release_groups` và bảng `deployments` (luồng đơn, `release_group_id IS NULL`) theo `project_id` (hoặc cấu hình theo `(project_id, environment)` nếu cho phép chạy khác môi trường), đồng thời ngăn chạy chéo giữa luồng đơn và release-group trên cùng project.
+  - Kiểm tra ở tầng ứng dụng và bắt lỗi vi phạm unique constraint để trả **`409 Conflict`** kèm `MessageCode` (`vi`/`en`) và ID lượt đang chạy hiện tại.
+  - Chỉ cho phép tạo lượt mới sau khi lượt cũ kết thúc (`COMPLETED`, `FAILED`, `CANCELLED`, `BUILD_FAILED`, `ROLLED_OUT`, `ROLLED_BACK` hoặc `BUILD_SUCCEEDED` không rollout).
+
+---
+
+## 5. Tiêu chí nghiệm thu khi khắc phục
 
 - Cấp/thu hồi quyền trong `project-service` tự động đồng bộ sang `deployment-service` trong vài giây (xác minh bằng test tích hợp Kafka + PostgreSQL).
 - Không còn ARN/URL hardcode ở đường chạy non-simulated của `infrastructure-service` và `deploy-service`.
 - Webhook từ hai repository khác nhau dùng hai `webhookSecret` độc lập và không thể giả mạo chéo.
+- Gửi 2 request tạo `release-group` hoặc `deployment` đồng thời với 2 `Idempotency-Key` khác nhau cho cùng project: đúng 1 request thành công, request còn lại trả `409 Conflict` và không sinh bản ghi thừa.
