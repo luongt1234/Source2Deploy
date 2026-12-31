@@ -29,8 +29,11 @@ public class DeploymentEnvVarJpaEntity {
     @Column(name = "secret_ref", nullable = false, length = 255)
     private String secretRef;
 
-    @Column(name = "var_value", nullable = false, columnDefinition = "TEXT")
-    private String varValue;
+    @Column(name = "encrypted_value", columnDefinition = "TEXT")
+    private String encryptedValue;
+
+    @Column(name = "encryption_alg", nullable = false, length = 32)
+    private String encryptionAlg;
 
     @Column(name = "is_sensitive", nullable = false)
     private boolean sensitive;
@@ -39,13 +42,15 @@ public class DeploymentEnvVarJpaEntity {
                                      UUID deploymentId,
                                      String varKey,
                                      String secretRef,
-                                     String varValue,
+                                     String encryptedValue,
+                                     String encryptionAlg,
                                      boolean sensitive) {
         this.id = id;
         this.deploymentId = deploymentId;
         this.varKey = varKey;
         this.secretRef = secretRef;
-        this.varValue = varValue;
+        this.encryptedValue = encryptedValue;
+        this.encryptionAlg = encryptionAlg;
         this.sensitive = sensitive;
     }
 }

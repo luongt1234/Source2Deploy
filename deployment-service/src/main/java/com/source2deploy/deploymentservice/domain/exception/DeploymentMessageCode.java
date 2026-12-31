@@ -8,7 +8,8 @@ public enum DeploymentMessageCode implements MessageCode {
     DEPLOYMENT_FETCHED("DEPLOYMENT_FETCHED", "deployment.fetched"),
     DEPLOYMENT_STAGES_FETCHED("DEPLOYMENT_STAGES_FETCHED", "deployment.stages_fetched"),
     DEPLOYMENT_CANCELLED("DEPLOYMENT_CANCELLED", "deployment.cancelled"),
-    DEPLOYMENT_NOT_FOUND("DEPLOYMENT_NOT_FOUND", "deployment.error.not_found");
+    DEPLOYMENT_NOT_FOUND("DEPLOYMENT_NOT_FOUND", "deployment.error.not_found"),
+    DEPLOYMENT_ALREADY_IN_PROGRESS("DEPLOYMENT_ALREADY_IN_PROGRESS", "deployment.error.already_in_progress");
 
     private final String code;
     private final String messageKey;
