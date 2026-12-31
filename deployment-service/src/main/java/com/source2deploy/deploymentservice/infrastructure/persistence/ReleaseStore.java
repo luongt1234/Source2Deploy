@@ -84,9 +84,9 @@ public class ReleaseStore {
 
     public void create(UUID id, UUID coordinator, UUID stage, UUID command, String owner, Create input, Instant deadline) {
         db.update("""
-                insert into release_groups(id,coordinator_id,status,stage_id,fetch_command_id,deadline_at)
-                values (?,?,'FETCHING_SOURCE',?,?,?)
-                """, id, coordinator, stage, command, Timestamp.from(deadline));
+                insert into release_groups(id,project_id,coordinator_id,status,stage_id,fetch_command_id,deadline_at)
+                values (?,?,?,'FETCHING_SOURCE',?,?,?)
+                """, id, input.projectId(), coordinator, stage, command, Timestamp.from(deadline));
         db.update("""
                 insert into deployments(id,project_id,repository_url,branch,commit_hash,environment,created_by,
                                         workflow_version,status,release_group_id)
@@ -102,9 +102,9 @@ public class ReleaseStore {
         var primary = ordered.getFirst();
         UUID coordinatorFetchPlaceholder = UUID.randomUUID();
         db.update("""
-                insert into release_groups(id,coordinator_id,status,stage_id,fetch_command_id,deadline_at)
-                values (?,?,'FETCHING_SOURCE',?,?,?)
-                """, id, coordinator, stage, coordinatorFetchPlaceholder, Timestamp.from(deadline));
+                insert into release_groups(id,project_id,coordinator_id,status,stage_id,fetch_command_id,deadline_at)
+                values (?,?,?,'FETCHING_SOURCE',?,?,?)
+                """, id, input.projectId(), coordinator, stage, coordinatorFetchPlaceholder, Timestamp.from(deadline));
         db.update("""
                 insert into deployments(id,project_id,repository_url,branch,commit_hash,environment,created_by,
                                         workflow_version,status,release_group_id)

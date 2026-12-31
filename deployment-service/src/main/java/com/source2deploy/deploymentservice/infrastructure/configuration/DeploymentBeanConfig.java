@@ -5,6 +5,7 @@ import com.source2deploy.deploymentservice.application.port.output.DeploymentInb
 import com.source2deploy.deploymentservice.application.port.output.DeploymentOutboxPort;
 import com.source2deploy.deploymentservice.application.port.output.EnvironmentVariablesPort;
 import com.source2deploy.deploymentservice.application.port.output.IdempotencyPort;
+import com.source2deploy.deploymentservice.application.port.output.ProjectConcurrencyGuardPort;
 import com.source2deploy.common.persistence.TransactionPort;
 import com.source2deploy.deploymentservice.application.service.DeploymentApplicationService;
 import com.source2deploy.deploymentservice.application.service.DeploymentWorkflowService;
@@ -32,6 +33,7 @@ public class DeploymentBeanConfig {
             TransactionPort transactionPort,
             IdempotencyPort idempotencyPort,
             EnvironmentVariablesPort environmentVariablesPort,
+            ProjectConcurrencyGuardPort concurrencyGuard,
             Clock deploymentClock,
             @Value("${deployment.timeout.stage-minutes:15}") long stageTimeoutMinutes) {
         return new DeploymentApplicationService(
@@ -41,6 +43,7 @@ public class DeploymentBeanConfig {
                 transactionPort,
                 idempotencyPort,
                 environmentVariablesPort,
+                concurrencyGuard,
                 deploymentClock,
                 Duration.ofMinutes(stageTimeoutMinutes)
         );

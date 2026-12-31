@@ -89,6 +89,7 @@ class ReleaseGroupIntegrationTest {
     @Autowired com.source2deploy.deploymentservice.infrastructure.persistence.repository.SpringDataDeploymentOutboxRepository outbox;
     @Autowired com.source2deploy.deploymentservice.application.service.ReleaseAnalysisWorkflow workflow;
     @Autowired com.source2deploy.deploymentservice.infrastructure.messaging.consumer.ProjectGrantSyncConsumer grantSync;
+    @Autowired com.source2deploy.deploymentservice.infrastructure.persistence.JpaEnvironmentVariablesAdapter envVars;
     @MockBean KafkaTemplate<String, Object> kafka;
     final UUID project = UUID.randomUUID();
     final String owner = UUID.randomUUID().toString();
@@ -1341,6 +1342,121 @@ class ReleaseGroupIntegrationTest {
         // Unrelated project events and malformed payloads are safely ignored
         grantSync.receive(DomainEvent.of("ProjectCreatedEvent", syncedProject, syncedProject, Map.of("projectId", syncedProject)));
         grantSync.receive(DomainEvent.of("ProjectGrantChangedEvent", syncedProject, syncedProject, Map.of("invalid", true)));
+    }
+
+    @Test
+    void enforcesSingleActiveRunPerProjectAcrossReleaseGroupsAndSingleDeploymentsAndEncryptsEnvVars() throws Exception {
+        UUID isolatedProject = UUID.randomUUID();
+        UUID secondProject = UUID.randomUUID();
+        String user = "spam-guard-" + UUID.randomUUID();
+        db.update("""
+                INSERT INTO release_project_grants (project_id, environment, principal, repository_url)
+                VALUES (?, 'dev', ?, ?), (?, 'dev', ?, ?)
+                """, isolatedProject, user, REPO, secondProject, user, REPO);
+
+        // 1. Concurrent POST /api/v1/release-groups with distinct Idempotency-Keys on the same project:
+        //    exactly 1 succeeds (202), the other is rejected (409 PROJECT_RUN_IN_PROGRESS)
+        String createGroupBody = """
+                {"projectId":"%s","repositoryUrl":"%s","branch":"main","environment":"dev"}
+                """.formatted(isolatedProject, REPO);
+        var barrier = new java.util.concurrent.CyclicBarrier(2);
+        var pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            var f1 = pool.submit(() -> {
+                barrier.await();
+                return mvc.perform(post(URL)
+                                .header(GatewayHop.KEY_HEADER, KEY)
+                                .header(GatewayHop.SUBJECT_HEADER, user)
+                                .header("Idempotency-Key", "concurrent-1-" + isolatedProject)
+                                .contentType("application/json")
+                                .content(createGroupBody))
+                        .andReturn().getResponse().getStatus();
+            });
+            var f2 = pool.submit(() -> {
+                barrier.await();
+                return mvc.perform(post(URL)
+                                .header(GatewayHop.KEY_HEADER, KEY)
+                                .header(GatewayHop.SUBJECT_HEADER, user)
+                                .header("Idempotency-Key", "concurrent-2-" + isolatedProject)
+                                .contentType("application/json")
+                                .content(createGroupBody))
+                        .andReturn().getResponse().getStatus();
+            });
+            var statuses = new java.util.ArrayList<>(List.of(f1.get(), f2.get()));
+            java.util.Collections.sort(statuses);
+            assertEquals(List.of(202, 409), statuses);
+        } finally {
+            pool.shutdownNow();
+        }
+
+        UUID activeGroupId = db.queryForObject(
+                "SELECT id FROM release_groups WHERE project_id = ?", UUID.class, isolatedProject);
+        assertNotNull(activeGroupId);
+
+        // 2. While the release group is active, creating a single-app deployment on the same project is also rejected (409)
+        String singleBody = """
+                {"projectId":"%s","repositoryUrl":"%s","branch":"main","environment":"dev",
+                 "environmentVariables":{"DB_SECRET":"top-secret-value-999"}}
+                """.formatted(isolatedProject, REPO);
+        mvc.perform(post("/api/v1/deployments")
+                        .header(GatewayHop.KEY_HEADER, KEY)
+                        .header(GatewayHop.SUBJECT_HEADER, user)
+                        .header("Accept-Language", "vi")
+                        .header("Idempotency-Key", "cross-single-" + isolatedProject)
+                        .contentType("application/json")
+                        .content(singleBody))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("DEPLOYMENT_ALREADY_IN_PROGRESS"));
+
+        // 3. Another project can still run in parallel without being blocked
+        mvc.perform(post(URL)
+                        .header(GatewayHop.KEY_HEADER, KEY)
+                        .header(GatewayHop.SUBJECT_HEADER, user)
+                        .header("Idempotency-Key", "other-proj-" + secondProject)
+                        .contentType("application/json")
+                        .content("""
+                                {"projectId":"%s","repositoryUrl":"%s","branch":"main","environment":"dev"}
+                                """.formatted(secondProject, REPO)))
+                .andExpect(status().isAccepted());
+
+        // 4. After cancelling the active release group, creating a single-app deployment on isolatedProject succeeds
+        mvc.perform(post(URL + "/" + activeGroupId + "/cancel")
+                        .header(GatewayHop.KEY_HEADER, KEY)
+                        .header(GatewayHop.SUBJECT_HEADER, user)
+                        .header("Idempotency-Key", "cancel-active-" + activeGroupId))
+                .andExpect(status().isAccepted());
+
+        String depResp = mvc.perform(post("/api/v1/deployments")
+                        .header(GatewayHop.KEY_HEADER, KEY)
+                        .header(GatewayHop.SUBJECT_HEADER, user)
+                        .header("Idempotency-Key", "single-after-cancel-" + isolatedProject)
+                        .contentType("application/json")
+                        .content(singleBody))
+                .andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString();
+        UUID depId = UUID.fromString(json.readTree(depResp).at("/data/id").asText());
+
+        // 5. While single-app deployment is active, creating a release group on the same project is rejected (409)
+        mvc.perform(post(URL)
+                        .header(GatewayHop.KEY_HEADER, KEY)
+                        .header(GatewayHop.SUBJECT_HEADER, user)
+                        .header("Idempotency-Key", "cross-group-" + isolatedProject)
+                        .contentType("application/json")
+                        .content(createGroupBody))
+                .andExpect(status().isConflict());
+
+        // 6. Verify #17: deployment_env_vars stores AES-256-GCM ciphertext, never plaintext
+        String storedEncrypted = db.queryForObject(
+                "SELECT encrypted_value FROM deployment_env_vars WHERE deployment_id = ? AND var_key = 'DB_SECRET'",
+                String.class, depId);
+        String storedAlg = db.queryForObject(
+                "SELECT encryption_alg FROM deployment_env_vars WHERE deployment_id = ? AND var_key = 'DB_SECRET'",
+                String.class, depId);
+        assertNotNull(storedEncrypted);
+        assertTrue(storedEncrypted.startsWith("v1:"));
+        assertFalse(storedEncrypted.contains("top-secret-value-999"));
+        assertEquals("AES-256-GCM", storedAlg);
+        assertEquals("top-secret-value-999", envVars.decryptValue(depId, "DB_SECRET").orElseThrow());
     }
 
     private <T> T outboxPayload(UUID deploymentId, String eventType, Class<T> type) throws Exception {

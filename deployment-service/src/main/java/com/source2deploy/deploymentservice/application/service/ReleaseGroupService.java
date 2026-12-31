@@ -1,6 +1,7 @@
 package com.source2deploy.deploymentservice.application.service;
 
 import com.source2deploy.deploymentservice.application.port.output.DeploymentOutboxPort;
+import com.source2deploy.deploymentservice.application.port.output.ProjectConcurrencyGuardPort;
 import com.source2deploy.deploymentservice.domain.exception.ReleaseException;
 import com.source2deploy.deploymentservice.domain.model.ReleaseGroup;
 import com.source2deploy.deploymentservice.domain.model.ReleaseGroup.*;
@@ -34,12 +35,15 @@ public class ReleaseGroupService {
     private final ReleaseStore store;
     private final ReleaseRuntimeStore runtime;
     private final DeploymentOutboxPort outbox;
+    private final ProjectConcurrencyGuardPort concurrencyGuard;
     private final Clock clock;
     private final Duration timeout;
     private final boolean rolloutEnabled;
     private final BuildReusePlanner reusePlanner;
 
-    public ReleaseGroupService(ReleaseStore store, ReleaseRuntimeStore runtime, DeploymentOutboxPort outbox, Clock clock,
+    @org.springframework.beans.factory.annotation.Autowired
+    public ReleaseGroupService(ReleaseStore store, ReleaseRuntimeStore runtime, DeploymentOutboxPort outbox,
+                               ProjectConcurrencyGuardPort concurrencyGuard, Clock clock,
                                @Value("${deployment.timeout.stage-minutes:15}") long minutes,
                                @Value("${RELEASE_ROLLOUT_ENABLED:false}") boolean rolloutEnabled, BuildReusePlanner reusePlanner) {
         this.reusePlanner = reusePlanner;
@@ -47,8 +51,14 @@ public class ReleaseGroupService {
         this.store = store;
         this.runtime = runtime;
         this.outbox = outbox;
+        this.concurrencyGuard = concurrencyGuard;
         this.clock = clock;
         this.timeout = Duration.ofMinutes(minutes);
+    }
+
+    public ReleaseGroupService(ReleaseStore store, ReleaseRuntimeStore runtime, DeploymentOutboxPort outbox, Clock clock,
+                               long minutes, boolean rolloutEnabled, BuildReusePlanner reusePlanner) {
+        this(store, runtime, outbox, projectId -> java.util.Optional.empty(), clock, minutes, rolloutEnabled, reusePlanner);
     }
 
     public Receipt create(String subject, String key, Create input) {
@@ -60,6 +70,9 @@ public class ReleaseGroupService {
             store.requireGrant(input.projectId(), input.environment(), subject, input.repositoryUrl());
         }
         return store.once(subject, key, List.of("create", input), () -> {
+            if (concurrencyGuard.lockAndFindActiveRun(input.projectId()).isPresent()) {
+                throw new ReleaseException(CONFLICT, "PROJECT_RUN_IN_PROGRESS");
+            }
             UUID group = UUID.randomUUID();
             UUID coordinator = UUID.randomUUID();
             UUID stage = UUID.randomUUID();

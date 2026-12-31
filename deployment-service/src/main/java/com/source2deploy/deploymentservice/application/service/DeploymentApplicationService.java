@@ -9,7 +9,10 @@ import com.source2deploy.deploymentservice.application.port.output.DeploymentEve
 import com.source2deploy.deploymentservice.application.port.output.DeploymentOutboxPort;
 import com.source2deploy.deploymentservice.application.port.output.EnvironmentVariablesPort;
 import com.source2deploy.deploymentservice.application.port.output.IdempotencyPort;
+import com.source2deploy.common.exception.ConflictException;
 import com.source2deploy.common.persistence.TransactionPort;
+import com.source2deploy.deploymentservice.application.port.output.ProjectConcurrencyGuardPort;
+import com.source2deploy.deploymentservice.domain.exception.DeploymentMessageCode;
 import com.source2deploy.deploymentservice.domain.exception.DeploymentNotFoundException;
 import com.source2deploy.deploymentservice.domain.model.Deployment;
 import com.source2deploy.deploymentservice.domain.model.DeploymentStage;
@@ -40,6 +43,7 @@ public class DeploymentApplicationService
     private final TransactionPort transactionPort;
     private final IdempotencyPort idempotencyPort;
     private final EnvironmentVariablesPort environmentVariablesPort;
+    private final ProjectConcurrencyGuardPort concurrencyGuard;
     private final Clock clock;
     private final Duration stageTimeout;
 
@@ -51,12 +55,26 @@ public class DeploymentApplicationService
                                         EnvironmentVariablesPort environmentVariablesPort,
                                         Clock clock,
                                         Duration stageTimeout) {
+        this(deploymentRepository, eventPublisherPort, outboxPort, transactionPort,
+                idempotencyPort, environmentVariablesPort, projectId -> Optional.empty(), clock, stageTimeout);
+    }
+
+    public DeploymentApplicationService(DeploymentRepository deploymentRepository,
+                                        DeploymentEventPublisherPort eventPublisherPort,
+                                        DeploymentOutboxPort outboxPort,
+                                        TransactionPort transactionPort,
+                                        IdempotencyPort idempotencyPort,
+                                        EnvironmentVariablesPort environmentVariablesPort,
+                                        ProjectConcurrencyGuardPort concurrencyGuard,
+                                        Clock clock,
+                                        Duration stageTimeout) {
         this.deploymentRepository = deploymentRepository;
         this.eventPublisherPort = eventPublisherPort;
         this.outboxPort = outboxPort;
         this.transactionPort = transactionPort;
         this.idempotencyPort = idempotencyPort;
         this.environmentVariablesPort = environmentVariablesPort;
+        this.concurrencyGuard = concurrencyGuard != null ? concurrencyGuard : projectId -> Optional.empty();
         this.clock = clock != null ? clock : Clock.systemUTC();
         this.stageTimeout = stageTimeout != null ? stageTimeout : Duration.ofMinutes(15);
     }
@@ -87,6 +105,11 @@ public class DeploymentApplicationService
                             .orElseThrow(() -> new DeploymentNotFoundException(rec.deploymentId()));
                     return new CreateDeploymentResult(DeploymentDto.fromDomain(existing), false);
                 }
+            }
+
+            Optional<UUID> activeRun = concurrencyGuard.lockAndFindActiveRun(command.projectId());
+            if (activeRun.isPresent()) {
+                throw new ConflictException(DeploymentMessageCode.DEPLOYMENT_ALREADY_IN_PROGRESS, activeRun.get());
             }
 
             Instant now = clock.instant();
@@ -168,6 +191,7 @@ public class DeploymentApplicationService
             if (deployment.getStatus() == DeploymentStatus.CANCEL_REQUESTED) {
                 return DeploymentDto.fromDomain(deployment);
             }
+
             Instant now = clock.instant();
             if (deployment.getStatus() == DeploymentStatus.BUILDING && deployment.getBuildJobId() != null) {
                 UUID stage = deployment.activeStage().orElseThrow().stageExecutionId();
