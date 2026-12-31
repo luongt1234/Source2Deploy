@@ -48,6 +48,8 @@ class GatewayServiceApplicationTests {
         Files.writeString(Files.createDirectory(keys.resolve("build-service")).resolve("key"), "b".repeat(64));
         Files.writeString(Files.createDirectory(keys.resolve("source-service")).resolve("key"), "c".repeat(64));
         Files.writeString(Files.createDirectory(keys.resolve("deployment-service")).resolve("key"), "d".repeat(64));
+        Files.writeString(Files.createDirectory(keys.resolve("project-service")).resolve("key"), "e".repeat(64));
+        config.add("PROJECT_SERVICE_URL", () -> "http://127.0.0.1:" + upstream.getAddress().getPort());
         config.add("DEPLOYMENT_SERVICE_URL", () -> "http://127.0.0.1:" + upstream.getAddress().getPort());
         config.add("BUILD_SERVICE_URL", () -> "http://127.0.0.1:" + upstream.getAddress().getPort());
         config.add("SOURCE_SERVICE_URL", () -> "http://127.0.0.1:" + upstream.getAddress().getPort());
@@ -147,6 +149,46 @@ class GatewayServiceApplicationTests {
                 .exchange().expectStatus().isForbidden();
     }
 
+    @Test
+    void projectRoutesStripSpoofedRoleHeadersAndForwardVerifiedJwtRoles() throws JOSEException {
+        var http = WebTestClient.bindToServer().baseUrl("http://127.0.0.1:" + port).build();
+        String userToken = sign(claims("project:read project:create", List.of("USER"), List.of("project:read", "project:create")), SIGNING_KEY);
+        String adminToken = sign(claims("project:read project:create", List.of("ADMIN"), List.of("project:read", "project:create")), SIGNING_KEY);
+
+        // Regular USER trying to spoof X-S2D-User-Roles=ADMIN and X-User-Id=victim gets stripped and replaced with JWT claims
+        http.get().uri("/api/v1/projects")
+                .headers(h -> {
+                    h.setBearerAuth(userToken);
+                    h.set(GatewayHop.ROLES_HEADER, "ADMIN");
+                    h.set(GatewayHop.PERMISSIONS_HEADER, "deployment:create");
+                    h.set(GatewayHop.LEGACY_USER_HEADER, "victim");
+                })
+                .exchange().expectStatus().isOk()
+                .expectBody(String.class)
+                .isEqualTo("e".repeat(64) + "|local-test-user|USER|project:read,project:create|null");
+
+        // Real ADMIN receives verified ADMIN role header, and new project write routes (PATCH/archive/resync/delete repo) pass Gateway rules
+        http.patch().uri("/api/v1/projects/42")
+                .headers(h -> h.setBearerAuth(adminToken))
+                .exchange().expectStatus().isOk()
+                .expectBody(String.class)
+                .isEqualTo("e".repeat(64) + "|local-test-user|ADMIN|project:read,project:create|null");
+
+        http.post().uri("/api/v1/projects/42/archive").headers(h -> h.setBearerAuth(adminToken))
+                .exchange().expectStatus().isOk();
+        http.post().uri("/api/v1/projects/42/grants/resync").headers(h -> h.setBearerAuth(adminToken))
+                .exchange().expectStatus().isOk();
+        http.delete().uri("/api/v1/projects/42/repositories/worker").headers(h -> h.setBearerAuth(adminToken))
+                .exchange().expectStatus().isOk();
+
+        // Read-only user is forbidden from PATCH/archive/resync/delete
+        String readOnly = sign(claims("project:read", List.of("USER"), List.of("project:read")), SIGNING_KEY);
+        http.patch().uri("/api/v1/projects/42").headers(h -> h.setBearerAuth(readOnly))
+                .exchange().expectStatus().isForbidden();
+        http.post().uri("/api/v1/projects/42/grants/resync").headers(h -> h.setBearerAuth(readOnly))
+                .exchange().expectStatus().isForbidden();
+    }
+
     private JWTClaimsSet claims(String scope, List<String> roles, List<String> permissions) {
         return new JWTClaimsSet.Builder().issuer(ISSUER).audience("source2deploy-api").subject("local-test-user")
                 .expirationTime(Date.from(Instant.now().plusSeconds(300))).claim("token_use", "access")
@@ -188,6 +230,20 @@ class GatewayServiceApplicationTests {
                             headers.getFirst(GatewayHop.KEY_HEADER), headers.getFirst(GatewayHop.SUBJECT_HEADER))
                             .getBytes(StandardCharsets.UTF_8);
                     exchange.getResponseHeaders().set("Set-Cookie", "upstream=test; HttpOnly");
+                    exchange.sendResponseHeaders(200, body.length);
+                    exchange.getResponseBody().write(body);
+                }
+            });
+            server.createContext("/api/v1/projects", exchange -> {
+                try (exchange) {
+                    var h = exchange.getRequestHeaders();
+                    byte[] body = String.join("|",
+                            String.valueOf(h.getFirst(GatewayHop.KEY_HEADER)),
+                            String.valueOf(h.getFirst(GatewayHop.SUBJECT_HEADER)),
+                            String.valueOf(h.getFirst(GatewayHop.ROLES_HEADER)),
+                            String.valueOf(h.getFirst(GatewayHop.PERMISSIONS_HEADER)),
+                            String.valueOf(h.getFirst(GatewayHop.LEGACY_USER_HEADER)))
+                            .getBytes(StandardCharsets.UTF_8);
                     exchange.sendResponseHeaders(200, body.length);
                     exchange.getResponseBody().write(body);
                 }

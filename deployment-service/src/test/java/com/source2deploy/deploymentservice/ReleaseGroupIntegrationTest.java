@@ -88,6 +88,7 @@ class ReleaseGroupIntegrationTest {
     @Autowired org.springframework.transaction.support.TransactionTemplate transactions;
     @Autowired com.source2deploy.deploymentservice.infrastructure.persistence.repository.SpringDataDeploymentOutboxRepository outbox;
     @Autowired com.source2deploy.deploymentservice.application.service.ReleaseAnalysisWorkflow workflow;
+    @Autowired com.source2deploy.deploymentservice.infrastructure.messaging.consumer.ProjectGrantSyncConsumer grantSync;
     @MockBean KafkaTemplate<String, Object> kafka;
     final UUID project = UUID.randomUUID();
     final String owner = UUID.randomUUID().toString();
@@ -1271,6 +1272,75 @@ class ReleaseGroupIntegrationTest {
                 .andExpect(jsonPath("$.data.errorCode").value("DUPLICATE_SERVICE_KEY"));
         assertEquals(0, db.queryForObject("select count(*) from release_manifests where release_group_id=?",
                 Integer.class, groupId));
+    }
+
+    @Test
+    void syncsProjectGrantsWithIdempotencyAndMonotonicRevisionFencing() throws Exception {
+        UUID syncedProject = UUID.randomUUID();
+        String syncedUser = "synced-user-" + UUID.randomUUID();
+        String syncedRepo = "https://github.com/example/synced-app.git";
+        String createBody = """
+                {"projectId":"%s","repositoryUrl":"%s","branch":"main","environment":"dev"}
+                """.formatted(syncedProject, syncedRepo);
+
+        // Before grant sync -> 403 Forbidden
+        mvc.perform(post(URL)
+                        .header(GatewayHop.KEY_HEADER, KEY)
+                        .header(GatewayHop.SUBJECT_HEADER, syncedUser)
+                        .header("Idempotency-Key", "sync-before-" + syncedProject)
+                        .contentType("application/json")
+                        .content(createBody))
+                .andExpect(status().isForbidden());
+
+        // Deliver GRANTED (revision 1) -> user can create release group immediately
+        var grantRev1 = DomainEvent.of("ProjectGrantChangedEvent", syncedProject, syncedProject,
+                new com.source2deploy.event.project.ProjectGrantChangedEvent(
+                        syncedProject, "primary", syncedRepo, "dev", syncedUser,
+                        com.source2deploy.event.project.ProjectGrantChangedEvent.Action.GRANTED, 1L, Instant.now()));
+        grantSync.receive(grantRev1);
+        // Duplicate delivery of the exact same eventId is idempotent
+        grantSync.receive(grantRev1);
+
+        var created = data(mvc.perform(post(URL)
+                        .header(GatewayHop.KEY_HEADER, KEY)
+                        .header(GatewayHop.SUBJECT_HEADER, syncedUser)
+                        .header("Idempotency-Key", "sync-ok-" + syncedProject)
+                        .contentType("application/json")
+                        .content(createBody))
+                .andExpect(status().isAccepted()));
+        UUID groupId = UUID.fromString(created.path("id").asText());
+        read(groupId, syncedUser).andExpect(status().isOk());
+
+        // Deliver REVOKED (revision 2) -> access is immediately revoked (403)
+        var revokeRev2 = DomainEvent.of("ProjectGrantChangedEvent", syncedProject, syncedProject,
+                new com.source2deploy.event.project.ProjectGrantChangedEvent(
+                        syncedProject, "primary", syncedRepo, "dev", syncedUser,
+                        com.source2deploy.event.project.ProjectGrantChangedEvent.Action.REVOKED, 2L, Instant.now()));
+        grantSync.receive(revokeRev2);
+        read(groupId, syncedUser).andExpect(status().isForbidden());
+
+        // Late/out-of-order GRANTED (revision 1, new eventId) must be fenced as IGNORED_STALE and NOT resurrect access
+        var staleGrantRev1 = DomainEvent.of("ProjectGrantChangedEvent", syncedProject, syncedProject,
+                new com.source2deploy.event.project.ProjectGrantChangedEvent(
+                        syncedProject, "primary", syncedRepo, "dev", syncedUser,
+                        com.source2deploy.event.project.ProjectGrantChangedEvent.Action.GRANTED, 1L, Instant.now()));
+        grantSync.receive(staleGrantRev1);
+        assertEquals("IGNORED_STALE", db.queryForObject(
+                "select outcome from deployment_inbox_events where consumer_name='project-grant-sync' and event_id=?",
+                String.class, staleGrantRev1.eventId()));
+        read(groupId, syncedUser).andExpect(status().isForbidden());
+
+        // Newer GRANTED (revision 3) restores access cleanly
+        var grantRev3 = DomainEvent.of("ProjectGrantChangedEvent", syncedProject, syncedProject,
+                new com.source2deploy.event.project.ProjectGrantChangedEvent(
+                        syncedProject, "primary", syncedRepo, "dev", syncedUser,
+                        com.source2deploy.event.project.ProjectGrantChangedEvent.Action.GRANTED, 3L, Instant.now()));
+        grantSync.receive(grantRev3);
+        read(groupId, syncedUser).andExpect(status().isOk());
+
+        // Unrelated project events and malformed payloads are safely ignored
+        grantSync.receive(DomainEvent.of("ProjectCreatedEvent", syncedProject, syncedProject, Map.of("projectId", syncedProject)));
+        grantSync.receive(DomainEvent.of("ProjectGrantChangedEvent", syncedProject, syncedProject, Map.of("invalid", true)));
     }
 
     private <T> T outboxPayload(UUID deploymentId, String eventType, Class<T> type) throws Exception {

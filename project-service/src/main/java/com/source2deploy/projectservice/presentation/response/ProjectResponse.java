@@ -8,7 +8,9 @@ import java.util.UUID;
 
 public record ProjectResponse(
         UUID id,
+        String ownerSubject,
         String name,
+        String description,
         String repositoryUrl,
         String defaultBranch,
         ProjectStatus status,
@@ -19,7 +21,9 @@ public record ProjectResponse(
     public static ProjectResponse fromDto(ProjectDto dto) {
         return new ProjectResponse(
                 dto.id(),
+                dto.ownerSubject(),
                 dto.name(),
+                dto.description(),
                 dto.repositoryUrl(),
                 dto.defaultBranch(),
                 dto.status(),

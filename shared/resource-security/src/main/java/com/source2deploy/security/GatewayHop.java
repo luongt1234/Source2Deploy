@@ -10,6 +10,9 @@ import java.util.List;
 public final class GatewayHop {
     public static final String KEY_HEADER = "X-S2D-Gateway-Key";
     public static final String SUBJECT_HEADER = "X-S2D-User-Subject";
+    public static final String ROLES_HEADER = "X-S2D-User-Roles";
+    public static final String PERMISSIONS_HEADER = "X-S2D-User-Permissions";
+    public static final String LEGACY_USER_HEADER = "X-User-Id";
 
     private final String key;
 
