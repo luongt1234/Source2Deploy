@@ -240,6 +240,7 @@ Source2Deploy/
 │   ├── deployment-flow.md                # Luồng triển khai & danh mục sự kiện Kafka
 │   ├── i18n-and-response-standard.md     # Chuẩn đa ngôn ngữ (vi/en) & mã phản hồi
 │   ├── auth-service/                     # Tài liệu Auth Service (OAuth2.1, JWT, RBAC, bảo mật)
+│   ├── project-service/                  # Kế hoạch triển khai project-service & đồng bộ phân quyền
 │   ├── source-service/                   # Kế hoạch triển khai source-service
 │   ├── deployment-service/               # Kế hoạch máy trạng thái deployment-service
 │   ├── analyzer-service/                 # Kế hoạch bộ phân tích analyzer-service

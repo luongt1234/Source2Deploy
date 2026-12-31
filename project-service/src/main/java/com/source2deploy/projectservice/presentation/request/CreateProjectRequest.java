@@ -11,11 +11,15 @@ public record CreateProjectRequest(
         @Size(min = 2, max = 100, message = "{project.validation.name.size}")
         String name,
 
+        @Size(max = 1000, message = "{project.validation.description.size}")
+        String description,
+
         @NotBlank(message = "{project.validation.repository_url.required}")
         @Pattern(regexp = "^(https://github\\.com/[^/]+/[^/]+|git@github\\.com:[^/]+/[^/]+)(\\.git)?$",
                 message = "{project.validation.repository_url.invalid}")
         String repositoryUrl,
 
         String defaultBranch,
-        UUID githubConnectionId
+        UUID githubConnectionId,
+        String primarySourceKey
 ) {}

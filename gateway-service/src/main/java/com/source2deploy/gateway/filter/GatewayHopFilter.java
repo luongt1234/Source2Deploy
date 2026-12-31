@@ -3,6 +3,7 @@ package com.source2deploy.gateway.filter;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
 
@@ -52,10 +53,7 @@ class GatewayHopFilter implements GlobalFilter, Ordered {
 
         if ("source-service-webhooks".equals(routeId)) {
             var request = exchange.getRequest().mutate().headers(headers -> {
-                headers.remove(HttpHeaders.AUTHORIZATION);
-                headers.remove(HttpHeaders.COOKIE);
-                headers.remove(HttpHeaders.ORIGIN);
-                headers.remove(GatewayHop.SUBJECT_HEADER);
+                stripUntrustedIdentityHeaders(headers);
                 headers.set(GatewayHop.KEY_HEADER, key);
             }).build();
             return chain.filter(exchange.mutate().request(request).build());
@@ -65,16 +63,42 @@ class GatewayHopFilter implements GlobalFilter, Ordered {
                 .ofType(JwtAuthenticationToken.class)
                 .switchIfEmpty(Mono.error(new ResponseStatusException(HttpStatus.UNAUTHORIZED)))
                 .flatMap(token -> {
+                    String rolesHeader = joinClaimValues(token.getToken().getClaimAsStringList("roles"));
+                    String permissionsHeader = joinClaimValues(token.getToken().getClaimAsStringList("permissions"));
                     var request = exchange.getRequest().mutate().headers(headers -> {
-                        headers.remove(HttpHeaders.AUTHORIZATION);
-                        headers.remove(HttpHeaders.COOKIE);
-                        headers.remove(HttpHeaders.ORIGIN);
-                        headers.remove(GatewayHop.SUBJECT_HEADER);
+                        stripUntrustedIdentityHeaders(headers);
                         headers.set(GatewayHop.KEY_HEADER, key);
                         headers.set(GatewayHop.SUBJECT_HEADER, token.getToken().getSubject());
+                        if (!rolesHeader.isEmpty()) {
+                            headers.set(GatewayHop.ROLES_HEADER, rolesHeader);
+                        }
+                        if (!permissionsHeader.isEmpty()) {
+                            headers.set(GatewayHop.PERMISSIONS_HEADER, permissionsHeader);
+                        }
                     }).build();
                     return chain.filter(exchange.mutate().request(request).build());
                 });
+    }
+
+    private static void stripUntrustedIdentityHeaders(HttpHeaders headers) {
+        headers.remove(HttpHeaders.AUTHORIZATION);
+        headers.remove(HttpHeaders.COOKIE);
+        headers.remove(HttpHeaders.ORIGIN);
+        headers.remove(GatewayHop.SUBJECT_HEADER);
+        headers.remove(GatewayHop.ROLES_HEADER);
+        headers.remove(GatewayHop.PERMISSIONS_HEADER);
+        headers.remove(GatewayHop.LEGACY_USER_HEADER);
+    }
+
+    private static String joinClaimValues(List<String> values) {
+        if (values == null || values.isEmpty()) {
+            return "";
+        }
+        return values.stream()
+                .filter(v -> v != null && !v.isBlank())
+                .map(String::trim)
+                .distinct()
+                .collect(Collectors.joining(","));
     }
 
     @Override

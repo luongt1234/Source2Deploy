@@ -8,7 +8,9 @@ import java.util.UUID;
 
 public record ProjectDto(
         UUID id,
+        String ownerSubject,
         String name,
+        String description,
         String repositoryUrl,
         String defaultBranch,
         ProjectStatus status,
@@ -19,7 +21,9 @@ public record ProjectDto(
     public static ProjectDto fromDomain(Project project) {
         return new ProjectDto(
                 project.getId(),
+                project.getOwnerSubject(),
                 project.getName(),
+                project.getDescription(),
                 project.getRepositoryUrl(),
                 project.getDefaultBranch(),
                 project.getStatus(),
